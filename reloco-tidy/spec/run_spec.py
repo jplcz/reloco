@@ -134,7 +134,7 @@ def owner(cases, line):
 def facts_config(path):
     m = FACTS_LINE.search(path.read_text())
     if not m:
-        return []
+        return ["--config={}"]  # not the repository's .clang-tidy, which makes every report an error
     files = ";".join(str((path.parent / f).resolve()) for f in m.group("files").split(";"))
     return ["--config={CheckOptions: {reloco.FactFiles: '%s'}}" % files]
 

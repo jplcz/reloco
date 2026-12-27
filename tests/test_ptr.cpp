@@ -36,10 +36,13 @@ TEST(Ptr, CastAndProvenanceRoundTrip) {
 }
 
 TEST(Ptr, WrappingByteAddMovesTheAddressOnly) {
-  std::uint32_t words[2] = {};
-  std::uint32_t *const first = ptr::from_mut(words[0]);
-  EXPECT_EQ(ptr::wrapping_byte_add(first, sizeof(std::uint32_t)), ptr::from_mut(words[1]));
-  EXPECT_EQ(ptr::expose_provenance(ptr::wrapping_byte_add(first, 4096)), ptr::expose_provenance(first) + 4096);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    std::uint32_t words[2] = {};
+    std::uint32_t *const first = ptr::from_mut(words[0]);
+    EXPECT_EQ(ptr::wrapping_byte_add(first, sizeof(std::uint32_t)), ptr::from_mut(words[1]));
+    EXPECT_EQ(ptr::expose_provenance(ptr::wrapping_byte_add(first, 4096)), ptr::expose_provenance(first) + 4096);
+  }
 }
 
 TEST(Ptr, SameObjectComparesAddresses) {

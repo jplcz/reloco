@@ -76,9 +76,9 @@ TEST(SpanTest, CastToSmallerByteLikeUnits) {
     EXPECT_EQ(u8[0], 0x01u);
     EXPECT_EQ(u8[7], 0x08u);
     u8[0] = 0xff; // writable, aliases the original
-    EXPECT_EQ(words[0] & 0xffu, 0xffu);
     EXPECT_EQ(w.as_chars().size(), 8u);
     EXPECT_EQ(w.as_writable_bytes().size(), 8u);
+    EXPECT_EQ(words[0] & 0xffu, 0xffu);
 
     char text[] = {'a', 'b', 'c'};
     reloco::span<char> chars(text, 3);
@@ -162,8 +162,8 @@ TEST(SpanTest, ArrayDeductionAndIterators) {
 
     const reloco::span<int> const_view(nums);
     *const_view.begin() = 11;
-    EXPECT_EQ(nums[0], 11);
     EXPECT_EQ(*const_view.cbegin(), 11);
+    EXPECT_EQ(nums[0], 11);
   }
 }
 

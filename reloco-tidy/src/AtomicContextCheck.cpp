@@ -230,7 +230,9 @@ public:
     opts.AddImplicitDtors = true;
     opts.AddTemporaryDtors = true;
     opts.AddInitializers = true;
-    const std::unique_ptr<CFG> cfg = CFG::buildCFG(fn, fn->getBody(), &ctx_, opts);
+    const std::unique_ptr<CFG> cfg = ctx_.getDiagnostics().hasUncompilableErrorOccurred()
+                                         ? nullptr // no reliable flow graph of code that does not compile
+                                         : CFG::buildCFG(fn, fn->getBody(), &ctx_, opts);
     if (!cfg)
       return;
     std::vector<State> in(cfg->getNumBlockIDs()), out(cfg->getNumBlockIDs());

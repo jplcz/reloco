@@ -15,13 +15,14 @@
  * loser of that race -- observes the identical, fully-initialized value.
  */
 
+#include "print.hpp"
+
 #include <reloco/duration.hpp>
 #include <reloco/once_lock.hpp>
 #include <reloco/park.hpp>
 #include <reloco/scope.hpp>
 
 #include <atomic>
-#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -53,25 +54,24 @@ int main() {
           return "loaded-config-v1";
         });
 
-        std::printf("worker %zu sees config = \"%s\"\n", worker_id, value.c_str());
+        demo::say("worker ", worker_id, " sees config = \"", value, "\"");
       });
 
       if (!spawn_result) {
-        std::fprintf(stderr, "failed to spawn worker %zu\n", worker_id);
+        demo::complain("failed to spawn worker ", worker_id);
         return;
       }
       handles.push_back(std::move(*spawn_result));
     }
 
-    for (auto &handle : handles)
-      std::move(handle).join();
+    handles.clear(); // a dropped handle joins its thread
   });
 
   if (!scope_result) {
-    std::fprintf(stderr, "scope() failed\n");
+    demo::complain("scope() failed");
     return EXIT_FAILURE;
   }
 
-  std::printf("initializer ran %d time(s) (expected 1)\n", initializer_calls.load(std::memory_order_relaxed));
+  demo::say("initializer ran ", initializer_calls.load(std::memory_order_relaxed), " time(s) (expected 1)");
   return EXIT_SUCCESS;
 }

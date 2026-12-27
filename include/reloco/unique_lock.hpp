@@ -91,6 +91,7 @@
 #include "detail/lock_location_traits.hpp"
 #include "lock_tags.hpp"
 
+#include <type_traits>
 #include <utility>
 
 namespace reloco {
@@ -106,6 +107,8 @@ namespace reloco {
 template <typename MutexT> class RELOCO_POINTER RELOCO_SCOPED_CAPABILITY RELOCO_ATOMIC_GUARD unique_lock {
 public:
   using mutex_type = MutexT;
+  /** @brief The mutex as the lock borrows it: `const` if a `const` mutex can be locked, as every reloco one. */
+  using borrowed_type = typename detail::locked_as<MutexT>::type;
 
   /** @brief Owns no mutex; `owns_lock()` is `false` until a later
    * `lock()`/`try_lock()`/swap/move-assignment brings one in. */
@@ -113,7 +116,7 @@ public:
 
   /** @brief Blocks until @p m is acquired, capturing @p where (see the
    * file-level documentation's caller-location forwarding section). */
-  explicit unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND,
+  explicit unique_lock(borrowed_type &m RELOCO_LIFETIMEBOUND,
                        debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) noexcept RELOCO_ACQUIRE(m)
       : mutex_(&m) {
     do_lock(where);
@@ -123,7 +126,7 @@ public:
   /** @brief Blocks until @p m is acquired. The `release_call_location_ref`
    * side of the paired overload above -- see the file-level
    * documentation's caller-location forwarding section. */
-  explicit unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND,
+  explicit unique_lock(borrowed_type &m RELOCO_LIFETIMEBOUND,
                        release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) noexcept
       RELOCO_ACQUIRE(m)
       : mutex_(&m) {
@@ -135,20 +138,20 @@ public:
   /** @brief Does not touch @p m at all -- a later `lock()`/`try_lock()`
    * acquires it. See the file-level documentation for why this
    * constructor carries no Clang TSA annotation. */
-  unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND, defer_lock_t) noexcept : mutex_(&m) {}
+  unique_lock(borrowed_type &m RELOCO_LIFETIMEBOUND, defer_lock_t) noexcept : mutex_(&m) {}
 
   /** @brief Assumes the calling thread already holds @p m (e.g. acquired
    * directly, or adopted from another `unique_lock` via `release()`);
    * records ownership without calling `lock()` again. */
   RELOCO_UNSAFE("callers hold m locked, and hand that ownership to this lock: its destructor unlocks it")
-  unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND, adopt_lock_t) noexcept RELOCO_ASSERT_CAPABILITY(m)
+  unique_lock(borrowed_type &m RELOCO_LIFETIMEBOUND, adopt_lock_t) noexcept RELOCO_ASSERT_CAPABILITY(m)
       : mutex_(&m), owns_(true) {}
 
   /** @brief Attempts `m.try_lock()` non-blockingly, capturing @p where;
    * check `owns_lock()` to see whether it succeeded. See the file-level
    * documentation for why this constructor carries no Clang TSA
    * annotation. */
-  unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
+  unique_lock(borrowed_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
               debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) noexcept
       : mutex_(&m) {
     owns_ = do_try_lock(where);
@@ -158,7 +161,7 @@ public:
    * to see whether it succeeded. The `release_call_location_ref` side of
    * the paired overload above -- see the file-level documentation's
    * caller-location forwarding section. */
-  unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
+  unique_lock(borrowed_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
               release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) noexcept
       : mutex_(&m) {
     (void)where;
@@ -274,16 +277,16 @@ public:
 
   /** @brief The wrapped mutex, or `nullptr` if default-constructed or
    * moved-from. Does not imply ownership -- check `owns_lock()`. */
-  [[nodiscard]] mutex_type *mutex() const & noexcept RELOCO_LIFETIMEBOUND { return mutex_; }
+  [[nodiscard]] borrowed_type *mutex() const & noexcept RELOCO_LIFETIMEBOUND { return mutex_; }
 
-  [[nodiscard]] mutex_type *mutex() const && = delete;
+  [[nodiscard]] borrowed_type *mutex() const && = delete;
 
   /** @brief Detaches from the wrapped mutex without unlocking it,
    * returning it to the caller, who becomes responsible for eventually
    * unlocking it (typically by adopting it into another lock wrapper via
    * `adopt_lock`). Matches `std::unique_lock::release()`. */
-  [[nodiscard]] mutex_type *release() & noexcept {
-    mutex_type *m = mutex_;
+  [[nodiscard]] borrowed_type *release() & noexcept {
+    borrowed_type *m = mutex_;
     mutex_ = nullptr;
     owns_ = false;
     return m;
@@ -301,7 +304,7 @@ private:
    * `release_call_location_ref` overloads of the acquiring constructor
    * and `lock()`. */
   void do_lock(call_location_ref where) noexcept {
-    if constexpr (detail::has_location_lock<mutex_type>::value) {
+    if constexpr (detail::has_location_lock<borrowed_type>::value) {
       mutex_->lock(where);
     } else {
       (void)where;
@@ -317,7 +320,7 @@ private:
    * `release_call_location_ref` overloads of the `try_to_lock_t`
    * constructor and `try_lock()`. */
   [[nodiscard]] bool do_try_lock(call_location_ref where) noexcept {
-    if constexpr (detail::has_location_try_lock<mutex_type>::value) {
+    if constexpr (detail::has_location_try_lock<borrowed_type>::value) {
       return mutex_->try_lock(where);
     } else {
       (void)where;
@@ -332,7 +335,7 @@ private:
    * `unlock()`. Shared by both the `debug_call_location_ref` and
    * `release_call_location_ref` overloads of `unlock()`. */
   void do_unlock(call_location_ref where) noexcept {
-    if constexpr (detail::has_location_unlock<mutex_type>::value) {
+    if constexpr (detail::has_location_unlock<borrowed_type>::value) {
       mutex_->unlock(where);
     } else {
       (void)where;
@@ -355,9 +358,11 @@ private:
     return where.has_value() ? where.value() : call_location{nullptr, 0};
   }
 
-  mutex_type *mutex_ = nullptr;
+  borrowed_type *mutex_ = nullptr;
   bool owns_ = false;
 };
+
+template <typename MutexT, typename... Args> unique_lock(MutexT &, Args...) -> unique_lock<std::remove_const_t<MutexT>>;
 
 template <typename MutexT> void swap(unique_lock<MutexT> &lhs, unique_lock<MutexT> &rhs) noexcept { lhs.swap(rhs); }
 

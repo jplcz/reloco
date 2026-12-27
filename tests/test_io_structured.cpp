@@ -4,12 +4,17 @@
 
 // async_sync.hpp and task_group.hpp.
 
+#include "test_cell.hpp"
+
+#include "scoped_threads.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/async_sync.hpp>
 #include <reloco/io/manual_platform.hpp>
 #include <reloco/io/platform.hpp>
 #include <reloco/io/task_group.hpp>
+#include <reloco/lifetime.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -17,7 +22,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <thread>
 #include <variant>
 #include <vector>
 
@@ -38,7 +42,7 @@ template <typename T> error error_of(const result<T> &v) noexcept { return v ? e
 class IoStructuredTest : public ::testing::Test {
 protected:
   void SetUp() override { ASSERT_TRUE(r.open()); }
-  void run() { ASSERT_TRUE(r.run()); }
+  void run() const { ASSERT_TRUE(r.run()); }
   reactor r;
 };
 
@@ -100,38 +104,38 @@ TEST_F(IoStructuredTest, SemaphoreTryAcquire) {
 
 TEST_F(IoStructuredTest, WaitersAreServedInOrderFromTheReactor) {
   const io::semaphore<reactor> s(r, 0);
-  std::string log;
+  const test_cell<std::string> log{};
   io::semaphore_waiter<reactor> a(r);
   io::semaphore_waiter<reactor> b(r);
-  a.on_acquired([&log](permit p) noexcept { log += p.count() == 2 ? 'a' : '?'; });
-  b.on_acquired([&log](permit) noexcept { log += 'b'; });
+  a.on_acquired([&log](permit p) noexcept { *log += p.count() == 2 ? 'a' : '?'; });
+  b.on_acquired([&log](permit) noexcept { *log += 'b'; });
   a.wait(s, 2);
   b.wait(s, 1);
   s.add_permits(1); // enough for b, but a is first
   EXPECT_FALSE(s.try_acquire().has_value());
   (void)r.poll();
-  EXPECT_EQ(log, "");
+  EXPECT_EQ(*log, "");
   s.add_permits(1);
-  EXPECT_EQ(log, ""); // never inside add_permits
+  EXPECT_EQ(*log, ""); // never inside add_permits
   run();
-  EXPECT_EQ(log, "ab");
+  EXPECT_EQ(*log, "ab");
   EXPECT_EQ(s.available(), 2U);
 }
 
 TEST_F(IoStructuredTest, CancellingAWaiterLosesNoPermit) {
   const io::semaphore<reactor> s(r, 0);
-  int runs = 0;
+  const test_cell<int> runs{0};
   io::semaphore_waiter<reactor> big(r);
   io::semaphore_waiter<reactor> small(r);
-  big.on_acquired([&runs](permit) noexcept { runs += 100; });
-  small.on_acquired([&runs](permit) noexcept { ++runs; });
+  big.on_acquired([&runs](permit) noexcept { *runs += 100; });
+  small.on_acquired([&runs](permit) noexcept { ++*runs; });
   big.wait(s, 5);
   small.wait(s, 1);
   s.add_permits(1);
   EXPECT_TRUE(big.cancel()); // lets the small one through
   EXPECT_FALSE(big.cancel());
   run();
-  EXPECT_EQ(runs, 1);
+  EXPECT_EQ(*runs, 1);
   EXPECT_EQ(s.available(), 1U);
   small.wait(s, 1); // granted and posted, not yet run
   EXPECT_EQ(s.available(), 0U);
@@ -139,22 +143,25 @@ TEST_F(IoStructuredTest, CancellingAWaiterLosesNoPermit) {
   EXPECT_EQ(s.available(), 1U);
   {
     io::semaphore_waiter<reactor> dying(r);
-    dying.on_acquired([&runs](permit) noexcept { runs += 100; });
+    dying.on_acquired([&runs](permit) noexcept { *runs += 100; });
     dying.wait(s, 1);
   }
   EXPECT_EQ(s.available(), 1U);
   run();
-  EXPECT_EQ(runs, 1);
+  EXPECT_EQ(*runs, 1);
 }
 
 TEST_F(IoStructuredTest, HandlerMayDestroyItsWaiter) {
-  const io::semaphore<reactor> s(r, 1);
-  auto w = std::make_unique<io::semaphore_waiter<reactor>>(r);
-  w->on_acquired([&w](permit) noexcept { w.reset(); });
-  w->wait(s);
-  run();
-  EXPECT_EQ(w, nullptr);
-  EXPECT_EQ(s.available(), 1U);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const io::semaphore<reactor> s(r, 1);
+    const test_cell w(std::make_unique<io::semaphore_waiter<reactor>>(r));
+    (*w)->on_acquired([&w](permit) noexcept { w->reset(); });
+    (*w)->wait(s);
+    run();
+    EXPECT_EQ(*w, nullptr);
+    EXPECT_EQ(s.available(), 1U);
+  }
 }
 
 TEST_F(IoStructuredTest, AcquireLimitsTasks) {
@@ -203,20 +210,20 @@ TEST_F(IoStructuredTest, MutexIsHeldAcrossWaits) {
 }
 
 TEST_F(IoStructuredTest, MutexWaiterAndTryLock) {
-  io::async_mutex<reactor, std::string> m(r, "x");
+  const test_cell<io::async_mutex<reactor, std::string>> m(r, "x");
   io::async_mutex_waiter<reactor, std::string> w(r);
   w.on_locked([](io::async_mutex_guard<reactor, std::string> g) noexcept { *g += "y"; });
   {
-    auto g = m.try_lock();
+    auto g = m->try_lock();
     ASSERT_TRUE(g.has_value());
-    EXPECT_FALSE(m.try_lock().has_value());
-    w.wait(m);
+    EXPECT_FALSE(m->try_lock().has_value());
+    w.wait(*m);
     (void)r.poll();
     EXPECT_EQ(**g, "x");
   }
   run();
-  EXPECT_EQ(m.get_mut(), "xy");
-  EXPECT_TRUE(m.try_lock().has_value());
+  EXPECT_EQ(m->get_mut(), "xy");
+  EXPECT_TRUE(m->try_lock().has_value());
 }
 
 task<void> lock_in_time(const reactor &r, const io::async_mutex<reactor, int> &m, error &got) {
@@ -242,7 +249,7 @@ TEST_F(IoStructuredTest, LockTimesOut) {
 
 namespace {
 
-task<void> count_down(const reactor &r, io::task_group<reactor> &g, int n, int &ran) {
+task<void> count_down(const reactor &r, const io::task_group<reactor> &g, int n, int &ran) {
   ++ran;
   (void)co_await io::sleep_for(r, duration::from_millis(1));
   if (n > 0) {
@@ -324,8 +331,9 @@ namespace {
 task<void> try_both(const reactor &r, bool fail, error &got, int &sum) {
   const reactor::cancel_signal stop(r);
   auto all =
-      co_await io::try_when_all(stop, value_after(r, 3, 40, stop),
-                                fail ? fail_after(r, 1, error::not_found) : value_after(r, 1, 2, stop), pause(r, 2));
+      fail ? co_await io::try_when_all(stop, value_after(r, 3, 40, stop), fail_after(r, 1, error::not_found),
+                                       pause(r, 2))
+           : co_await io::try_when_all(stop, value_after(r, 3, 40, stop), value_after(r, 1, 2, stop), pause(r, 2));
   got = error_of(all);
   if (all) {
     auto &[a, b, c] = *all;
@@ -357,7 +365,7 @@ namespace {
 using shared_reactor = io::basic_reactor<io::default_platform, io::multi_threaded>;
 
 struct shared_state {
-  explicit shared_state(const shared_reactor &r) noexcept : slots(r, 3), sum(r, 0) {}
+  explicit shared_state(const shared_reactor &r RELOCO_LIFETIMEBOUND) noexcept : slots(r, 3), sum(r, 0) {}
   io::semaphore<shared_reactor> slots;
   io::async_mutex<shared_reactor, long> sum;
   std::atomic<int> inside{0};
@@ -410,13 +418,11 @@ TEST(IoStructuredThreads, GroupSemaphoreAndMutex) {
     shared_state st(r);
     bool ok = false;
     ASSERT_TRUE(io::spawn(r, contend_all(r, st, 16, 20, ok)));
-    std::vector<std::thread> threads;
-    for (int i = 0; i < 4; ++i) {
-      threads.emplace_back([&r]() noexcept { EXPECT_TRUE(r.run()); });
-    }
-    for (auto &t : threads) {
-      t.join();
-    }
+    with_threads([&](scoped_threads &threads) {
+      for (int i = 0; i < 4; ++i) {
+        threads.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+      }
+    });
     EXPECT_TRUE(ok);
     EXPECT_FALSE(st.too_many);
     EXPECT_EQ(st.slots.available(), 3U);

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/masked_pointer.hpp>
 
@@ -73,16 +75,16 @@ TYPED_TEST(MaskedPointerPolicyTest, CopyPreservesTarget) {
 
 TYPED_TEST(MaskedPointerPolicyTest, MoveResetsSourceToNull) {
   int a = 1;
-  reloco::masked_pointer<int, TypeParam> ptr(&a);
-  reloco::masked_pointer<int, TypeParam> moved(std::move(ptr));
+  const test_cell<reloco::masked_pointer<int, TypeParam>> ptr(&a);
+  reloco::masked_pointer<int, TypeParam> moved(test_moved(ptr));
   EXPECT_EQ(moved.get(), &a);
-  EXPECT_TRUE(ptr.is_null()); // NOLINT(bugprone-use-after-move) -- intentional post-move observation.
+  EXPECT_TRUE(ptr->is_null()); // NOLINT(bugprone-use-after-move) -- intentional post-move observation.
 
-  reloco::masked_pointer<int, TypeParam> ptr2(&a);
+  const test_cell<reloco::masked_pointer<int, TypeParam>> ptr2(&a);
   reloco::masked_pointer<int, TypeParam> move_assigned;
-  move_assigned = std::move(ptr2);
+  move_assigned = test_moved(ptr2);
   EXPECT_EQ(move_assigned.get(), &a);
-  EXPECT_TRUE(ptr2.is_null()); // NOLINT(bugprone-use-after-move)
+  EXPECT_TRUE(ptr2->is_null()); // NOLINT(bugprone-use-after-move)
 }
 
 TYPED_TEST(MaskedPointerPolicyTest, SwapExchangesTargets) {

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_global.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/random.hpp>
@@ -33,10 +35,10 @@ struct live_block {
 
 TEST(TlsfAllocatorTest, FixedPoolAllocateFreeAndCoalesce) {
   RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
-    static pool_memory memory;
+    static const test_global<pool_memory> memory{};
     reloco::tlsf_allocator_context ctx;
     EXPECT_FALSE(ctx.allocate(16, 8).has_value()); // no pool yet, no upstream
-    ASSERT_TRUE(ctx.add_pool(memory.span()).has_value());
+    ASSERT_TRUE(ctx.add_pool(memory.get().span()).has_value());
     EXPECT_EQ(1u, ctx.pool_count());
     const std::size_t all_free = ctx.free_bytes();
     EXPECT_GT(all_free, 60u * 1024);
@@ -76,9 +78,9 @@ TEST(TlsfAllocatorTest, FixedPoolAllocateFreeAndCoalesce) {
 
 TEST(TlsfAllocatorTest, OverAlignedRequests) {
   RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
-    static pool_memory memory;
+    static const test_global<pool_memory> memory{};
     reloco::tlsf_allocator_context ctx;
-    ASSERT_TRUE(ctx.add_pool(memory.span()).has_value());
+    ASSERT_TRUE(ctx.add_pool(memory.get().span()).has_value());
     const std::size_t all_free = ctx.free_bytes();
     std::vector<reloco::mem_block> blocks;
     for (std::size_t align : {64U, 256U, 4096U, 32U}) {
@@ -101,9 +103,9 @@ TEST(TlsfAllocatorTest, ExpandInPlaceAndReallocateKeepContents) {
   RELOCO_UNSAFE(
       "every raw call passes a block of this context with its current size (a is grown or moved, never "
       "both), each block is freed once, and writes and reads stay within 64 bytes of a block of at least that") {
-    static pool_memory memory;
+    static const test_global<pool_memory> memory{};
     reloco::tlsf_allocator_context ctx;
-    ASSERT_TRUE(ctx.add_pool(memory.span()).has_value());
+    ASSERT_TRUE(ctx.add_pool(memory.get().span()).has_value());
     auto a = ctx.allocate(64, 8);
     ASSERT_TRUE(a.has_value());
     std::memset(a->ptr, 0x33, 64);
@@ -132,24 +134,27 @@ TEST(TlsfAllocatorTest, ExpandInPlaceAndReallocateKeepContents) {
 }
 
 TEST(TlsfAllocatorTest, GrowsFromUpstreamAndReleasesPools) {
-  reloco::tlsf_allocator_context ctx(reloco::default_allocator(), 4096);
-  EXPECT_EQ(0u, ctx.pool_count());
-  auto small = ctx.allocate(100, 8);
-  ASSERT_TRUE(small.has_value());
-  EXPECT_EQ(1u, ctx.pool_count());
-  auto big = ctx.allocate(100000, 8); // larger than grow_size: gets a pool sized for it
-  ASSERT_TRUE(big.has_value());
-  EXPECT_EQ(2u, ctx.pool_count());
-  RELOCO_UNSAFE("big was just allocated with at least 100000 bytes") { std::memset(big->ptr, 0x44, 100000); }
-  RELOCO_UNSAFE("the block came from this context, with the size it returned, and is freed once") {
-    ctx.deallocate(big->ptr, big->size);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    reloco::tlsf_allocator_context ctx(reloco::default_allocator(), 4096);
+    EXPECT_EQ(0u, ctx.pool_count());
+    auto small = ctx.allocate(100, 8);
+    ASSERT_TRUE(small.has_value());
+    EXPECT_EQ(1u, ctx.pool_count());
+    auto big = ctx.allocate(100000, 8); // larger than grow_size: gets a pool sized for it
+    ASSERT_TRUE(big.has_value());
+    EXPECT_EQ(2u, ctx.pool_count());
+    RELOCO_UNSAFE("big was just allocated with at least 100000 bytes") { std::memset(big->ptr, 0x44, 100000); }
+    RELOCO_UNSAFE("the block came from this context, with the size it returned, and is freed once") {
+      ctx.deallocate(big->ptr, big->size);
+    }
+    RELOCO_UNSAFE("the block came from this context, with the size it returned, and is freed once") {
+      ctx.deallocate(small->ptr, small->size);
+    }
+    ctx.release();
+    EXPECT_EQ(0u, ctx.pool_count());
+    EXPECT_EQ(0u, ctx.free_bytes());
   }
-  RELOCO_UNSAFE("the block came from this context, with the size it returned, and is freed once") {
-    ctx.deallocate(small->ptr, small->size);
-  }
-  ctx.release();
-  EXPECT_EQ(0u, ctx.pool_count());
-  EXPECT_EQ(0u, ctx.free_bytes());
 }
 
 TEST(TlsfAllocatorTest, BacksAVectorThroughAllocatorRef) {
@@ -166,9 +171,9 @@ TEST(TlsfAllocatorTest, BacksAVectorThroughAllocatorRef) {
 TEST(TlsfAllocatorTest, RandomWorkloadKeepsBlocksIntactAndCoalescesFully) {
   RELOCO_UNSAFE("test code: casts recover the type the test stored; indexes stay within the sizes the test set up; the "
                 "test runs on one thread, and its file-level state is touched only by it") {
-    static pool_memory memory;
+    static const test_global<pool_memory> memory{};
     reloco::tlsf_allocator_context ctx;
-    ASSERT_TRUE(ctx.add_pool(memory.span()).has_value());
+    ASSERT_TRUE(ctx.add_pool(memory.get().span()).has_value());
     const std::size_t all_free = ctx.free_bytes();
     reloco::xoshiro256ss rng(99);
     std::vector<live_block> live;

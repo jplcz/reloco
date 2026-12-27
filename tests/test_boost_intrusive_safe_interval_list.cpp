@@ -48,15 +48,15 @@ TEST(BoostIntrusiveSafeIntervalListTest, InsertSortedKeepsAscendingOrderRegardle
     vmas.insert_sorted(a);
     vmas.insert_sorted(b);
 
-    auto it = vmas.begin();
+    auto it = vmas.cbegin();
     EXPECT_EQ((it++)->start, 0x1000u);
     EXPECT_EQ((it++)->start, 0x3000u);
     EXPECT_EQ((it++)->start, 0x5000u);
-    EXPECT_EQ(it, vmas.end());
+    EXPECT_EQ(it, vmas.cend());
 
-    vmas.erase(vmas.iterator_to(a));
-    vmas.erase(vmas.iterator_to(b));
-    vmas.erase(vmas.iterator_to(c));
+    vmas.erase(vmas.s_iterator_to(a));
+    vmas.erase(vmas.s_iterator_to(b));
+    vmas.erase(vmas.s_iterator_to(c));
   }
 }
 
@@ -72,8 +72,8 @@ TEST(BoostIntrusiveSafeIntervalListTest, TryResizeGrowsEndInPlaceWhenItFits) {
   EXPECT_EQ(a.start, 0x1000u);
   EXPECT_EQ(a.end, 0x3000u);
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, TryResizeFailsAndLeavesNodeUntouchedWhenItWouldOverlap) {
@@ -87,8 +87,8 @@ TEST(BoostIntrusiveSafeIntervalListTest, TryResizeFailsAndLeavesNodeUntouchedWhe
   EXPECT_EQ(a.start, 0x1000u);
   EXPECT_EQ(a.end, 0x2000u); // Untouched: resizer must not run on failure.
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, TryResizeFailsOnEmptyOrInvertedRange) {
@@ -101,7 +101,7 @@ TEST(BoostIntrusiveSafeIntervalListTest, TryResizeFailsOnEmptyOrInvertedRange) {
   EXPECT_EQ(a.start, 0x1000u);
   EXPECT_EQ(a.end, 0x2000u);
 
-  vmas.erase(vmas.iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(a));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, TryResizeCanMoveStartAndReordersToKeepAscendingInvariant) {
@@ -116,15 +116,15 @@ TEST(BoostIntrusiveSafeIntervalListTest, TryResizeCanMoveStartAndReordersToKeepA
     auto result = vmas.try_resize(a, 0x6000, 0x7000, vma_setter);
     ASSERT_TRUE(result);
 
-    auto it = vmas.begin();
+    auto it = vmas.cbegin();
     EXPECT_EQ(it->start, 0x4000u); // `b` is now first.
     ++it;
     EXPECT_EQ(it->start, 0x6000u); // `a` is now second.
     ++it;
-    EXPECT_EQ(it, vmas.end());
+    EXPECT_EQ(it, vmas.cend());
 
-    vmas.erase(vmas.iterator_to(a));
-    vmas.erase(vmas.iterator_to(b));
+    vmas.erase(vmas.s_iterator_to(a));
+    vmas.erase(vmas.s_iterator_to(b));
   }
 }
 
@@ -141,13 +141,13 @@ TEST(BoostIntrusiveSafeIntervalListTest, TryRebaseMovesIntervalKeepingSizeUnchan
     EXPECT_EQ(a.start, 0x6000u);
     EXPECT_EQ(a.end, 0x7000u); // Original 0x1000 size preserved.
 
-    auto it = vmas.begin();
+    auto it = vmas.cbegin();
     EXPECT_EQ(it->start, 0x4000u); // `b` is now first.
     ++it;
     EXPECT_EQ(it->start, 0x6000u); // `a` is now second.
 
-    vmas.erase(vmas.iterator_to(a));
-    vmas.erase(vmas.iterator_to(b));
+    vmas.erase(vmas.s_iterator_to(a));
+    vmas.erase(vmas.s_iterator_to(b));
   }
 }
 
@@ -162,8 +162,8 @@ TEST(BoostIntrusiveSafeIntervalListTest, TryRebaseFailsAndLeavesNodeUntouchedWhe
   EXPECT_EQ(a.start, 0x1000u); // Untouched: resizer must not run on failure.
   EXPECT_EQ(a.end, 0x2000u);
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, TryRebaseFailsOnAddressOverflow) {
@@ -176,7 +176,7 @@ TEST(BoostIntrusiveSafeIntervalListTest, TryRebaseFailsOnAddressOverflow) {
   EXPECT_EQ(a.start, 0x1000u);
   EXPECT_EQ(a.end, 0x2000u);
 
-  vmas.erase(vmas.iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(a));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, FindContainingLocatesCoveringInterval) {
@@ -191,8 +191,8 @@ TEST(BoostIntrusiveSafeIntervalListTest, FindContainingLocatesCoveringInterval) 
 
   EXPECT_FALSE(vmas.find_containing(0x2500));
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, FindOverlapDetectsCandidateRangeCollision) {
@@ -206,7 +206,7 @@ TEST(BoostIntrusiveSafeIntervalListTest, FindOverlapDetectsCandidateRangeCollisi
 
   EXPECT_FALSE(vmas.find_overlap(0x2000, 0x3000));
 
-  vmas.erase(vmas.iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(a));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, FindGapLocatesFirstFitAlignedGapBetweenIntervals) {
@@ -222,9 +222,9 @@ TEST(BoostIntrusiveSafeIntervalListTest, FindGapLocatesFirstFitAlignedGapBetween
   EXPECT_EQ(gap->end, 0x3000u);
   EXPECT_EQ(gap->size(), 0x1000u);
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
-  vmas.erase(vmas.iterator_to(c));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(c));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, FindGapFailsWhenNoGapIsLargeEnough) {
@@ -235,8 +235,8 @@ TEST(BoostIntrusiveSafeIntervalListTest, FindGapFailsWhenNoGapIsLargeEnough) {
 
   EXPECT_FALSE(vmas.find_gap(0x1500, 0x7000, 0x5000, 0x1000));
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, FindGapCanReturnLeadingGapBeforeFirstInterval) {
@@ -249,7 +249,7 @@ TEST(BoostIntrusiveSafeIntervalListTest, FindGapCanReturnLeadingGapBeforeFirstIn
   EXPECT_EQ(gap->start, 0u);
   EXPECT_EQ(gap->end, 0x1000u);
 
-  vmas.erase(vmas.iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(a));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, ForEachGapVisitsEveryGapInAscendingOrder) {
@@ -270,8 +270,8 @@ TEST(BoostIntrusiveSafeIntervalListTest, ForEachGapVisitsEveryGapInAscendingOrde
     EXPECT_EQ(gaps[1], (std::pair<std::uintptr_t, std::uintptr_t>{0x2000, 0x3000}));
     EXPECT_EQ(gaps[2], (std::pair<std::uintptr_t, std::uintptr_t>{0x4000, 0x5000}));
 
-    vmas.erase(vmas.iterator_to(a));
-    vmas.erase(vmas.iterator_to(b));
+    vmas.erase(vmas.s_iterator_to(a));
+    vmas.erase(vmas.s_iterator_to(b));
   }
 }
 
@@ -288,8 +288,8 @@ TEST(BoostIntrusiveSafeIntervalListTest, ForEachGapStopsEarlyWhenVisitorReturnsT
   });
   EXPECT_EQ(visited, 1);
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, MergeAdjacentCoalescesChainedContiguousFreeRegions) {
@@ -315,7 +315,7 @@ TEST(BoostIntrusiveSafeIntervalListTest, MergeAdjacentCoalescesChainedContiguous
 
     EXPECT_EQ(disposed, 2);
     ASSERT_EQ(vmas.size(), 2u);
-    auto it = vmas.begin();
+    auto it = vmas.cbegin();
     EXPECT_EQ(it->start, 0x1000u);
     EXPECT_EQ(it->end, 0x4000u);
     EXPECT_TRUE(it->is_free);
@@ -324,8 +324,8 @@ TEST(BoostIntrusiveSafeIntervalListTest, MergeAdjacentCoalescesChainedContiguous
     EXPECT_EQ(it->end, 0x5000u);
     EXPECT_FALSE(it->is_free);
 
-    vmas.erase(vmas.iterator_to(*f1));
-    vmas.erase(vmas.iterator_to(*busy));
+    vmas.erase(vmas.s_iterator_to(*f1));
+    vmas.erase(vmas.s_iterator_to(*busy));
     delete f1;
     delete busy;
   }
@@ -347,9 +347,9 @@ TEST(BoostIntrusiveSafeIntervalListTest, MergeAdjacentLeavesNonMergeableNeighbor
   EXPECT_EQ(disposed, 0);
   EXPECT_EQ(vmas.size(), 3u);
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
-  vmas.erase(vmas.iterator_to(c));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(c));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, FindRandomGapCoversEveryDistinctSlotAcrossAllGaps) {
@@ -371,9 +371,9 @@ TEST(BoostIntrusiveSafeIntervalListTest, FindRandomGapCoversEveryDistinctSlotAcr
   }
   EXPECT_EQ(seen_starts.size(), 16u);
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
-  vmas.erase(vmas.iterator_to(c));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(c));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, FindRandomGapWrapsDrawViaModulo) {
@@ -389,9 +389,9 @@ TEST(BoostIntrusiveSafeIntervalListTest, FindRandomGapWrapsDrawViaModulo) {
   ASSERT_TRUE(gap_pick_16);
   EXPECT_EQ(gap_pick_0->start, gap_pick_16->start);
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
-  vmas.erase(vmas.iterator_to(c));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(c));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, FindRandomGapFailsWhenNoGapIsLargeEnough) {
@@ -402,8 +402,8 @@ TEST(BoostIntrusiveSafeIntervalListTest, FindRandomGapFailsWhenNoGapIsLargeEnoug
 
   EXPECT_FALSE(vmas.find_random_gap(0x1500, 0x7000, 0x5000, 0x1000, fixed_rng{0}));
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
+  vmas.erase(vmas.s_iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(b));
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, FindRandomGapAcceptsStatelessLambdaRng) {
@@ -415,5 +415,5 @@ TEST(BoostIntrusiveSafeIntervalListTest, FindRandomGapAcceptsStatelessLambdaRng)
   ASSERT_TRUE(gap);
   EXPECT_EQ(gap->size(), 0x400u);
 
-  vmas.erase(vmas.iterator_to(a));
+  vmas.erase(vmas.s_iterator_to(a));
 }

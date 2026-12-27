@@ -1107,7 +1107,9 @@ void AnnotationCheck::onEndOfTranslationUnit() {
       diag(rd->getLocation(), "%0 is declared a shared owner (RELOCO_SHARED_OWNER), but its destructor releases "
                               "nothing")
           << rd;
-    if (h.owner.needed && !h.owner.written)
+    // A Pointer template one of whose instantiations holds an owning value inline (`Ref<'b, Box<T>>` made by a map) is
+    // still a Pointer: Owner would contradict it, and its accessors say what they lend.
+    if (h.owner.needed && !h.owner.written && !(h.pointer.written && h.pointer.justified))
       diag(rd->getLocation(), "%0 owns memory it hands out references to: mark it [[gsl::Owner]] (RELOCO_OWNER) "
                               "so clang sees borrows of it")
           << rd;

@@ -1573,7 +1573,9 @@ public:
   [[nodiscard]] std::size_t outstanding_work() const noexcept { return core_.outstanding(); }
 
   /** @brief The platform's backend state. For platform glue. */
-  [[nodiscard]] typename Platform::backend_type &backend() const & noexcept RELOCO_LIFETIMEBOUND { return backend_; }
+  [[nodiscard]] const typename Platform::backend_type &backend() const & noexcept RELOCO_LIFETIMEBOUND {
+    return backend_;
+  }
 
 private:
   friend watch;

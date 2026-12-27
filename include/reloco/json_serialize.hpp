@@ -442,40 +442,26 @@ inline constexpr bool is_byte_container_v = (is_sequence<T>::value || is_fixed_a
 
 /** @brief Carried through one conversion: where to record a failure, and how deep it is. */
 struct context {
-  data_path *path = nullptr;
+  optional<data_path &> path;
   std::size_t depth = 0;
-  /**
-   * @brief Reading: the allocator for everything the read allocates in the target. Writing:
-   * the allocator for temporary `json` values of hooked types.
-   */
-  allocator_ref alloc{};
   array<char, 64> key_buf{}; ///< An escaped key, decoded; shared by all levels (a key is done with before its value)
 
   [[nodiscard]] bool enter() noexcept { return ++depth <= data_max_depth; }
   void leave() noexcept { --depth; }
   void key(string_view k) noexcept {
-    if (path != nullptr) {
-      RELOCO_UNSAFE("path is null (checked above, no path wanted) or the caller's data_path: the public wrappers pass "
-                    "null or the address of a data_path reference that lives through the call") {
-        path->prepend_key(k);
-      }
+    if (path) {
+      path->prepend_key(k);
     }
   }
   void index(std::size_t i) noexcept {
-    if (path != nullptr) {
-      RELOCO_UNSAFE("path is null (checked above, no path wanted) or the caller's data_path: the public wrappers pass "
-                    "null or the address of a data_path reference that lives through the call") {
-        path->prepend_index(i);
-      }
+    if (path) {
+      path->prepend_index(i);
     }
   }
   /** @brief Drops a segment recorded ahead of a step that then succeeded (the path is empty until a failure). */
   void forget() noexcept {
-    if (path != nullptr) {
-      RELOCO_UNSAFE("path is null (checked above, no path wanted) or the caller's data_path: the public wrappers pass "
-                    "null or the address of a data_path reference that lives through the call") {
-        path->clear();
-      }
+    if (path) {
+      path->clear();
     }
   }
 };
@@ -544,24 +530,25 @@ template <typename T> [[nodiscard]] allocator_ref allocator_of(const T &v) noexc
  * @brief Before a string or container is refilled, moves it to the caller's allocator, when one was given and it uses
  * another. Its old contents are about to be replaced anyway.
  */
-template <typename T> [[nodiscard]] result<void> rebind(T &v, context &c) noexcept {
+template <typename T>
+[[nodiscard]] result<void> rebind(T &v, allocator_ref mem RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept {
   if constexpr (has_try_allocate_v<T> && !has_fields<T>::value) {
-    if (!c.alloc) {
+    if (!mem) {
       return {};
     }
     if constexpr (has_get_allocator<T>::value) {
-      if (allocator_ref(v.get_allocator()) == c.alloc) {
+      if (allocator_ref(v.get_allocator()) == mem) {
         return {};
       }
     }
-    auto fresh = T::try_allocate(c.alloc);
+    auto fresh = T::try_allocate(mem);
     if (!fresh) {
       return reloco::unexpected(fresh.error());
     }
     v = std::move(*fresh);
   } else {
     (void)v;
-    (void)c;
+    (void)mem;
   }
   return {};
 }
@@ -570,8 +557,10 @@ template <typename T> [[nodiscard]] result<void> rebind(T &v, context &c) noexce
  * @brief A new value to read into (an element, a map entry, an `optional`'s value): allocator-aware types use the
  * caller's allocator, else @p fallback (the container's), else none. Never the default allocator.
  */
-template <typename T> [[nodiscard]] result<T> make(context &c, allocator_ref fallback RELOCO_LIFETIMEBOUND) noexcept {
-  const allocator_ref a = c.alloc ? c.alloc : fallback;
+template <typename T>
+[[nodiscard]] result<T> make(allocator_ref mem RELOCO_LIFETIMEBOUND,
+                             allocator_ref fallback RELOCO_LIFETIMEBOUND) noexcept {
+  const allocator_ref a = mem ? mem : fallback;
   if constexpr (std::is_same_v<T, json>) {
     return result<T>(json(a));
   } else if constexpr (has_try_allocate_v<T>) {
@@ -582,9 +571,10 @@ template <typename T> [[nodiscard]] result<T> make(context &c, allocator_ref fal
   }
 }
 
-template <typename O> [[nodiscard]] result<void> fill_optional(O &v, context &c) noexcept {
+template <typename O>
+[[nodiscard]] result<void> fill_optional(O &v, allocator_ref mem RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept {
   if (!v.has_value()) {
-    auto x = make<typename O::value_type>(c, allocator_ref());
+    auto x = make<typename O::value_type>(mem, allocator_ref());
     if (!x) {
       return reloco::unexpected(x.error());
     }
@@ -594,21 +584,22 @@ template <typename O> [[nodiscard]] result<void> fill_optional(O &v, context &c)
 }
 
 /** @brief Stores @p src (a `json` built with @p a) in @p v, which then uses @p a. */
-inline void store_json(json &v, json &&src, allocator_ref a) noexcept {
+inline void store_json(json &v, json &&src, allocator_ref a RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept {
   json fresh(a);
   fresh = std::move(src);
   swap(v, fresh);
 }
 
 /** @brief The allocator a `json` member is read with: the caller's, else its own. */
-inline allocator_ref json_target(const json &v, const context &c) noexcept {
-  return c.alloc ? c.alloc : v.get_allocator();
+inline allocator_ref json_target(const json &v, allocator_ref mem RELOCO_LIFETIMEBOUND) noexcept {
+  return mem ? mem : v.get_allocator();
 }
 
 template <typename S, typename U>
-[[nodiscard]] result<span<U>> resize_for(S &s RELOCO_LIFETIMEBOUND, std::size_t n, context &c) noexcept {
+[[nodiscard]] result<span<U>> resize_for(S &s RELOCO_LIFETIMEBOUND, std::size_t n,
+                                         allocator_ref mem RELOCO_LIFETIME_CAPTURE_BY(s)) noexcept {
   if constexpr (!is_fixed_array<S>::value) {
-    if (auto r = rebind(s, c); !r) {
+    if (auto r = rebind(s, mem); !r) {
       return reloco::unexpected(r.error());
     }
   }
@@ -1043,14 +1034,17 @@ template <typename T> [[nodiscard]] result<void> fixed_from_event(const data_eve
 
 // ---- json value -> T ----------------------------------------------------------------------------------------------
 
-template <typename T> result<void> from_dom(const json &j, T &v, context &c) noexcept;
+template <typename T>
+result<void> from_dom(const json &j, T &v, context &c, allocator_ref mem RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept;
 
-template <typename T> result<void> fields_from_dom(const json &j, T &v, context &c) noexcept {
+template <typename T>
+result<void> fields_from_dom(const json &j, T &v, context &c,
+                             allocator_ref mem RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept {
   if (!j.is_object()) {
     return reloco::unexpected(error::invalid_argument);
   }
   result<void> status{};
-  reloco_json_fields(v, [&j, &c, &status](string_view name, auto &m) noexcept {
+  reloco_json_fields(v, [&j, &c, &status, mem](string_view name, auto &m) noexcept {
     using member = std::remove_reference_t<decltype(m)>;
     auto child = j.try_at(name);
     if (!child) {
@@ -1066,7 +1060,7 @@ template <typename T> result<void> fields_from_dom(const json &j, T &v, context 
         return false;
       }
     }
-    status = from_dom(child.value(), m, c);
+    status = from_dom(child.value(), m, c, mem);
     if (!status) {
       c.key(name);
     }
@@ -1075,9 +1069,9 @@ template <typename T> result<void> fields_from_dom(const json &j, T &v, context 
   return status;
 }
 
-template <typename T> result<void> from_dom(const json &j, T &v, context &c) noexcept {
+template <typename T> result<void> from_dom(const json &j, T &v, context &c, allocator_ref mem) noexcept {
   if constexpr (std::is_same_v<T, json>) {
-    const allocator_ref a = json_target(v, c);
+    const allocator_ref a = json_target(v, mem);
     auto copy = j.try_clone(a);
     if (!copy) {
       return reloco::unexpected(copy.error());
@@ -1086,13 +1080,13 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     return {};
   } else if constexpr (has_adapter<T>::value) {
     if constexpr (has_adapter_alloc_hook<T>::value) {
-      return json_adapter<T>::from_json(j, v, c.alloc);
+      return json_adapter<T>::from_json(j, v, mem);
     } else {
       return json_adapter<T>::from_json(j, v);
     }
   } else if constexpr (has_adl_hooks<T>::value) {
     if constexpr (has_adl_alloc_hook<T>::value) {
-      return from_json(j, v, c.alloc);
+      return from_json(j, v, mem);
     } else {
       return from_json(j, v);
     }
@@ -1101,7 +1095,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     if (!l.ok) {
       return reloco::unexpected(error::capacity_exceeded);
     }
-    return fields_from_dom(j, v, l.c);
+    return fields_from_dom(j, v, l.c, mem);
   } else if constexpr (std::is_same_v<T, bool> || is_integer_v<T>) {
     auto r = j.get<T>();
     if (!r) {
@@ -1161,7 +1155,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     if (!r) {
       return reloco::unexpected(r.error());
     }
-    if (auto rb = rebind(v, c); !rb) {
+    if (auto rb = rebind(v, mem); !rb) {
       return rb;
     }
     v.clear();
@@ -1171,13 +1165,13 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
       v.reset();
       return {};
     }
-    if (auto o = fill_optional(v, c); !o) {
+    if (auto o = fill_optional(v, mem); !o) {
       return o;
     }
-    return from_dom(j, *v, c);
+    return from_dom(j, *v, c, mem);
   } else if constexpr (is_byte_container_v<T> && !is_span<T>::value) {
     if (auto bin = j.get<span<const std::byte>>()) {
-      auto out = resize_for<T, std::byte>(v, bin->size(), c);
+      auto out = resize_for<T, std::byte>(v, bin->size(), mem);
       if (!out) {
         return reloco::unexpected(out.error());
       }
@@ -1198,7 +1192,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
       }
       return {};
     } else {
-      auto out = resize_for<T, std::byte>(v, max, c);
+      auto out = resize_for<T, std::byte>(v, max, mem);
       if (!out) {
         return reloco::unexpected(out.error());
       }
@@ -1216,14 +1210,14 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     if (!l.ok) {
       return reloco::unexpected(error::capacity_exceeded);
     }
-    if (auto rb = rebind(v, l.c); !rb) {
+    if (auto rb = rebind(v, mem); !rb) {
       return rb;
     }
     v.clear();
     const allocator_ref elements = allocator_of(v);
     for (auto e : j.items()) {
-      auto k = make<typename T::key_type>(l.c, elements);
-      auto m = make<typename T::mapped_type>(l.c, elements);
+      auto k = make<typename T::key_type>(mem, elements);
+      auto m = make<typename T::mapped_type>(mem, elements);
       result<void> r = !k   ? result<void>(reloco::unexpected(k.error()))
                        : !m ? result<void>(reloco::unexpected(m.error()))
                             : result<void>{};
@@ -1231,7 +1225,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
         r = k->try_append(e.key());
       }
       if (r) {
-        r = from_dom(e.value(), *m, l.c);
+        r = from_dom(e.value(), *m, l.c, mem);
       }
       if (r) {
         if (auto ins = v.try_insert(std::move(*k), std::move(*m)); !ins) {
@@ -1257,7 +1251,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
         return reloco::unexpected(error::invalid_argument);
       }
     } else {
-      if (auto rb = rebind(v, l.c); !rb) {
+      if (auto rb = rebind(v, mem); !rb) {
         return rb;
       }
       v.clear();
@@ -1266,10 +1260,10 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     for (const json &e : j) {
       result<void> r{};
       if constexpr (is_fixed_array<T>::value) {
-        r = from_dom(e, v[i], l.c);
+        r = from_dom(e, v[i], l.c, mem);
       } else {
-        auto x = make<typename T::value_type>(l.c, allocator_of(v));
-        r = x ? from_dom(e, *x, l.c) : result<void>(reloco::unexpected(x.error()));
+        auto x = make<typename T::value_type>(mem, allocator_of(v));
+        r = x ? from_dom(e, *x, l.c, mem) : result<void>(reloco::unexpected(x.error()));
         if (r) {
           r = v.try_push_back(std::move(*x));
         }
@@ -1414,11 +1408,11 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
 
 // ---- T -> writer --------------------------------------------------------------------------------------------------
 
-template <typename W, typename T> result<void> write(W &w, const T &v, context &c) noexcept {
+template <typename W, typename T> result<void> write(W &w, const T &v, context &c, allocator_ref mem) noexcept {
   if constexpr (std::is_same_v<T, json>) {
     return v.write(w);
   } else if constexpr (has_adapter<T>::value || has_adl_hooks<T>::value) {
-    json tmp(c.alloc); // the caller's work allocator
+    json tmp(mem); // the caller's work allocator
     if (auto r = to_dom(tmp, v, c); !r) {
       return r;
     }
@@ -1426,9 +1420,9 @@ template <typename W, typename T> result<void> write(W &w, const T &v, context &
   } else if constexpr (has_fields<T>::value) {
     w.begin_object(reloco_json_field_count(static_cast<const T *>(nullptr)));
     result<void> status{};
-    reloco_json_fields(v, [&w, &c, &status](string_view name, const auto &m) noexcept {
+    reloco_json_fields(v, [&w, &c, &status, mem](string_view name, const auto &m) noexcept {
       w.key(name);
-      status = write(w, m, c);
+      status = write(w, m, c, mem);
       return status && w.status();
     });
     if (!status) {
@@ -1464,7 +1458,7 @@ template <typename W, typename T> result<void> write(W &w, const T &v, context &
     if (!v.has_value()) {
       w.null();
     } else {
-      return write(w, *v, c);
+      return write(w, *v, c, mem);
     }
   } else if constexpr (is_byte_container_v<T>) {
     w.bytes(bytes_of(v));
@@ -1475,7 +1469,7 @@ template <typename W, typename T> result<void> write(W &w, const T &v, context &
         break;
       }
       w.key(key_view(e.first));
-      if (auto r = write(w, e.second, c); !r) {
+      if (auto r = write(w, e.second, c, mem); !r) {
         return r;
       }
     }
@@ -1486,7 +1480,7 @@ template <typename W, typename T> result<void> write(W &w, const T &v, context &
       if (!w.status()) {
         break;
       }
-      if (auto r = write(w, e, c); !r) {
+      if (auto r = write(w, e, c, mem); !r) {
         return r;
       }
     }
@@ -1500,9 +1494,11 @@ template <typename W, typename T> result<void> write(W &w, const T &v, context &
 
 // ---- reader -> T --------------------------------------------------------------------------------------------------
 
-template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LIFETIME_CAPTURE_BY(v), T &v, context &c) noexcept;
+template <typename R, typename T>
+result<void> read(R &r, data_event e RELOCO_LIFETIME_CAPTURE_BY(v), T &v, context &c,
+                  allocator_ref mem RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept;
 
-template <typename R, typename T> result<void> read_fields(R &r, T &v, context &c) noexcept {
+template <typename R, typename T> result<void> read_fields(R &r, T &v, context &c, allocator_ref mem) noexcept {
   std::uint64_t seen = 0;
   for (;;) {
     auto k = r.next();
@@ -1533,7 +1529,7 @@ template <typename R, typename T> result<void> read_fields(R &r, T &v, context &
       }
       matched = true;
       seen |= std::uint64_t{1} << index;
-      status = read(r, *val, m, c);
+      status = read(r, *val, m, c, mem);
       if (!status) {
         c.key(name);
       }
@@ -1570,18 +1566,19 @@ template <typename R, typename T> result<void> read_fields(R &r, T &v, context &
   return status;
 }
 
-template <typename R, typename S> result<void> read_string(R &r, const data_event &e, S &s, context &c) noexcept {
+template <typename R, typename S>
+result<void> read_string(R &r, const data_event &e, S &s, allocator_ref mem RELOCO_LIFETIME_CAPTURE_BY(s)) noexcept {
   if (e.kind != data_kind::text) {
     return reloco::unexpected(error::invalid_argument);
   }
   if (!e.encoded) {
-    if (auto rb = rebind(s, c); !rb) {
+    if (auto rb = rebind(s, mem); !rb) {
       return rb;
     }
     s.clear();
     return s.try_append(e.text());
   }
-  auto out = resize_for<S, char>(s, static_cast<std::size_t>(e.value), c);
+  auto out = resize_for<S, char>(s, static_cast<std::size_t>(e.value), mem);
   if (!out) {
     return reloco::unexpected(out.error());
   }
@@ -1589,7 +1586,8 @@ template <typename R, typename S> result<void> read_string(R &r, const data_even
   return n ? result<void>{} : result<void>(reloco::unexpected(n.error()));
 }
 
-template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LIFETIME_CAPTURE_BY(v), T &v, context &c) noexcept {
+template <typename R, typename T>
+result<void> read(R &r, data_event e RELOCO_LIFETIME_CAPTURE_BY(v), T &v, context &c, allocator_ref mem) noexcept {
   while (e.kind == data_kind::tag) {
     auto n = r.next();
     if (!n) {
@@ -1598,7 +1596,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
     e = *n;
   }
   if constexpr (std::is_same_v<T, json>) {
-    const allocator_ref a = json_target(v, c);
+    const allocator_ref a = json_target(v, mem);
     auto j = json_from_stream(r, e, a);
     if (!j) {
       return reloco::unexpected(j.error());
@@ -1606,11 +1604,11 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
     store_json(v, std::move(*j), a);
     return {};
   } else if constexpr (has_adapter<T>::value || has_adl_hooks<T>::value) {
-    auto j = json_from_stream(r, e, c.alloc); // a temporary, from the caller's allocator
+    auto j = json_from_stream(r, e, mem); // a temporary, from the caller's allocator
     if (!j) {
       return reloco::unexpected(j.error());
     }
-    return from_dom(*j, v, c);
+    return from_dom(*j, v, c, mem);
   } else if constexpr (has_fields<T>::value) {
     if (e.kind != data_kind::begin_object) {
       return reloco::unexpected(error::invalid_argument);
@@ -1619,7 +1617,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
     if (!l.ok) {
       return reloco::unexpected(error::capacity_exceeded);
     }
-    return read_fields(r, v, l.c);
+    return read_fields(r, v, l.c, mem);
   } else if constexpr (std::is_same_v<T, bool>) {
     if (e.kind != data_kind::boolean) {
       return reloco::unexpected(error::invalid_argument);
@@ -1685,19 +1683,19 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
     v = e.text();
     return {};
   } else if constexpr (is_string_v<T>) {
-    return read_string(r, e, v, c);
+    return read_string(r, e, v, mem);
   } else if constexpr (is_optional<T>::value) {
     if (e.kind == data_kind::null || e.kind == data_kind::undefined) {
       v.reset();
       return {};
     }
-    if (auto o = fill_optional(v, c); !o) {
+    if (auto o = fill_optional(v, mem); !o) {
       return o;
     }
-    return read(r, e, *v, c);
+    return read(r, e, *v, c, mem);
   } else if constexpr (is_byte_container_v<T> && !is_span<T>::value) {
     if (e.kind == data_kind::bytes) {
-      auto out = resize_for<T, std::byte>(v, static_cast<std::size_t>(e.value), c);
+      auto out = resize_for<T, std::byte>(v, static_cast<std::size_t>(e.value), mem);
       if (!out) {
         return reloco::unexpected(out.error());
       }
@@ -1712,7 +1710,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
       auto n = base64_decode(text, v.as_span(), base64_variant::url_unpadded);
       return n && *n == v.size() ? result<void>{} : result<void>(reloco::unexpected(error::invalid_argument));
     } else {
-      auto out = resize_for<T, std::byte>(v, base64_decoded_max_size(text.size()), c);
+      auto out = resize_for<T, std::byte>(v, base64_decoded_max_size(text.size()), mem);
       if (!out) {
         return reloco::unexpected(out.error());
       }
@@ -1730,7 +1728,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
     if (!l.ok) {
       return reloco::unexpected(error::capacity_exceeded);
     }
-    if (auto rb = rebind(v, l.c); !rb) {
+    if (auto rb = rebind(v, mem); !rb) {
       return rb;
     }
     v.clear();
@@ -1743,22 +1741,22 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
       if (k->kind == data_kind::end_object) {
         return {};
       }
-      auto key = make<typename T::key_type>(l.c, elements);
+      auto key = make<typename T::key_type>(mem, elements);
       if (!key) {
         return reloco::unexpected(key.error());
       }
-      auto m = make<typename T::mapped_type>(l.c, elements);
+      auto m = make<typename T::mapped_type>(mem, elements);
       if (!m) {
         return reloco::unexpected(m.error());
       }
-      if (auto s = read_string(r, *k, *key, l.c); !s) {
+      if (auto s = read_string(r, *k, *key, mem); !s) {
         return reloco::unexpected(k->kind == data_kind::text ? s.error() : error::unsupported_operation);
       }
       auto val = r.next();
       if (!val) {
         return reloco::unexpected(val.error());
       }
-      if (auto s = read(r, *val, *m, l.c); !s) {
+      if (auto s = read(r, *val, *m, l.c, mem); !s) {
         l.c.key(as_view(*key));
         return s;
       }
@@ -1786,7 +1784,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
       return reloco::unexpected(error::capacity_exceeded);
     }
     if constexpr (!is_fixed_array<T>::value) {
-      if (auto rb = rebind(v, l.c); !rb) {
+      if (auto rb = rebind(v, mem); !rb) {
         return rb;
       }
       v.clear();
@@ -1809,13 +1807,13 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
         if (i >= v.size()) {
           return reloco::unexpected(error::invalid_argument);
         }
-        s = read(r, *x, v[i], l.c);
+        s = read(r, *x, v[i], l.c, mem);
       } else {
-        auto item = make<typename T::value_type>(l.c, allocator_of(v));
+        auto item = make<typename T::value_type>(mem, allocator_of(v));
         if (!item) {
           return reloco::unexpected(item.error());
         }
-        s = read(r, *x, *item, l.c);
+        s = read(r, *x, *item, l.c, mem);
         if (s) {
           s = v.try_push_back(std::move(*item));
         }
@@ -1839,26 +1837,18 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
 namespace detail::json_ser {
 
 template <typename T>
-[[nodiscard]] result<void> get_into(const json &j, T &out, data_path *where, allocator_ref a) noexcept {
-  if (where != nullptr) {
-    RELOCO_UNSAFE("where is not null (checked above); detail: the public wrappers pass null or the address of a "
-                  "data_path reference that lives through the call") {
-      where->clear();
-    }
+[[nodiscard]] result<void> get_into(const json &j, T &out, optional<data_path &> where, allocator_ref a) noexcept {
+  if (where) {
+    where->clear();
   }
   context c;
-  RELOCO_UNSAFE("detail: the public wrappers pass null or the address of a data_path reference that lives through the "
-                "call; c is local to this call") {
-    c.path = where;
-  }
-  c.alloc = a;
-  return from_dom(j, out, c);
+  c.path = where;
+  return from_dom(j, out, c, a);
 }
 
-template <typename T> [[nodiscard]] result<T> get_value(const json &j, data_path *where, allocator_ref a) noexcept {
-  context c;
-  c.alloc = a;
-  auto out = make<T>(c, allocator_ref());
+template <typename T>
+[[nodiscard]] result<T> get_value(const json &j, optional<data_path &> where, allocator_ref a) noexcept {
+  auto out = make<T>(a, allocator_ref());
   if (!out) {
     return out;
   }
@@ -1873,7 +1863,6 @@ template <typename T> [[nodiscard]] result<T> get_value(const json &j, data_path
 template <typename T> result<json> json::try_from(const T &v, allocator_ref alloc) noexcept {
   json out(alloc);
   detail::json_ser::context c;
-  c.alloc = alloc;
   if (auto r = detail::json_ser::to_dom(out, v, c); !r) {
     return reloco::unexpected(r.error());
   }
@@ -1881,19 +1870,19 @@ template <typename T> result<json> json::try_from(const T &v, allocator_ref allo
 }
 
 template <typename T> result<T> json::get(allocator_ref alloc) const & noexcept {
-  return detail::json_ser::get_value<T>(*this, nullptr, alloc);
+  return detail::json_ser::get_value<T>(*this, nullopt, alloc);
 }
 
 template <typename T> result<T> json::get(data_path &where, allocator_ref alloc) const & noexcept {
-  return detail::json_ser::get_value<T>(*this, &where, alloc);
+  return detail::json_ser::get_value<T>(*this, where, alloc);
 }
 
 template <typename T> result<void> json::get_to(T &out, allocator_ref alloc) const & noexcept {
-  return detail::json_ser::get_into(*this, out, nullptr, alloc);
+  return detail::json_ser::get_into(*this, out, nullopt, alloc);
 }
 
 template <typename T> result<void> json::get_to(T &out, data_path &where, allocator_ref alloc) const & noexcept {
-  return detail::json_ser::get_into(*this, out, &where, alloc);
+  return detail::json_ser::get_into(*this, out, where, alloc);
 }
 
 // ---- streams ------------------------------------------------------------------------------------------------------
@@ -1905,8 +1894,7 @@ template <typename T> result<void> json::get_to(T &out, data_path &where, alloca
 template <typename W, typename T>
 [[nodiscard]] result<void> write_data(W &w, const T &v, allocator_ref work = default_allocator()) noexcept {
   detail::json_ser::context c;
-  c.alloc = work;
-  if (auto r = detail::json_ser::write(w, v, c); !r) {
+  if (auto r = detail::json_ser::write(w, v, c, work); !r) {
     return r;
   }
   return w.status();
@@ -1915,28 +1903,24 @@ template <typename W, typename T>
 namespace detail::json_ser {
 
 template <typename R, typename T>
-[[nodiscard]] result<void> read_top(R &r, T &v, data_path *where, allocator_ref a) noexcept {
-  if (where != nullptr) {
-    RELOCO_UNSAFE("where is not null (checked above); detail: the public wrappers pass null or the address of a "
-                  "data_path reference that lives through the call") {
-      where->clear();
-    }
+[[nodiscard]] result<void> read_top(R &r, T &v, optional<data_path &> where,
+                                    allocator_ref a RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept {
+  if (where) {
+    where->clear();
   }
   context c;
-  RELOCO_UNSAFE("detail: the public wrappers pass null or the address of a data_path reference that lives through the "
-                "call; c is local to this call") {
-    c.path = where;
-  }
-  c.alloc = a;
+  c.path = where;
   auto e = r.next();
   if (!e) {
     return reloco::unexpected(e.error());
   }
-  return read(r, *e, v, c);
+  return read(r, *e, v, c, a);
 }
 
 template <typename T>
-[[nodiscard]] result<void> read_json_text(string_view text, T &v, data_path *where, allocator_ref a) noexcept {
+[[nodiscard]] result<void> read_json_text(string_view text RELOCO_LIFETIME_CAPTURE_BY(v), T &v,
+                                          optional<data_path &> where,
+                                          allocator_ref a RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept {
   json_reader r(text);
   if (auto s = read_top(r, v, where, a); !s) {
     return s;
@@ -1946,8 +1930,9 @@ template <typename T>
 }
 
 template <typename T>
-[[nodiscard]] result<void> read_cbor_bytes(span<const std::byte> bytes, T &v, data_path *where,
-                                           allocator_ref a) noexcept {
+[[nodiscard]] result<void> read_cbor_bytes(span<const std::byte> bytes RELOCO_LIFETIME_CAPTURE_BY(v), T &v,
+                                           optional<data_path &> where,
+                                           allocator_ref a RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept {
   cbor_reader r(bytes);
   if (auto s = read_top(r, v, where, a); !s) {
     return s;
@@ -1962,36 +1947,39 @@ template <typename T>
  * comes from @p alloc (see the file comment).
  */
 template <typename R, typename T>
-[[nodiscard]] result<void> read_data(R &r, T &v, allocator_ref alloc = default_allocator()) noexcept {
-  return detail::json_ser::read_top(r, v, nullptr, alloc);
+[[nodiscard]] result<void> read_data(R &r, T &v,
+                                     allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(v) = default_allocator()) noexcept {
+  return detail::json_ser::read_top(r, v, nullopt, alloc);
 }
 /** @brief `read_data`, recording in @p where the JSON Pointer of a failure. */
 template <typename R, typename T>
-[[nodiscard]] result<void> read_data(R &r, T &v, data_path &where, allocator_ref alloc = default_allocator()) noexcept {
-  return detail::json_ser::read_top(r, v, &where, alloc);
+[[nodiscard]] result<void> read_data(R &r, T &v, data_path &where,
+                                     allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(v) = default_allocator()) noexcept {
+  return detail::json_ser::read_top(r, v, where, alloc);
 }
 
 /** @brief Reads the JSON document @p text into @p v (nothing but whitespace may follow). */
 template <typename T>
-[[nodiscard]] result<void> read_json(string_view text, T &v, allocator_ref alloc = default_allocator()) noexcept {
-  return detail::json_ser::read_json_text(text, v, nullptr, alloc);
+[[nodiscard]] result<void> read_json(string_view text RELOCO_LIFETIME_CAPTURE_BY(v), T &v,
+                                     allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(v) = default_allocator()) noexcept {
+  return detail::json_ser::read_json_text(text, v, nullopt, alloc);
 }
 template <typename T>
-[[nodiscard]] result<void> read_json(string_view text, T &v, data_path &where,
-                                     allocator_ref alloc = default_allocator()) noexcept {
-  return detail::json_ser::read_json_text(text, v, &where, alloc);
+[[nodiscard]] result<void> read_json(string_view text RELOCO_LIFETIME_CAPTURE_BY(v), T &v, data_path &where,
+                                     allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(v) = default_allocator()) noexcept {
+  return detail::json_ser::read_json_text(text, v, where, alloc);
 }
 
 /** @brief Reads the single CBOR item @p bytes into @p v (trailing bytes are `error::bad_message`). */
 template <typename T>
-[[nodiscard]] result<void> read_cbor(span<const std::byte> bytes, T &v,
-                                     allocator_ref alloc = default_allocator()) noexcept {
-  return detail::json_ser::read_cbor_bytes(bytes, v, nullptr, alloc);
+[[nodiscard]] result<void> read_cbor(span<const std::byte> bytes RELOCO_LIFETIME_CAPTURE_BY(v), T &v,
+                                     allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(v) = default_allocator()) noexcept {
+  return detail::json_ser::read_cbor_bytes(bytes, v, nullopt, alloc);
 }
 template <typename T>
-[[nodiscard]] result<void> read_cbor(span<const std::byte> bytes, T &v, data_path &where,
-                                     allocator_ref alloc = default_allocator()) noexcept {
-  return detail::json_ser::read_cbor_bytes(bytes, v, &where, alloc);
+[[nodiscard]] result<void> read_cbor(span<const std::byte> bytes RELOCO_LIFETIME_CAPTURE_BY(v), T &v, data_path &where,
+                                     allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(v) = default_allocator()) noexcept {
+  return detail::json_ser::read_cbor_bytes(bytes, v, where, alloc);
 }
 
 /** @brief Writes @p v as JSON text into @p out; returns its length. @p work: see `write_data`. */

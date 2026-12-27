@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <cstddef>
 #include <gtest/gtest.h>
 #include <reloco/btree_map.hpp>
@@ -407,7 +409,7 @@ TEST_F(BtreeTest, IntoKeysAndValues) {
   for (int i = 9; i >= 0; --i) {
     ASSERT_TRUE(map->try_insert(i, i * 10));
   }
-  auto keys = std::move(*map).into_keys<reloco::vector<int>>();
+  auto keys = test_moved(map).into_keys<reloco::vector<int>>();
   ASSERT_TRUE(keys);
   ASSERT_EQ(keys->size(), 10U);
   EXPECT_EQ((*keys)[3], 3);

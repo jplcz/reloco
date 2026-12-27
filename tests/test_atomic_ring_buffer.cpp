@@ -1,3 +1,5 @@
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/atomic_ring_buffer.hpp>
@@ -195,14 +197,14 @@ TEST_F(SpscRingBufferTest, FrameParsing) {
   PacketHeader hdr{0xBEEF, 4};
   ASSERT_TRUE(buf.try_write_object(hdr).has_value());
 
-  bool processed = false;
-  auto processor = [&](const PacketHeader &, span<const char>, span<const char>) { processed = true; };
+  const test_cell<bool> processed{false};
+  auto processor = [&](const PacketHeader &, span<const char>, span<const char>) { *processed = true; };
 
   // Should return false (waiting for payload)
   auto res = buf.try_consume_frame<PacketHeader>(validator, processor);
   ASSERT_TRUE(res.has_value());
   EXPECT_FALSE(*res);
-  EXPECT_FALSE(processed);
+  EXPECT_FALSE(*processed);
 
   // Write the payload
   std::string_view payload = "ABCD";
@@ -212,7 +214,7 @@ TEST_F(SpscRingBufferTest, FrameParsing) {
   res = buf.try_consume_frame<PacketHeader>(validator, processor);
   ASSERT_TRUE(res.has_value());
   EXPECT_TRUE(*res);
-  EXPECT_TRUE(processed);
+  EXPECT_TRUE(*processed);
 
   // Queue should now be empty
   EXPECT_FALSE(buf.try_pop().has_value());

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/heap_allocator.hpp>
@@ -106,7 +108,7 @@ TEST(UniquePolymorphicPtrTest, ConvertsFromUniquePtr) {
     reloco::allocator_ref alloc = reloco::allocator<reloco::heap_allocator_tag>::ref();
     auto exact = reloco::unique_ptr<plain_derived>::try_allocate(alloc, 3);
     ASSERT_TRUE(exact);
-    reloco::unique_polymorphic_ptr<plain_base> base = std::move(*exact);
+    reloco::unique_polymorphic_ptr<plain_base> base = test_moved(exact);
     EXPECT_FALSE(*exact);
     ASSERT_TRUE(base);
     base.reset();
@@ -139,7 +141,7 @@ TEST(UniquePolymorphicPtrTest, AdoptTakesExistingBlock) {
 TEST(UniquePolymorphicPtrTest, DefaultsToExactBaseAndMoves) {
   auto a = reloco::unique_polymorphic_ptr<plain_base>::try_create();
   ASSERT_TRUE(a);
-  reloco::unique_polymorphic_ptr<plain_base> b = std::move(*a);
+  reloco::unique_polymorphic_ptr<plain_base> b = test_moved(a);
   EXPECT_FALSE(*a);
   EXPECT_TRUE(b);
 }

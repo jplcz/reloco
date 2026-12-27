@@ -572,7 +572,7 @@ public:
 
   /** @brief Runs @p t (from the reactor, not inside this call). `busy` if a task still runs;
    * `allocation_failed` if the frame that drives it could not be allocated. */
-  template <bool Local> [[nodiscard]] result<void> spawn(reloco::task<T, Local> t) noexcept {
+  template <bool Local> [[nodiscard]] result<void> spawn(reloco::task<T, Local> t RELOCO_STAYS_ON_THREAD) noexcept {
     if (running_) {
       return reloco::unexpected(error::busy);
     }
@@ -621,7 +621,8 @@ public:
   }
 
 private:
-  template <bool Local> static reloco::local_task<void> drive(task_handle *self, reloco::task<T, Local> t) noexcept {
+  template <bool Local>
+  static reloco::local_task<void> drive(task_handle *self, reloco::task<T, Local> t RELOCO_STAYS_ON_THREAD) noexcept {
     auto outcome = co_await std::move(t);
     RELOCO_UNSAFE("self is the handle that owns this driver, and the handle destroys the driver before it dies") {
       self->end(std::move(outcome));

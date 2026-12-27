@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
@@ -79,10 +81,10 @@ TEST(IntrusiveSplayTreeTest, TryFindMissingFails) {
 TEST(IntrusiveSplayTreeTest, FindSplaysFoundNodeToRoot) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
     tree_type tree;
-    std::vector<node> nodes(10);
+    const test_cell<std::vector<node>> nodes(std::size_t{10});
     for (std::size_t i = 0; i < 10; ++i) {
-      nodes[i].key = static_cast<int>(i);
-      ASSERT_TRUE(tree.try_insert(nodes[i]).has_value());
+      (*nodes)[i].key = static_cast<int>(i);
+      ASSERT_TRUE(tree.try_insert((*nodes)[i]).has_value());
     }
 
     auto found = tree.try_find(3);
@@ -93,17 +95,17 @@ TEST(IntrusiveSplayTreeTest, FindSplaysFoundNodeToRoot) {
     for (const auto &n : tree)
       observed.push_back(n.key);
     EXPECT_EQ(observed, (std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
-    EXPECT_EQ(&found.value(), &nodes[3]);
+    EXPECT_EQ(&found.value(), &(*nodes)[3]);
   }
 }
 
 TEST(IntrusiveSplayTreeTest, ContainsDoesNotRestructure) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
     tree_type tree;
-    std::vector<node> nodes(5);
+    const test_cell<std::vector<node>> nodes(std::size_t{5});
     for (std::size_t i = 0; i < 5; ++i) {
-      nodes[i].key = static_cast<int>(i);
-      ASSERT_TRUE(tree.try_insert(nodes[i]).has_value());
+      (*nodes)[i].key = static_cast<int>(i);
+      ASSERT_TRUE(tree.try_insert((*nodes)[i]).has_value());
     }
     // contains() is read-only; repeated calls must not change tree contents or order.
     for (std::size_t i = 0; i < 5; ++i)
@@ -118,10 +120,10 @@ TEST(IntrusiveSplayTreeTest, ContainsDoesNotRestructure) {
 TEST(IntrusiveSplayTreeTest, ConstTryFindIsReadOnlyPeek) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
     tree_type tree;
-    std::vector<node> nodes(5);
+    const test_cell<std::vector<node>> nodes(std::size_t{5});
     for (std::size_t i = 0; i < 5; ++i) {
-      nodes[i].key = static_cast<int>(i);
-      ASSERT_TRUE(tree.try_insert(nodes[i]).has_value());
+      (*nodes)[i].key = static_cast<int>(i);
+      ASSERT_TRUE(tree.try_insert((*nodes)[i]).has_value());
     }
     const tree_type &const_tree = tree;
 
@@ -134,7 +136,7 @@ TEST(IntrusiveSplayTreeTest, ConstTryFindIsReadOnlyPeek) {
     static_assert(std::is_same<decltype(found)::value_type, node &>::value,
                   "const try_find must still return a mutable reference");
     EXPECT_EQ(found->key, 3);
-    EXPECT_EQ(&found.value(), &nodes[3]);
+    EXPECT_EQ(&found.value(), &(*nodes)[3]);
 
     auto missing = const_tree.try_find(42);
     ASSERT_FALSE(missing.has_value());
@@ -144,7 +146,7 @@ TEST(IntrusiveSplayTreeTest, ConstTryFindIsReadOnlyPeek) {
     for (std::size_t i = 0; i < 5; ++i) {
       auto peek = const_tree.try_find(static_cast<int>(i));
       ASSERT_TRUE(peek.has_value());
-      EXPECT_EQ(&peek.value(), &nodes[i]);
+      EXPECT_EQ(&peek.value(), &(*nodes)[i]);
     }
     std::vector<int> observed;
     for (const auto &n : tree)
@@ -156,10 +158,10 @@ TEST(IntrusiveSplayTreeTest, ConstTryFindIsReadOnlyPeek) {
 TEST(IntrusiveSplayTreeTest, ConstTryFirstTryLastAreReadOnlyPeeks) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
     tree_type tree;
-    std::vector<node> nodes(5);
+    const test_cell<std::vector<node>> nodes(std::size_t{5});
     for (std::size_t i = 0; i < 5; ++i) {
-      nodes[i].key = static_cast<int>(i);
-      ASSERT_TRUE(tree.try_insert(nodes[i]).has_value());
+      (*nodes)[i].key = static_cast<int>(i);
+      ASSERT_TRUE(tree.try_insert((*nodes)[i]).has_value());
     }
     const tree_type &const_tree = tree;
 
@@ -214,14 +216,14 @@ TEST(IntrusiveSplayTreeTest, TryRemoveByKey) {
 TEST(IntrusiveSplayTreeTest, RemoveByNodeReference) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
     tree_type tree;
-    node a{1, "one", {}};
+    const test_cell<node> a([] { return node{1, "one", {}}; });
     node b{2, "two", {}};
-    ASSERT_TRUE(tree.try_insert(a).has_value());
+    ASSERT_TRUE(tree.try_insert(*a).has_value());
     ASSERT_TRUE(tree.try_insert(b).has_value());
 
-    tree.remove(a);
+    tree.remove(*a);
     EXPECT_EQ(tree.size(), 1);
-    EXPECT_FALSE(a.hook.is_linked());
+    EXPECT_FALSE(a->hook.is_linked());
     EXPECT_FALSE(tree.contains(1));
     EXPECT_TRUE(tree.contains(2));
   }
@@ -230,10 +232,10 @@ TEST(IntrusiveSplayTreeTest, RemoveByNodeReference) {
 TEST(IntrusiveSplayTreeTest, ReinsertAfterRemove) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
     tree_type tree;
-    node a{1, "one", {}};
-    ASSERT_TRUE(tree.try_insert(a).has_value());
-    tree.remove(a);
-    ASSERT_TRUE(tree.try_insert(a).has_value());
+    const test_cell<node> a([] { return node{1, "one", {}}; });
+    ASSERT_TRUE(tree.try_insert(*a).has_value());
+    tree.remove(*a);
+    ASSERT_TRUE(tree.try_insert(*a).has_value());
     EXPECT_TRUE(tree.contains(1));
     EXPECT_EQ(tree.size(), 1);
   }
@@ -242,11 +244,11 @@ TEST(IntrusiveSplayTreeTest, ReinsertAfterRemove) {
 TEST(IntrusiveSplayTreeTest, IterationIsAscendingOrder) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
     tree_type tree;
-    std::vector<node> nodes(10);
+    const test_cell<std::vector<node>> nodes(std::size_t{10});
     std::vector<int> keys{5, 3, 8, 1, 9, 2, 7, 4, 6, 0};
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
-      nodes[i].key = keys[i];
-      ASSERT_TRUE(tree.try_insert(nodes[i]).has_value());
+    for (std::size_t i = 0; i < nodes->size(); ++i) {
+      (*nodes)[i].key = keys[i];
+      ASSERT_TRUE(tree.try_insert((*nodes)[i]).has_value());
     }
 
     std::vector<int> observed;
@@ -270,10 +272,10 @@ TEST(IntrusiveSplayTreeTest, FirstLastPopFirstPopLast) {
     EXPECT_EQ(tree.try_first().error(), reloco::error::container_empty);
     EXPECT_EQ(tree.try_last().error(), reloco::error::container_empty);
 
-    std::vector<node> nodes(5);
+    const test_cell<std::vector<node>> nodes(std::size_t{5});
     for (std::size_t i = 0; i < 5; ++i) {
-      nodes[i].key = static_cast<int>(i);
-      ASSERT_TRUE(tree.try_insert(nodes[i]).has_value());
+      (*nodes)[i].key = static_cast<int>(i);
+      ASSERT_TRUE(tree.try_insert((*nodes)[i]).has_value());
     }
 
     auto first = tree.try_first();
@@ -286,12 +288,12 @@ TEST(IntrusiveSplayTreeTest, FirstLastPopFirstPopLast) {
     auto popped_first = tree.try_pop_first();
     ASSERT_TRUE(popped_first.has_value());
     EXPECT_EQ(popped_first->key, 0);
-    EXPECT_FALSE(nodes[0].hook.is_linked());
+    EXPECT_FALSE((*nodes)[0].hook.is_linked());
 
     auto popped_last = tree.try_pop_last();
     ASSERT_TRUE(popped_last.has_value());
     EXPECT_EQ(popped_last->key, 4);
-    EXPECT_FALSE(nodes[4].hook.is_linked());
+    EXPECT_FALSE((*nodes)[4].hook.is_linked());
 
     EXPECT_EQ(tree.size(), 3);
   }
@@ -299,20 +301,20 @@ TEST(IntrusiveSplayTreeTest, FirstLastPopFirstPopLast) {
 
 TEST(IntrusiveSplayTreeTest, ClearUnlinksEveryNode) {
   tree_type tree;
-  node a{1, "one", {}};
+  const test_cell<node> a([] { return node{1, "one", {}}; });
   node b{2, "two", {}};
-  ASSERT_TRUE(tree.try_insert(a).has_value());
+  ASSERT_TRUE(tree.try_insert(*a).has_value());
   ASSERT_TRUE(tree.try_insert(b).has_value());
 
   tree.clear();
   EXPECT_EQ(tree.size(), 0);
   EXPECT_TRUE(tree.empty());
-  EXPECT_FALSE(a.hook.is_linked());
+  EXPECT_FALSE(a->hook.is_linked());
   EXPECT_FALSE(b.hook.is_linked());
   EXPECT_FALSE(tree.contains(1));
   EXPECT_FALSE(tree.contains(2));
 
-  ASSERT_TRUE(tree.try_insert(a).has_value());
+  ASSERT_TRUE(tree.try_insert(*a).has_value());
   EXPECT_TRUE(tree.contains(1));
 }
 
@@ -320,18 +322,18 @@ TEST(IntrusiveSplayTreeTest, IteratorToAndErase) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
     tree_type tree;
     node a{1, "one", {}};
-    node b{2, "two", {}};
+    const test_cell<node> b([] { return node{2, "two", {}}; });
     node c{3, "three", {}};
     ASSERT_TRUE(tree.try_insert(a).has_value());
-    ASSERT_TRUE(tree.try_insert(b).has_value());
+    ASSERT_TRUE(tree.try_insert(*b).has_value());
     ASSERT_TRUE(tree.try_insert(c).has_value());
 
-    auto it = tree.iterator_to(b);
+    auto it = tree.iterator_to(*b);
     EXPECT_EQ(it->key, 2);
 
     auto next = tree.erase(it);
     EXPECT_EQ(next->key, 3);
-    EXPECT_FALSE(b.hook.is_linked());
+    EXPECT_FALSE(b->hook.is_linked());
     EXPECT_EQ(tree.size(), 2);
   }
 }
@@ -366,15 +368,15 @@ TEST(IntrusiveSplayTreeTest, StressInsertRemovePreservesOrderAndSize) {
                 "documented contracts, on objects the test owns") {
     tree_type tree;
     constexpr std::size_t n = 2000;
-    std::vector<node> nodes(n);
+    const test_cell<std::vector<node>> nodes(n);
     std::vector<int> keys(n);
     for (std::size_t i = 0; i < n; ++i)
       keys[i] = static_cast<int>(i);
     std::mt19937 rng(54321);
     std::shuffle(keys.begin(), keys.end(), rng);
     for (std::size_t i = 0; i < n; ++i) {
-      nodes[i].key = keys[i];
-      ASSERT_TRUE(tree.try_insert(nodes[i]).has_value());
+      (*nodes)[i].key = keys[i];
+      ASSERT_TRUE(tree.try_insert((*nodes)[i]).has_value());
     }
     ASSERT_EQ(tree.size(), n);
 
@@ -484,32 +486,32 @@ TEST(IntrusiveSplayTreeTest, BoundedRange) {
 TEST(IntrusiveSplayTreeTest, RangeErase) {
   RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds; unsafe APIs are called under their "
                 "documented contracts, on objects the test owns") {
-    tree_type tree;
+    const test_cell<tree_type> tree{};
     node nodes[] = {{10, "a", {}}, {20, "b", {}}, {30, "c", {}}, {40, "d", {}}, {50, "e", {}}};
     for (auto &n : nodes)
-      ASSERT_TRUE(tree.try_insert(n).has_value());
+      ASSERT_TRUE(tree->try_insert(n).has_value());
 
-    auto first = tree.lower_bound(20);
-    auto last = tree.lower_bound(40);
-    auto next = tree.erase(first, last);
-    ASSERT_TRUE(next != tree.end());
+    auto first = tree->lower_bound(20);
+    auto last = tree->lower_bound(40);
+    auto next = tree->erase(first, last);
+    ASSERT_TRUE(next != tree->end());
     EXPECT_EQ(next->key, 40);
-    EXPECT_EQ(tree.size(), 3);
-    EXPECT_TRUE(tree.contains(10));
-    EXPECT_FALSE(tree.contains(20));
-    EXPECT_FALSE(tree.contains(30));
-    EXPECT_TRUE(tree.contains(40));
-    EXPECT_TRUE(tree.contains(50));
+    EXPECT_EQ(tree->size(), 3);
+    EXPECT_TRUE(tree->contains(10));
+    EXPECT_FALSE(tree->contains(20));
+    EXPECT_FALSE(tree->contains(30));
+    EXPECT_TRUE(tree->contains(40));
+    EXPECT_TRUE(tree->contains(50));
 
     // An empty range (first == last) erases nothing.
-    auto same = tree.lower_bound(40);
-    auto unchanged = tree.erase(same, same);
+    auto same = tree->lower_bound(40);
+    auto unchanged = tree->erase(same, same);
     EXPECT_EQ(unchanged->key, 40);
-    EXPECT_EQ(tree.size(), 3);
+    EXPECT_EQ(tree->size(), 3);
 
     // The full range erases everything.
-    EXPECT_TRUE(tree.erase(tree.begin(), tree.end()) == tree.end());
-    EXPECT_TRUE(tree.empty());
+    EXPECT_TRUE(tree->erase(tree->begin(), tree->end()) == tree->end());
+    EXPECT_TRUE(tree->empty());
   }
 }
 
@@ -537,16 +539,16 @@ TEST(IntrusiveSplayTreeTest, RangeEraseAndDispose) {
 TEST(IntrusiveSplayTreeTest, EraseAndDispose) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
     tree_type tree;
-    node a{1, "one", {}};
+    const test_cell<node> a([] { return node{1, "one", {}}; });
     node b{2, "two", {}};
-    ASSERT_TRUE(tree.try_insert(a).has_value());
+    ASSERT_TRUE(tree.try_insert(*a).has_value());
     ASSERT_TRUE(tree.try_insert(b).has_value());
 
     std::vector<int> disposed;
-    auto it = tree.iterator_to(a);
+    auto it = tree.iterator_to(*a);
     auto next = tree.erase_and_dispose(it, [&](node &n) { disposed.push_back(n.key); });
     EXPECT_EQ(disposed, (std::vector<int>{1}));
-    EXPECT_FALSE(a.hook.is_linked());
+    EXPECT_FALSE(a->hook.is_linked());
     ASSERT_TRUE(next != tree.end());
     EXPECT_EQ(next->key, 2);
     EXPECT_EQ(tree.size(), 1);
@@ -556,13 +558,13 @@ TEST(IntrusiveSplayTreeTest, EraseAndDispose) {
 TEST(IntrusiveSplayTreeTest, RemoveAndDispose) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
     tree_type tree;
-    node a{1, "one", {}};
-    ASSERT_TRUE(tree.try_insert(a).has_value());
+    const test_cell<node> a([] { return node{1, "one", {}}; });
+    ASSERT_TRUE(tree.try_insert(*a).has_value());
 
     std::vector<int> disposed;
-    tree.remove_and_dispose(a, [&](node &n) { disposed.push_back(n.key); });
+    tree.remove_and_dispose(*a, [&](node &n) { disposed.push_back(n.key); });
     EXPECT_EQ(disposed, (std::vector<int>{1}));
-    EXPECT_FALSE(a.hook.is_linked());
+    EXPECT_FALSE(a->hook.is_linked());
     EXPECT_TRUE(tree.empty());
   }
 }
@@ -598,21 +600,21 @@ TEST(IntrusiveSplayTreeTest, ClearAndDispose) {
 TEST(IntrusiveSplayTreeTest, SpliceRetainsConflictsInSource) {
   RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds; unsafe APIs are called under their "
                 "documented contracts, on objects the test owns") {
-    tree_type source;
+    const test_cell<tree_type> source{};
     tree_type target;
     node src_nodes[] = {{10, "s10", {}}, {20, "s20", {}}, {30, "s30", {}}};
     node tgt_nodes[] = {{20, "t20", {}}, {40, "t40", {}}};
     for (auto &n : src_nodes)
-      ASSERT_TRUE(source.try_insert(n).has_value());
+      ASSERT_TRUE(source->try_insert(n).has_value());
     for (auto &n : tgt_nodes)
       ASSERT_TRUE(target.try_insert(n).has_value());
 
-    auto moved = target.splice(source, source.begin(), source.end());
+    auto moved = target.splice(*source, source->begin(), source->end());
     EXPECT_EQ(moved, 2); // 10 and 30 move; 20 conflicts and stays in source
 
-    EXPECT_EQ(source.size(), 1);
-    ASSERT_TRUE(source.contains(20));
-    auto found_20 = source.try_find(20);
+    EXPECT_EQ(source->size(), 1);
+    ASSERT_TRUE(source->contains(20));
+    auto found_20 = source->try_find(20);
     ASSERT_TRUE(found_20.has_value());
     EXPECT_EQ(found_20->value, "s20");
 
@@ -645,20 +647,20 @@ TEST(IntrusiveSplayTreeTest, SpliceWholeTreeConvenienceOverload) {
 TEST(IntrusiveSplayTreeTest, SpliceReplaceEvictsConflictingTargetNode) {
   RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds; unsafe APIs are called under their "
                 "documented contracts, on objects the test owns") {
-    tree_type source;
+    const test_cell<tree_type> source{};
     tree_type target;
     node src_nodes[] = {{10, "s10", {}}, {20, "s20", {}}};
     node tgt_nodes[] = {{20, "t20", {}}, {40, "t40", {}}};
     for (auto &n : src_nodes)
-      ASSERT_TRUE(source.try_insert(n).has_value());
+      ASSERT_TRUE(source->try_insert(n).has_value());
     for (auto &n : tgt_nodes)
       ASSERT_TRUE(target.try_insert(n).has_value());
 
     std::vector<std::string> disposed;
     auto moved =
-        target.splice_replace(source, source.begin(), source.end(), [&](node &n) { disposed.push_back(n.value); });
+        target.splice_replace(*source, source->begin(), source->end(), [&](node &n) { disposed.push_back(n.value); });
     EXPECT_EQ(moved, 2); // every source node moves, none left behind
-    EXPECT_TRUE(source.empty());
+    EXPECT_TRUE(source->empty());
     EXPECT_EQ(disposed, (std::vector<std::string>{"t20"})); // the evicted target node
 
     EXPECT_EQ(target.size(), 3);
@@ -674,20 +676,20 @@ TEST(IntrusiveSplayTreeTest, SpliceReplaceEvictsConflictingTargetNode) {
 
 TEST(IntrusiveSplayTreeTest, SpliceDiscardKeepsExistingTargetNode) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
-    tree_type source;
+    const test_cell<tree_type> source{};
     tree_type target;
     reloco::array src_nodes = {node{10, "s10", {}}, node{20, "s20", {}}};
     reloco::array tgt_nodes = {node{20, "t20", {}}, node{40, "t40", {}}};
     for (auto &n : src_nodes)
-      ASSERT_TRUE(source.try_insert(n).has_value());
+      ASSERT_TRUE(source->try_insert(n).has_value());
     for (auto &n : tgt_nodes)
       ASSERT_TRUE(target.try_insert(n).has_value());
 
     std::vector<std::string> disposed;
     auto moved =
-        target.splice_discard(source, source.begin(), source.end(), [&](node &n) { disposed.push_back(n.value); });
+        target.splice_discard(*source, source->begin(), source->end(), [&](node &n) { disposed.push_back(n.value); });
     EXPECT_EQ(moved, 1); // only 10 moves; 20 is discarded
-    EXPECT_TRUE(source.empty());
+    EXPECT_TRUE(source->empty());
     EXPECT_EQ(disposed, (std::vector<std::string>{"s20"})); // the discarded source node
 
     EXPECT_EQ(target.size(), 3);

@@ -149,11 +149,14 @@ public:
   [[nodiscard]] RELOCO_UNSAFE(
       "callers write every new element before reading it: the new elements are "
       "uninitialized") static result<inline_vector> try_create_for_overwrite(size_type count) noexcept {
-    inline_vector vec;
-    if (auto res = vec.try_resize_for_overwrite(count); !res) {
-      return reloco::unexpected(res.error());
+    RELOCO_UNSAFE("this function's contract: callers write every new element before reading it: the new elements are "
+                  "uninitialized") {
+      inline_vector vec;
+      if (auto res = vec.try_resize_for_overwrite(count); !res) {
+        return reloco::unexpected(res.error());
+      }
+      return vec;
     }
-    return vec;
   }
 
   inline_vector(const inline_vector &) = delete;

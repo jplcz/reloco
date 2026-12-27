@@ -74,10 +74,12 @@ template <typename T> [[nodiscard]] inline T *dangling() noexcept {
  * @brief @p p as a pointer to `U` (Rust's `<*mut T>::cast`): the same address, nothing read. Using the result is
  * unsafe code that must know a `U` lives there. It never casts away const (Rust's `cast_mut` is a separate step).
  */
-template <typename U, typename T> [[nodiscard]] inline U *cast(T *p) noexcept {
+template <typename U, typename T> [[nodiscard]] inline U *cast(T *p RELOCO_LIFETIMEBOUND) noexcept {
   static_assert(std::is_const_v<U> || !std::is_const_v<T>, "ptr::cast does not cast away const");
   using void_ptr = std::conditional_t<std::is_const_v<T>, const void *, void *>;
-  return static_cast<U *>(static_cast<void_ptr>(p));
+  RELOCO_UNSAFE("only a pointer is made: reading or writing through it is the caller's unsafe code") {
+    return static_cast<U *>(static_cast<void_ptr>(p));
+  }
 }
 
 /**
@@ -106,7 +108,7 @@ template <typename T> [[nodiscard]] inline T *with_exposed_provenance(std::uintp
  * leave the object @p p points into, which built-in pointer arithmetic may not. Using the result is unsafe code
  * that must know what lives there.
  */
-template <typename T> [[nodiscard]] inline T *wrapping_byte_add(T *p, std::size_t count) noexcept {
+template <typename T> [[nodiscard]] inline T *wrapping_byte_add(T *p RELOCO_LIFETIMEBOUND, std::size_t count) noexcept {
   RELOCO_UNSAFE("only an address is made, through an integer: nothing is read or written") {
     return reinterpret_cast<T *>(reinterpret_cast<std::uintptr_t>(p) + count);
   }

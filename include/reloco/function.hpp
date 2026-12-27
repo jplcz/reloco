@@ -180,7 +180,9 @@ public:
    */
   RELOCO_UNSAFE("callers ensure it is not empty") R unsafe_call(Args... args) const {
     RELOCO_DEBUG_ASSERT(vtable_ != nullptr, "function: call to an empty function");
-    return vtable_->invoke(&storage_, std::forward<Args>(args)...);
+    RELOCO_UNSAFE("the caller ensures it is not empty, so vtable_ is the table of the callable in storage_") {
+      return vtable_->invoke(&storage_, std::forward<Args>(args)...);
+    }
   }
 
   /**

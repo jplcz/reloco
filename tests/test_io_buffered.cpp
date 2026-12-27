@@ -4,6 +4,8 @@
 
 // buffered.hpp, on the platform's default reactor. Built as C++17 and as C++20.
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/buffered.hpp>
@@ -50,7 +52,12 @@ result<std::pair<stream, stream>> make_pair() {
 #endif
 
 template <typename T> error error_of(const result<T> &v) noexcept { return v ? error{} : v.error(); }
-std::string text(string_view v) { return std::string(v.begin(), v.end()); }
+std::string text(string_view v) {
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    return std::string(v.begin(), v.end());
+  }
+}
 std::string text(span<const std::byte> v) { return text(string_view::from_bytes(v)); }
 
 io::read_buffer reader(std::size_t n) {
@@ -74,31 +81,40 @@ protected:
     peer.emplace(std::move(ends->second));
     ASSERT_TRUE(mine->set_nonblocking(true) && peer->set_nonblocking(true));
   }
-  void put(string_view bytes) { ASSERT_TRUE(peer->write_all(bytes.as_bytes())); }
-  void settle() {
+  void put(string_view bytes) const { ASSERT_TRUE(peer->write_all(bytes.as_bytes())); }
+  void settle() const {
     for (int i = 0; i < 10; ++i) {
       ASSERT_TRUE(r.poll());
     }
   }
   /** Reads messages until something other than a message comes: "none" at the end, or the error. */
-  template <typename Op, typename Start> std::vector<std::string> all(Op &op, Start start) {
-    std::vector<std::string> got;
-    bool more = true;
-    while (more) {
-      start(op, [&](auto item) noexcept {
-        if (!item) {
-          got.push_back("error " + std::to_string(static_cast<int>(item.error())));
-          more = false;
-        } else if (!item->has_value()) {
-          got.push_back("none");
-          more = false;
-        } else {
-          got.push_back(text(**item));
+  template <typename Op, typename Start> std::vector<std::string> all(Op &op, Start start) const {
+    struct outcome {
+      std::vector<std::string> got{};
+      bool more{true};
+    };
+    const std::shared_ptr<test_cell<outcome>> out = std::make_shared<test_cell<outcome>>(); // as long as op may use it
+    const auto now = [&out]() -> outcome & {
+      RELOCO_UNSAFE("made just above, and never null") { return **out; }
+    };
+    while (now().more) {
+      start(op, [out](auto item) noexcept {
+        RELOCO_UNSAFE("made by all(), and never null") {
+          outcome &o = **out;
+          if (!item) {
+            o.got.push_back("error " + std::to_string(static_cast<int>(item.error())));
+            o.more = false;
+          } else if (!item->has_value()) {
+            o.got.push_back("none");
+            o.more = false;
+          } else {
+            o.got.push_back(text(**item));
+          }
         }
       });
       EXPECT_TRUE(r.run());
     }
-    return got;
+    return now().got;
   }
 
   reactor r;
@@ -111,33 +127,34 @@ std::string failed(error e) { return "error " + std::to_string(static_cast<int>(
 TEST_F(IoBufferedTest, Lines) {
   put("one\r\n\ntwo\nlast");
   ASSERT_TRUE(peer->shutdown(reloco::net::shutdown_mode::write));
-  auto in = reader(5); // every line but the first fits only after the buffer has been moved up
+  const test_cell<io::read_buffer> in(
+      reader(5)); // every line but the first fits only after the buffer has been moved up
   io::read_line_operation<reactor> op(r);
-  const auto got = all(op, [&](auto &o, auto handler) { io::async_read_line(o, *mine, in, handler); });
+  const auto got = all(op, [&in, &from = *mine](auto &o, auto handler) { io::async_read_line(o, from, *in, handler); });
   EXPECT_EQ(got, (std::vector<std::string>{"one", "", "two", "last", "none"}));
 }
 
 TEST_F(IoBufferedTest, ALineThatDoesNotFit) {
   put("12345678\n");
-  auto in = reader(8);
+  const test_cell<io::read_buffer> in(reader(8));
   io::read_line_operation<reactor> op(r);
-  auto start = [&](auto &o, auto handler) { io::async_read_line(o, *mine, in, handler); };
+  const auto start = [&in, &from = *mine](auto &o, auto handler) { io::async_read_line(o, from, *in, handler); };
   EXPECT_EQ(all(op, start), (std::vector<std::string>{failed(error::capacity_exceeded)}));
-  EXPECT_EQ(text(in.buffered()), "12345678"); // untouched
+  EXPECT_EQ(text(in->buffered()), "12345678"); // untouched
 }
 
 TEST_F(IoBufferedTest, BytesArriveOneByOne) {
   auto in = reader(16);
-  std::vector<std::string> got;
+  const test_cell<std::vector<std::string>> got{};
   io::read_until_operation<reactor> op(r);
-  io::async_read_until(op, *mine, in, std::byte{';'}, [&got](auto item) noexcept { got.push_back(text(**item)); });
+  io::async_read_until(op, *mine, in, std::byte{';'}, [&got](auto item) noexcept { got->push_back(text(**item)); });
   for (const char c : std::string("ab;c")) {
     settle();
-    EXPECT_TRUE(got.empty());
+    EXPECT_TRUE(got->empty());
     put(string_view(&c, 1));
     if (c == ';') {
       settle();
-      EXPECT_EQ(got, (std::vector<std::string>{"ab"}));
+      EXPECT_EQ(*got, (std::vector<std::string>{"ab"}));
       break;
     }
   }
@@ -147,36 +164,38 @@ TEST_F(IoBufferedTest, Frames) {
   using order = io::length_prefix::byte_order;
   for (const auto &format : {io::length_prefix(2), io::length_prefix(8, order::little), io::length_prefix(1)}) {
     auto out = output(64);
-    auto in = reader(16);
+    const test_cell<io::read_buffer> in(reader(16));
     ASSERT_TRUE(out.append_frame(format, string_view("hello").as_bytes()));
     ASSERT_TRUE(out.append_frame(format, {}));
     ASSERT_TRUE(out.append_frame(format, string_view("12345678").as_bytes()));
+    const test_cell<error> e{error::busy};
     io::write_buffered_operation<reactor> flush(r);
-    error e = error::busy;
-    io::async_flush(flush, *peer, out, [&e](result<void> v) noexcept { e = error_of(v); });
+    io::async_flush(flush, *peer, out, [&e](result<void> v) noexcept { *e = error_of(v); });
     ASSERT_TRUE(r.run());
-    EXPECT_EQ(e, error{});
+    EXPECT_EQ(*e, error{});
     EXPECT_TRUE(out.pending().empty());
 
+    const test_cell<std::vector<std::string>> got{};
     io::read_frame_operation<reactor, io::length_prefix> op(r);
-    std::vector<std::string> got;
     for (int i = 0; i < 3; ++i) {
-      io::async_read_frame(op, *mine, in, format, [&got](auto item) noexcept { got.push_back(text(**item)); });
+      io::async_read_frame(op, *mine, *in, format, [&got](auto item) noexcept { got->push_back(text(**item)); });
       ASSERT_TRUE(r.run());
     }
-    EXPECT_EQ(got, (std::vector<std::string>{"hello", "", "12345678"}));
+    EXPECT_EQ(*got, (std::vector<std::string>{"hello", "", "12345678"}));
   }
   EXPECT_EQ(error_of(output(1024).append_frame(io::length_prefix(1), span<const std::byte>(output(300).pending()))),
             error{});
 }
 
 TEST_F(IoBufferedTest, BadFrames) {
-  auto in = reader(16);
+  const test_cell<io::read_buffer> in(reader(16));
   io::read_frame_operation<reactor, io::length_prefix> op(r);
-  auto start = [&](auto &o, auto handler) { io::async_read_frame(o, *mine, in, io::length_prefix(1), handler); };
+  const auto start = [&in, &from = *mine](auto &o, auto handler) {
+    io::async_read_frame(o, from, *in, io::length_prefix(1), handler);
+  };
   put(string_view("\x10", 1)); // with the prefix, one more than the buffer holds
   EXPECT_EQ(all(op, start), (std::vector<std::string>{failed(error::message_too_large)}));
-  in.consume(1);
+  in->consume(1);
   put(string_view("\x03", 1));
   put("ab");
   ASSERT_TRUE(peer->shutdown(reloco::net::shutdown_mode::write));
@@ -192,64 +211,65 @@ TEST_F(IoBufferedTest, BadFrames) {
 }
 
 TEST_F(IoBufferedTest, FillAndExactReads) {
-  auto in = reader(8);
+  const test_cell<io::read_buffer> in(reader(8));
   put("abcdefghijkl");
-  std::string got;
+  const test_cell<std::string> got{};
+  const test_cell<error> e{error::busy};
   io::fill_operation<reactor> fill(r);
-  io::async_fill(fill, *mine, in, 3, [&got](result<span<const std::byte>> v) noexcept { got = text(*v); });
+  io::async_fill(fill, *mine, *in, 3, [&got](result<span<const std::byte>> v) noexcept { *got = text(*v); });
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(got, "abcdefgh");
-  in.consume(1);
+  EXPECT_EQ(*got, "abcdefgh");
+  in->consume(1);
   std::string big(11, ' ');
   span<std::byte> room;
   RELOCO_UNSAFE("test code: the string's own bytes") {
     room = span<std::byte>(reinterpret_cast<std::byte *>(big.data()), big.size());
   }
-  error e = error::busy;
   io::read_exact_operation<reactor> exact(r);
-  io::async_read_exact(exact, *mine, in, room, [&e](result<void> v) noexcept { e = error_of(v); });
+  io::async_read_exact(exact, *mine, *in, room, [&e](result<void> v) noexcept { *e = error_of(v); });
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error{});
+  EXPECT_EQ(*e, error{});
   EXPECT_EQ(big, "bcdefghijkl");
 
   put("x");
   ASSERT_TRUE(peer->shutdown(reloco::net::shutdown_mode::write));
-  io::async_read_exact(exact, *mine, in, room.first(2), [&e](result<void> v) noexcept { e = error_of(v); });
+  io::async_read_exact(exact, *mine, *in, room.first(2), [&e](result<void> v) noexcept { *e = error_of(v); });
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error::out_of_bounds);
-  io::async_fill(fill, *mine, in, 9, [&e](auto v) noexcept { e = error_of(v); });
+  EXPECT_EQ(*e, error::out_of_bounds);
+  io::async_fill(fill, *mine, *in, 9, [&e](auto v) noexcept { *e = error_of(v); });
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error::capacity_exceeded);
+  EXPECT_EQ(*e, error::capacity_exceeded);
 }
 
 TEST_F(IoBufferedTest, CancellingAReadKeepsWhatWasRead) {
-  auto in = reader(16);
-  io::read_line_operation<reactor> op(r);
+  const test_cell<io::read_buffer> in(reader(16));
+  const test_cell<error> e{error::busy};
+  const test_cell<std::string> got{};
   reactor::cancel_signal stop(r);
-  error e = error::busy;
+  io::read_line_operation<reactor> op(r);
   put("hal");
-  io::async_read_line(op, *mine, in, [&e](auto v) noexcept { e = error_of(v); }, stop);
+  io::async_read_line(op, *mine, *in, [&e](auto v) noexcept { *e = error_of(v); }, stop);
   settle();
   stop.emit();
   settle();
-  EXPECT_EQ(e, error::operation_canceled);
+  EXPECT_EQ(*e, error::operation_canceled);
   put("f\n");
-  std::string got;
-  io::async_read_line(op, *mine, in, [&got](auto v) noexcept { got = text(**v); });
+  io::async_read_line(op, *mine, *in, [&got](auto v) noexcept { *got = text(**v); });
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(got, "half");
+  EXPECT_EQ(*got, "half");
 }
 
 TEST_F(IoBufferedTest, WritesMoreThanTheBufferOrTheSocketHolds) {
   std::string all;
-  auto out = output(1000);
+  const test_cell<io::write_buffer> out(output(1000));
+  const test_cell<error> e{};
+  const test_cell<std::string> part{};
   io::write_buffered_operation<reactor> write(r);
-  error e{};
-  auto done = [&e](result<void> v) noexcept { e = v ? e : v.error(); };
+  auto done = [&e](result<void> v) noexcept { *e = v ? *e : v.error(); };
   std::string received;
-  auto drain = [&] {
+  auto drain = [&received, &from = *mine] {
     reloco::array<std::byte, 4096> buf{};
-    while (auto n = mine->read(buf)) {
+    while (auto n = from.read(buf)) {
       if (*n == 0) {
         break;
       }
@@ -257,18 +277,18 @@ TEST_F(IoBufferedTest, WritesMoreThanTheBufferOrTheSocketHolds) {
     }
   };
   for (std::size_t i = 0; i < 60; ++i) {
-    const std::string part(i * 397 % 1500 + (i == 30 ? 600000 : 0), static_cast<char>('a' + i % 26));
-    all += part;
-    io::async_write_buffered(write, *peer, out, string_view(part).as_bytes(), done);
+    part->assign(i * 397 % 1500 + (i == 30 ? 600000 : 0), static_cast<char>('a' + i % 26));
+    all += *part;
+    io::async_write_buffered(write, *peer, *out, string_view(*part).as_bytes(), done);
     while (write.busy()) {
       ASSERT_TRUE(r.poll());
       drain();
     }
   }
-  io::async_flush(write, *peer, out, done);
+  io::async_flush(write, *peer, *out, done);
   ASSERT_TRUE(r.run());
   drain();
-  EXPECT_EQ(e, error{});
+  EXPECT_EQ(*e, error{});
   EXPECT_TRUE(received == all);
 }
 

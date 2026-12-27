@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/array.hpp>
@@ -101,30 +103,30 @@ TEST(CollectionViewTest, ReadOnlyViewOverStdArrayReportsSizeAndAccess) {
 }
 
 TEST(CollectionViewTest, MutableViewOverRelocoArrayMutatesThroughAt) {
-  reloco::array<int, 3> a{1, 2, 3};
-  mutable_collection_view<int> mcv(a);
+  const test_cell<reloco::array<int, 3>> a{1, 2, 3};
+  mutable_collection_view<int> mcv(*a);
 
   static_assert(std::is_same_v<decltype(mcv.at(0)), int &>);
   static_assert(std::is_same_v<decltype(mcv.data()), int *>);
 
   mcv.at(0) = 100;
-  EXPECT_EQ(a[0], 100);
+  EXPECT_EQ((*a)[0], 100);
 
   auto at_result = mcv.try_at(1);
   ASSERT_TRUE(at_result.has_value());
   at_result.value() = 200;
-  EXPECT_EQ(a[1], 200);
+  EXPECT_EQ((*a)[1], 200);
 }
 
 TEST(CollectionViewTest, MutableViewOverRelocoArrayMutatesThroughData) {
-  reloco::array<int, 3> a{1, 2, 3};
-  mutable_collection_view<int> mcv(a);
+  const test_cell<reloco::array<int, 3>> a{1, 2, 3};
+  mutable_collection_view<int> mcv(*a);
 
   ASSERT_TRUE(mcv.data() != nullptr);
 
   RELOCO_UNSAFE("the view covers the 3 elements of a, so data()[2] is in range") { mcv.data()[2] = 42; }
 
-  EXPECT_EQ(a[2], 42);
+  EXPECT_EQ((*a)[2], 42);
 
   auto data_result = mcv.try_data();
   ASSERT_TRUE(data_result.has_value());
@@ -132,7 +134,7 @@ TEST(CollectionViewTest, MutableViewOverRelocoArrayMutatesThroughData) {
     (*data_result)[0] = 7;
   }
 
-  EXPECT_EQ(a[0], 7);
+  EXPECT_EQ((*a)[0], 7);
 }
 
 TEST(CollectionViewTest, MutableViewForEachMutatesEveryElement) {

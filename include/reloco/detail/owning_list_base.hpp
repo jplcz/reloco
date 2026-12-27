@@ -178,12 +178,14 @@ public:
 
   // ---- factories (fallible-construction protocol) ----
 
-  [[nodiscard]] static result<Derived> try_allocate(allocator_ref alloc) noexcept { return Derived(alloc); }
+  [[nodiscard]] static result<Derived> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
+    return Derived(alloc);
+  }
 
   [[nodiscard]] static result<Derived> try_create() noexcept { return Derived(default_allocator()); }
 
   /** @brief Deep copy using @p alloc for the new nodes. Fails if allocating or cloning an element fails. */
-  [[nodiscard]] result<Derived> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<Derived> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     Derived out(alloc);
     node_type *last = nullptr;
     for (const T &value : *this) {
@@ -1125,7 +1127,7 @@ private:
   }
 
   // Links an already detached node before `pos` (append when `pos` is `end()`).
-  void place_before(const_iterator pos, node_type &node) noexcept {
+  void place_before(const_iterator pos, node_type &node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     if (pos == cend()) {
       if constexpr (Policy::has_push_back) {
         RELOCO_UNSAFE("node is linked nowhere (callers pass a popped or fresh node)") { queue_.push_back(node); }

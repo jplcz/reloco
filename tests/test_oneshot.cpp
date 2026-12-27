@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/duration.hpp>
 #include <reloco/oneshot.hpp>
@@ -79,7 +81,7 @@ TEST(OneshotTest, DeliversAcrossThreads) {
   auto rx = std::move(ends->second);
 
   auto worker =
-      reloco::spawn([sender = std::move(tx)]() mutable noexcept { static_cast<void>(std::move(sender).send(99)); });
+      reloco::spawn([sender = std::move(tx)]() mutable noexcept { static_cast<void>(test_take(sender).send(99)); });
   ASSERT_TRUE(worker.has_value());
 
   auto value = rx.recv();

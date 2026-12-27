@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/intrusive_hash_table.hpp>
@@ -243,7 +245,7 @@ TEST(IntrusiveHashTableTest, MoveConstructionTransfersOwnership) {
   node a{1, "one", {}};
   ASSERT_TRUE(table_res->try_insert(a).has_value());
 
-  table_type moved(std::move(*table_res));
+  table_type moved(test_moved(table_res));
   EXPECT_EQ(moved.size(), 1);
   EXPECT_TRUE(moved.contains(1));
   EXPECT_EQ(table_res->bucket_count(), 0); // moved-from

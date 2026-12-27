@@ -333,7 +333,7 @@ template <unsigned Entries = RELOCO_IO_URING_ENTRIES> struct basic_uring_platfor
     posix_sync::mutex submit_lock{};
     bool sleeping{false}; // under submit_lock: a thread is in the kernel, so submit at once
     bool woken{false};    // detach() collected the wakeup: the next wait must not sleep
-    std::atomic<std::uint16_t> next_buffer_group{0};
+    mutable std::atomic<std::uint16_t> next_buffer_group{0};
   };
 
   struct watch_data {

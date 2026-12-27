@@ -192,10 +192,13 @@ public:
 
   RELOCO_UNSAFE("callers replace the type that lends out the bytes by one that allows what protection does")
   result<void> protect(map_protection protection) noexcept {
-    if (base_ == nullptr) {
-      return {};
+    RELOCO_UNSAFE("this function's contract: callers replace the type that lends out the bytes by one that allows what "
+                  "protection does") {
+      if (base_ == nullptr) {
+        return {};
+      }
+      return System::protect(base_, lead_ + size_, protection);
     }
-    return System::protect(base_, lead_ + size_, protection);
   }
 
   result<void> sync(std::size_t offset, std::size_t count, bool wait) const noexcept {
@@ -642,26 +645,37 @@ struct posix_map_system {
   }
 
   RELOCO_UNSAFE("callers pass a whole live mapping, which nothing uses afterwards")
-  static result<void> unmap(std::byte *base, std::size_t length) noexcept { return check(::munmap(base, length)); }
+  static result<void> unmap(std::byte *base, std::size_t length) noexcept {
+    RELOCO_UNSAFE("this function's contract: callers pass a whole live mapping, which nothing uses afterwards") {
+      return check(::munmap(base, length));
+    }
+  }
 
   RELOCO_UNSAFE("callers pass pages of a live mapping, and nothing relies on the access this takes away")
   static result<void> protect(std::byte *base, std::size_t length, map_protection protection) noexcept {
-    return check(::mprotect(base, length, protection_flags(protection)));
+    RELOCO_UNSAFE("this function's contract: callers pass pages of a live mapping, and nothing relies on the access "
+                  "this takes away") {
+      return check(::mprotect(base, length, protection_flags(protection)));
+    }
   }
 
   RELOCO_UNSAFE("callers pass pages of a live mapping")
   static result<void> sync(std::byte *base, std::size_t length, bool wait) noexcept {
-    return check(::msync(base, length, wait ? MS_SYNC : MS_ASYNC));
+    RELOCO_UNSAFE("this function's contract: callers pass pages of a live mapping") {
+      return check(::msync(base, length, wait ? MS_SYNC : MS_ASYNC));
+    }
   }
 
   RELOCO_UNSAFE("callers pass pages of a live mapping")
   static result<void> advise(std::byte *base, std::size_t length, map_advice advice) noexcept {
-    // posix_madvise returns the error instead of setting errno.
-    const int e = ::posix_madvise(base, length, advice_value(advice));
-    if (e != 0) {
-      return reloco::unexpected(from_errno(e));
+    RELOCO_UNSAFE("this function's contract: callers pass pages of a live mapping") {
+      // posix_madvise returns the error instead of setting errno.
+      const int e = ::posix_madvise(base, length, advice_value(advice));
+      if (e != 0) {
+        return reloco::unexpected(from_errno(e));
+      }
+      return {};
     }
-    return {};
   }
 
 private:

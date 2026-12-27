@@ -1340,10 +1340,9 @@ public:
    * @return The number of elements dropped.
    */
   template <typename Predicate> size_type consume_until(Predicate &&pred) & noexcept {
-    size_type dropped = 0;
-
-    auto it = std::find_if(this->begin(), this->end(), std::forward<Predicate>(pred));
-    dropped = static_cast<size_type>(it - this->begin());
+    // The iterators end with this statement: consume() moves the front they refer to.
+    const auto dropped = static_cast<size_type>(
+        std::find_if(this->cbegin(), this->cend(), std::forward<Predicate>(pred)) - this->cbegin());
 
     if (dropped > 0) {
       this->consume(dropped);

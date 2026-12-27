@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "../test_cell.hpp"
+
 #include "../../demos/kernel/example_kernels.hpp"
 #include "audit.hpp"
 
@@ -23,13 +25,13 @@ template <class T> std::vector<T> random_values(std::mt19937 &rng, std::size_t n
 }
 
 TEST(KernelExamplesTest, RescaleMatchesScalar) {
-  std::mt19937 rng(21);
+  const test_cell<std::mt19937> rng(std::uint_fast32_t{21});
   for (int iter = 0; iter < 300; ++iter) {
-    auto in = random_values<std::int32_t>(rng, rng() % 40, 1 << 20);
-    const std::size_t out_n = rng() % 4 == 0 ? rng() % 40 : in.size();
+    auto in = random_values<std::int32_t>(*rng, (*rng)() % 40, 1 << 20);
+    const std::size_t out_n = (*rng)() % 4 == 0 ? (*rng)() % 40 : in.size();
     const std::vector<std::int8_t> init(out_n, 5);
-    const auto mult = static_cast<std::int32_t>(rng() % 100000);
-    const auto shift = static_cast<unsigned>(rng() % 70); // includes invalid shifts
+    const auto mult = static_cast<std::int32_t>((*rng)() % 100000);
+    const auto shift = static_cast<unsigned>((*rng)() % 70); // includes invalid shifts
     audit::expect_same(
         init,
         [&](std::vector<std::int8_t> &o) {
@@ -63,18 +65,18 @@ TEST(KernelExamplesTest, RotatePairsMatchesScalar) {
 }
 
 TEST(KernelExamplesTest, RowDotsMatchesScalarForPaddedMatrices) {
-  std::mt19937 rng(23);
+  const test_cell<std::mt19937> rng(std::uint_fast32_t{23});
   for (int iter = 0; iter < 300; ++iter) {
-    const std::size_t rows = rng() % 11;
-    const std::size_t cols = rng() % 13;
-    const std::size_t stride = cols + rng() % 4;
+    const std::size_t rows = (*rng)() % 11;
+    const std::size_t cols = (*rng)() % 13;
+    const std::size_t stride = cols + (*rng)() % 4;
     const std::size_t need = rows == 0 || cols == 0 ? 0 : (rows - 1) * stride + cols;
-    auto data = random_values<std::int8_t>(rng, need + rng() % 3, 127);
-    auto x = random_values<std::int8_t>(rng, cols + rng() % 2, 127);
+    auto data = random_values<std::int8_t>(*rng, need + (*rng)() % 3, 127);
+    auto x = random_values<std::int8_t>(*rng, cols + (*rng)() % 2, 127);
     auto m = reloco::kernel::try_make_tensor<const std::int8_t, 2>(span<const std::int8_t>(data), {rows, cols},
                                                                    {stride, std::size_t{1}});
     ASSERT_TRUE(m.has_value());
-    const std::vector<std::int64_t> init(rows + rng() % 2, -1);
+    const std::vector<std::int64_t> init(rows + (*rng)() % 2, -1);
     audit::expect_same(
         init,
         [&](std::vector<std::int64_t> &o) {
@@ -95,11 +97,11 @@ TEST(KernelExamplesTest, RowDotsRejectsAShortVector) {
 }
 
 TEST(KernelExamplesTest, MovingSumMatchesScalar) {
-  std::mt19937 rng(24);
+  const test_cell<std::mt19937> rng(std::uint_fast32_t{24});
   for (int iter = 0; iter < 300; ++iter) {
-    auto in = random_values<std::int32_t>(rng, rng() % 30, 1000);
-    const std::size_t w = rng() % 12;
-    const std::size_t out_n = rng() % 4 == 0 ? rng() % 30 : in.size();
+    auto in = random_values<std::int32_t>(*rng, (*rng)() % 30, 1000);
+    const std::size_t w = (*rng)() % 12;
+    const std::size_t out_n = (*rng)() % 4 == 0 ? (*rng)() % 30 : in.size();
     const std::vector<std::int64_t> init(out_n, -7);
     audit::expect_same(
         init,

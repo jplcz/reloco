@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/cancellation.hpp>
 #include <reloco/event.hpp>
@@ -97,14 +99,14 @@ TEST(CancellationTest, DefaultTokenIsNeverCancelled) {
 }
 
 TEST(CancellationTest, CancelReachesEveryToken) {
-  reloco::cancellation_source source;
-  const auto a = source.token();
+  const test_cell<reloco::cancellation_source> source{};
+  const auto a = source->token();
   const auto b = a; // tokens copy freely
   EXPECT_TRUE(a.can_be_cancelled());
   EXPECT_FALSE(b.is_cancelled());
-  source.cancel();
-  source.cancel(); // idempotent
-  EXPECT_TRUE(source.is_cancelled());
+  source->cancel();
+  source->cancel(); // idempotent
+  EXPECT_TRUE(source->is_cancelled());
   EXPECT_TRUE(a.is_cancelled());
   const auto r = b.check();
   ASSERT_FALSE(r.has_value());

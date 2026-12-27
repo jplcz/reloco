@@ -232,7 +232,7 @@ public:
    * constructs a new `(Key, Mapped)` pair -- each moved entry's existing
    * node allocation is reused as-is (see `rbtree_base::append`).
    */
-  void append(map &other) & noexcept { base::append(other); }
+  void append(map &other RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept { base::append(other); }
 
   /**
    * @brief Rust `BTreeMap::retain` equivalent: keeps only the entries for

@@ -223,12 +223,13 @@ public:
   }
 
   /** @brief `malloc(bytes)`: allocates with the platform's natural alignment. */
-  [[nodiscard]] result<mem_block> try_malloc(std::size_t bytes) const noexcept {
+  [[nodiscard]] result<mem_block> try_malloc(std::size_t bytes) const noexcept RELOCO_LIFETIMEBOUND {
     return try_memalign(alignof(std::max_align_t), bytes);
   }
 
   /** @brief `memalign(alignment, bytes)`: allocates with an explicit (power-of-two) alignment. */
-  [[nodiscard]] result<mem_block> try_memalign(std::size_t alignment, std::size_t bytes) const noexcept {
+  [[nodiscard]] result<mem_block> try_memalign(std::size_t alignment,
+                                               std::size_t bytes) const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(detail::malloc_allocator_is_power_of_two(alignment),
                   "malloc_allocator: alignment must be a power of two");
     const std::size_t needed = required_block_size(alignment, bytes);
@@ -270,8 +271,8 @@ public:
       auto *hdr = header_from_user_ptr(ptr);
 
       unique_lock<Lock> locked(lock_);
-      RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
-                    "the header and its neighbors are read and merged under lock_") {
+      RELOCO_UNSAFE("this function's contract: callers pass null or a live block this context returned, and do not use "
+                    "it afterwards") {
         std::size_t size = hdr->size();
         auto *block_start = reinterpret_cast<std::byte *>(hdr);
 
@@ -332,8 +333,7 @@ public:
                                               std::size_t new_size) const noexcept {
     RELOCO_UNSAFE("callers pass a live block this context returned") {
       auto *hdr = header_from_user_ptr(ptr);
-      RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
-                    "the block's extent is read and grown under lock_") {
+      RELOCO_UNSAFE("this function's contract: callers pass a live block this context returned") {
         auto *user_ptr = static_cast<std::byte *>(ptr);
 
         unique_lock<Lock> locked(lock_);
@@ -388,7 +388,7 @@ public:
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass null or a live block this context returned, and use only the result afterwards")
       result<mem_block> try_reallocate(void *ptr, std::size_t /*old_size*/, std::size_t new_size,
-                                       std::size_t alignment) const noexcept {
+                                       std::size_t alignment) const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("callers pass null or a live block this context returned, and use only the result afterwards") {
       if (ptr == nullptr)
         return try_memalign(alignment, new_size);
@@ -429,8 +429,7 @@ private:
 
   RELOCO_UNSAFE("callers pass a live block this context returned")
   [[nodiscard]] static detail::malloc_block_header *header_from_user_ptr(void *ptr) noexcept {
-    RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
-                  "the size word right before the user pointer stores its offset from the header") {
+    RELOCO_UNSAFE("this function's contract: callers pass a live block this context returned") {
       auto *p = static_cast<std::byte *>(ptr);
 
       const std::size_t offset = *(reinterpret_cast<std::size_t *>(p) - 1);
@@ -443,8 +442,7 @@ private:
     RELOCO_UNSAFE("callers pass a live block this context returned") {
       unique_lock<Lock> locked(lock_);
       auto *hdr = header_from_user_ptr(ptr);
-      RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
-                    "hdr is its header, read under lock_") {
+      RELOCO_UNSAFE("this function's contract: callers pass a live block this context returned") {
         const std::size_t capacity =
             static_cast<std::size_t>(reinterpret_cast<std::byte *>(hdr) + hdr->size() - detail::malloc_footer_size -
                                      static_cast<std::byte *>(ptr));
@@ -746,25 +744,33 @@ public:
 
   /** @brief Allocates `bytes` with the platform's natural alignment. */
   [[nodiscard]] RELOCO_UNSAFE("callers free the block exactly once, through this allocator") result<mem_block> malloc(
-      std::size_t bytes) const noexcept {
+      std::size_t bytes) const noexcept RELOCO_LIFETIMEBOUND {
     return context_.try_malloc(bytes);
   }
 
   /** @brief Allocates `bytes` with an explicit (power-of-two) `alignment`. */
   [[nodiscard]] RELOCO_UNSAFE("callers free the block exactly once, through this allocator") result<mem_block> memalign(
-      std::size_t alignment, std::size_t bytes) const noexcept {
+      std::size_t alignment, std::size_t bytes) const noexcept RELOCO_LIFETIMEBOUND {
     return context_.try_memalign(alignment, bytes);
   }
 
   /** @brief Releases a block previously returned by `malloc`/`memalign`/`realloc` -- no size needed. */
   RELOCO_UNSAFE("callers pass a live block this allocator returned, and do not use it afterwards")
-  void free(void *ptr) const noexcept { context_.free(ptr); }
+  void free(void *ptr) const noexcept {
+    RELOCO_UNSAFE(
+        "this function's contract: callers pass a live block this allocator returned, and do not use it afterwards") {
+      context_.free(ptr);
+    }
+  }
 
   /** @brief Resizes a block previously returned by `malloc`/`memalign`/`realloc`, possibly moving it. */
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass a live block this allocator returned, and use only the returned one afterwards")
-      result<mem_block> realloc(void *ptr, std::size_t new_size) const noexcept {
-    return context_.try_reallocate(ptr, 0, new_size, alignof(std::max_align_t));
+      result<mem_block> realloc(void *ptr, std::size_t new_size) const noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("this function's contract: callers pass a live block this allocator returned, and use only the "
+                  "returned one afterwards") {
+      return context_.try_reallocate(ptr, 0, new_size, alignof(std::max_align_t));
+    }
   }
 
 private:

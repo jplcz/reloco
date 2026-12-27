@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/stack_allocator.hpp"
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -18,8 +20,11 @@ protected:
   stack_allocator alloc;
   allocator_ref ref;
 
-  RELOCO_UNSAFE("arena is a member declared before alloc, so it outlives it; the fixture and ref stay on one thread")
-  StackAllocatorTest() : alloc{stack_allocator_context(arena, sizeof(arena))}, ref{alloc.ref()} {}
+  StackAllocatorTest() : alloc{context_on(span<std::byte>(arena))}, ref{test_ref(alloc)} {}
+
+  static stack_allocator_context context_on(span<std::byte> bytes RELOCO_LIFETIMEBOUND) {
+    RELOCO_UNSAFE("bytes has the size given") { return stack_allocator_context(bytes.data(), bytes.size()); }
+  }
 
   void SetUp() override {
     RELOCO_UNSAFE("no block of the arena is live when a test starts") { alloc.context()->reset(); }

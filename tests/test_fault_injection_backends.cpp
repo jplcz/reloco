@@ -22,6 +22,8 @@
 // to select.
 #define RELOCO_ENABLE_FAULT_INJECTION
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/fault_injection_patterns.hpp>
 
@@ -61,43 +63,43 @@ TEST(FAULT_INJECTION_MODEL_SUITE, NoOpWhenNothingArmed) {
 }
 
 TEST(FAULT_INJECTION_MODEL_SUITE, HookFiresOnlyWhileArmed) {
-  int fire_count = 0;
-  auto hook = [&] { ++fire_count; };
+  const test_cell<int> fire_count{0};
+  auto hook = [&] { ++*fire_count; };
 
   {
     reloco::fault_injector<model_simple_point> fi(hook);
     EXPECT_TRUE(reloco::fault_armed<model_simple_point>());
     RELOCO_FAULT_POINT(model_simple_point);
     RELOCO_FAULT_POINT(model_simple_point);
-    EXPECT_EQ(2, fire_count);
+    EXPECT_EQ(2, *fire_count);
   }
 
   EXPECT_FALSE(reloco::fault_armed<model_simple_point>());
   RELOCO_FAULT_POINT(model_simple_point);
-  EXPECT_EQ(2, fire_count); // no further increments once disarmed
+  EXPECT_EQ(2, *fire_count); // no further increments once disarmed
 }
 
 TEST(FAULT_INJECTION_MODEL_SUITE, NestedDifferentTagsBothRemainFindable) {
-  int outer_calls = 0;
-  int inner_calls = 0;
-  auto hook_outer = [&] { ++outer_calls; };
-  auto hook_inner = [&] { ++inner_calls; };
+  const test_cell<int> outer_calls{0};
+  const test_cell<int> inner_calls{0};
+  auto hook_outer = [&] { ++*outer_calls; };
+  auto hook_inner = [&] { ++*inner_calls; };
 
   reloco::fault_injector<model_outer_point> outer(hook_outer);
   RELOCO_FAULT_POINT(model_outer_point);
-  EXPECT_EQ(1, outer_calls);
+  EXPECT_EQ(1, *outer_calls);
 
   {
     reloco::fault_injector<model_inner_point> inner(hook_inner);
     RELOCO_FAULT_POINT(model_inner_point);
     RELOCO_FAULT_POINT(model_outer_point); // outer_point still findable while inner is nested
-    EXPECT_EQ(1, inner_calls);
-    EXPECT_EQ(2, outer_calls);
+    EXPECT_EQ(1, *inner_calls);
+    EXPECT_EQ(2, *outer_calls);
   }
 
   RELOCO_FAULT_POINT(model_outer_point);
-  EXPECT_EQ(3, outer_calls);
-  EXPECT_EQ(1, inner_calls); // inner_point's hook did not fire again after its guard died
+  EXPECT_EQ(3, *outer_calls);
+  EXPECT_EQ(1, *inner_calls); // inner_point's hook did not fire again after its guard died
 }
 
 TEST(FAULT_INJECTION_MODEL_SUITE, ConvenienceMacroSetOverwritesUnconditionally) {
@@ -109,26 +111,26 @@ TEST(FAULT_INJECTION_MODEL_SUITE, ConvenienceMacroSetOverwritesUnconditionally) 
 }
 
 TEST(FAULT_INJECTION_MODEL_SUITE, ConvenienceMacroFireOnceFiresExactlyOnce) {
-  int fires = 0;
-  RELOCO_FAULT_FIRE_ONCE(fi, model_fire_once_point, [&] { ++fires; });
+  const test_cell<int> fires{0};
+  RELOCO_FAULT_FIRE_ONCE(fi, model_fire_once_point, [&] { ++*fires; });
 
   RELOCO_FAULT_POINT(model_fire_once_point);
   RELOCO_FAULT_POINT(model_fire_once_point);
   RELOCO_FAULT_POINT(model_fire_once_point);
-  EXPECT_EQ(1, fires);
+  EXPECT_EQ(1, *fires);
 }
 
 TEST(FAULT_INJECTION_MODEL_SUITE, RegisteredTagFiresAndKeepsItsName) {
-  int fires = 0;
+  const test_cell<int> fires{0};
   auto hook = [&fires](int &v) noexcept {
-    ++fires;
+    ++*fires;
     v = 5;
   };
   reloco::fault_injector<fault_model_test::registered_point, int> fi(hook);
 
   int x = 0;
   RELOCO_FAULT_POINT_ARGS(fault_model_test::registered_point, x);
-  EXPECT_EQ(1, fires);
+  EXPECT_EQ(1, *fires);
   EXPECT_EQ(5, x);
   EXPECT_STREQ("fault_model_test::registered_point", reloco::type_id_of<fault_model_test::registered_point>().name());
 }
@@ -139,8 +141,8 @@ TEST(FAULT_INJECTION_MODEL_SUITE, RegisteredTagFiresAndKeepsItsName) {
 // in type, count or order -- must behave as unarmed, never mis-cast. (The
 // per-Tag-slot design performs no such check by documented contract.)
 TEST(FAULT_INJECTION_MODEL_SUITE, SignatureMismatchNeverMatches) {
-  int fires = 0;
-  auto hook = [&fires](int &, long &) noexcept { ++fires; };
+  const test_cell<int> fires{0};
+  auto hook = [&fires](int &, long &) noexcept { ++*fires; };
   reloco::fault_injector<model_signature_point, int, long> fi(hook);
 
   EXPECT_TRUE((reloco::fault_armed<model_signature_point, int, long>()));
@@ -153,8 +155,8 @@ TEST(FAULT_INJECTION_MODEL_SUITE, SignatureMismatchNeverMatches) {
   long l = 0;
   RELOCO_FAULT_POINT_ARGS(model_signature_point, l, i); // swapped order
   RELOCO_FAULT_POINT_ARGS(model_signature_point, i);    // missing argument
-  EXPECT_EQ(0, fires);
+  EXPECT_EQ(0, *fires);
   RELOCO_FAULT_POINT_ARGS(model_signature_point, i, l); // exact signature
-  EXPECT_EQ(1, fires);
+  EXPECT_EQ(1, *fires);
 }
 #endif

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/call_location.hpp>
 #include <reloco/mutex.hpp>
@@ -35,9 +37,9 @@ TEST(SharedLockTest, ConstructingWithMutexLocksImmediately) {
 }
 
 TEST(SharedLockTest, MultipleSharedLocksAreConcurrentlyHeld) {
-  reloco::shared_mutex m;
-  reloco::shared_lock<reloco::shared_mutex> lk1(m);
-  reloco::shared_lock<reloco::shared_mutex> lk2(m, reloco::try_to_lock);
+  const test_cell<reloco::shared_mutex> m{};
+  reloco::shared_lock<reloco::shared_mutex> lk1(*m);
+  reloco::shared_lock<reloco::shared_mutex> lk2(*m, reloco::try_to_lock);
   EXPECT_TRUE(lk2.owns_lock());
 }
 
@@ -120,7 +122,7 @@ TEST(SharedLockTest, ReleaseDetachesWithoutUnlocking) {
   RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
     reloco::shared_mutex m;
     reloco::shared_lock<reloco::shared_mutex> lk(m);
-    reloco::shared_mutex *released = lk.release();
+    const reloco::shared_mutex *released = lk.release();
     EXPECT_EQ(released, &m);
     EXPECT_FALSE(lk.owns_lock());
     EXPECT_EQ(lk.mutex(), nullptr);

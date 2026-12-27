@@ -4,14 +4,18 @@
 
 // io/http.hpp and io/websocket.hpp, in memory and over sockets. Built as C++17 and as C++20.
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
+#include <reloco/cell.hpp>
 #include <reloco/io/coroutine.hpp>
 #include <reloco/io/http.hpp>
 #include <reloco/io/memory_stream.hpp>
 #include <reloco/io/platform.hpp>
 #include <reloco/io/sockets.hpp>
 #include <reloco/io/websocket.hpp>
+#include <reloco/lifetime.hpp>
 
 #if RELOCO_IO_HAS_DEFAULT_PLATFORM
 
@@ -31,9 +35,14 @@ using reloco::string_view;
 using reactor = io::reactor;
 using stream = io::memory_stream<reactor>;
 
-std::string str(string_view s) { return std::string(s.begin(), s.end()); }
+std::string str(string_view s) {
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    return std::string(s.begin(), s.end());
+  }
+}
 std::string str(span<const std::byte> b) { return str(string_view::from_bytes(b)); }
-string_view sv(const std::string &s) { return {s.data(), s.size()}; }
+string_view sv(const std::string &s RELOCO_LIFETIMEBOUND) { return {s.data(), s.size()}; }
 
 /** The value of @p r, which has one. */
 template <typename T> T get(const result<T> &r) {
@@ -52,52 +61,55 @@ protected:
 };
 
 struct reads_requests {
-  reactor &r;
+  const reactor &r;
   const stream &peer;
-  io::read_buffer &in;
-  io::stream_read_head_operation<stream> head{r};
-  io::stream_read_body_operation<stream> body{r};
-  http::body_decoder decoder{http::body_framing{}};
-  std::vector<std::string> targets{};
-  std::vector<std::string> bodies{};
-  error e{};
-  bool ended{false};
+  const test_cell<result<io::read_buffer>> &in;
+  const test_cell<io::stream_read_head_operation<stream>> head{r};
+  const test_cell<io::stream_read_body_operation<stream>> body{r};
+  const test_cell<http::body_decoder> decoder{http::body_framing{}};
+  const test_cell<std::vector<std::string>> targets{};
+  const test_cell<std::vector<std::string>> bodies{};
+  const test_cell<error> e{};
+  reloco::cell<bool> ended{false};
 
-  void next() noexcept {
-    io::async_read_head(head, peer, in, [this](result<reloco::optional<span<const std::byte>>> got) noexcept {
+  void next() const noexcept {
+    io::async_read_head(*head, peer, **in, [this](result<reloco::optional<span<const std::byte>>> got) noexcept {
       if (!got || !got->has_value()) {
-        e = got ? error{} : got.error();
-        ended = got.has_value();
+        *e = got ? error{} : got.error();
+        ended.set(got.has_value());
         return;
       }
       reloco::array<http::header, 8> storage{};
       const auto request = http::parse_request(**got, storage.as_span());
       ASSERT_TRUE(request);
-      targets.push_back(str(request->target));
-      bodies.emplace_back();
-      decoder = http::body_decoder(get(http::framing_of(*request)));
+      targets->push_back(str(request->target));
+      bodies->emplace_back();
+      *decoder = http::body_decoder(get(http::framing_of(*request)));
       more();
     });
   }
-  void more() noexcept {
-    io::async_read_body(body, peer, in, decoder, [this](result<span<const std::byte>> part) noexcept {
-      ASSERT_TRUE(part);
-      if (part->empty()) {
-        next();
-        return;
-      }
-      bodies.back() += str(*part);
-      more();
-    });
+  void more() const noexcept {
+    RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test "
+                  "made, within their bounds") {
+      io::async_read_body(*body, peer, **in, *decoder, [this](result<span<const std::byte>> part) noexcept {
+        ASSERT_TRUE(part);
+        if (part->empty()) {
+          next();
+          return;
+        }
+        bodies->back() += str(*part);
+        more();
+      });
+    }
   }
 };
 
 TEST_F(IoHttpTest, Handlers) {
   const stream a = pair.first();
   const stream b = pair.second();
-  auto in = io::read_buffer::try_create(64);
+  const test_cell<result<io::read_buffer>> in(io::read_buffer::try_create(64));
   auto out = io::write_buffer::try_create(512);
-  ASSERT_TRUE(in && out);
+  ASSERT_TRUE(*in && out);
   ASSERT_TRUE(out->append("GET /1 HTTP/1.1\r\nHost: a\r\n\r\n"));
   ASSERT_TRUE(out->append("PUT /2 HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello"));
   ASSERT_TRUE(out->append("PUT /3 HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"));
@@ -111,12 +123,12 @@ TEST_F(IoHttpTest, Handlers) {
     EXPECT_TRUE(ok);
     a.close();
   });
-  reads_requests server{r, b, *in};
+  reads_requests server{r, b, in};
   server.next();
   ASSERT_TRUE(r.run());
-  EXPECT_TRUE(server.ended);
-  EXPECT_EQ(server.targets, (std::vector<std::string>{"/1", "/2", "/3", "/4"}));
-  EXPECT_EQ(server.bodies, (std::vector<std::string>{"", "hello", "some chunks", ""}));
+  EXPECT_TRUE(server.ended.get());
+  EXPECT_EQ(*server.targets, (std::vector<std::string>{"/1", "/2", "/3", "/4"}));
+  EXPECT_EQ(*server.bodies, (std::vector<std::string>{"", "hello", "some chunks", ""}));
 
   auto tiny = io::write_buffer::try_create(10);
   EXPECT_EQ(io::append_chunk(*tiny, string_view("123456").as_bytes()).error(), error::capacity_exceeded);
@@ -127,20 +139,20 @@ TEST_F(IoHttpTest, Handlers) {
 TEST_F(IoHttpTest, LongHead) {
   const stream a = pair.first();
   const stream b = pair.second();
-  auto in = io::read_buffer::try_create(20);
+  const test_cell<result<io::read_buffer>> in(io::read_buffer::try_create(20));
   io::stream_write_operation<stream> write(r);
   io::async_write(write, a, string_view("GET /much-too-long HTTP/1.1\r\n").as_bytes(),
                   [](result<std::size_t>) noexcept {});
-  reads_requests server{r, b, *in};
+  reads_requests server{r, b, in};
   server.next();
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(server.e, error::capacity_exceeded);
+  EXPECT_EQ(*server.e, error::capacity_exceeded);
 }
 
 TEST_F(IoHttpTest, MessagesWithHandlers) {
   const stream a = pair.first();
   const stream b = pair.second();
-  auto in = io::read_buffer::try_create(16);
+  const test_cell<result<io::read_buffer>> in(io::read_buffer::try_create(16));
   auto out = io::write_buffer::try_create(256);
   const ws::mask_key key{std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
   const std::string longer(150, 'x');
@@ -154,30 +166,35 @@ TEST_F(IoHttpTest, MessagesWithHandlers) {
   io::async_flush(write, a, *out, [&a](result<void>) noexcept { a.close(); });
 
   std::vector<std::byte> storage(200);
-  ws::message_reader messages(ws::role::server, span<std::byte>(storage.data(), storage.size()));
+  const test_cell<ws::message_reader> messages(ws::role::server, span<std::byte>(storage.data(), storage.size()));
   struct all_messages {
-    io::stream_read_message_operation<stream> op;
+    all_messages(const reactor &on RELOCO_LIFETIMEBOUND, const stream &from RELOCO_LIFETIMEBOUND,
+                 const test_cell<result<io::read_buffer>> &buffer RELOCO_LIFETIMEBOUND,
+                 const test_cell<ws::message_reader> &reader RELOCO_LIFETIMEBOUND)
+        : peer(from), in(buffer), by(reader), op(on) {}
     const stream &peer;
-    io::read_buffer &in;
-    ws::message_reader &by;
-    std::vector<std::string> got{};
-    bool ended{false};
-    void next() noexcept {
-      io::async_read_message(op, peer, in, by, [this](result<reloco::optional<ws::message>> m) noexcept {
+    const test_cell<result<io::read_buffer>> &in;
+    const test_cell<ws::message_reader> &by;
+    test_cell<io::stream_read_message_operation<stream>> op;
+    const test_cell<std::vector<std::string>> got{};
+    reloco::cell<bool> ended{false};
+    void next() const noexcept {
+      io::async_read_message(*op, peer, **in, *by, [this](result<reloco::optional<ws::message>> m) noexcept {
         ASSERT_TRUE(m);
         if (!m->has_value()) {
-          ended = true;
+          ended.set(true);
           return;
         }
-        got.push_back(str((*m)->data));
+        got->push_back(str((*m)->data));
         next();
       });
     }
-  } all{io::stream_read_message_operation<stream>(r), b, *in, messages};
+  };
+  const all_messages all(r, b, in, messages);
   all.next();
   ASSERT_TRUE(r.run());
-  EXPECT_TRUE(all.ended);
-  EXPECT_EQ(all.got, (std::vector<std::string>{longer, ""}));
+  EXPECT_TRUE(all.ended.get());
+  EXPECT_EQ(*all.got, (std::vector<std::string>{longer, ""}));
 }
 
 #if RELOCO_HAS_COROUTINES

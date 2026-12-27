@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/masked_byte_region.hpp>
 
@@ -132,9 +134,9 @@ TEST(MaskedByteRegionTest, StdAlgorithmsComposeWithIterators) {
 }
 
 TEST(MaskedByteRegionTest, RandomAccessArithmeticOnIterators) {
-  reloco::masked_byte_region<8> region;
-  region.fill(0x01);
-  auto it = region.begin();
+  const test_cell<reloco::masked_byte_region<8>> region{};
+  region->fill(0x01);
+  auto it = region->begin();
   auto it3 = it + 3;
   EXPECT_EQ(it3 - it, 3);
   EXPECT_EQ(it[3], 0x01);
@@ -142,7 +144,7 @@ TEST(MaskedByteRegionTest, RandomAccessArithmeticOnIterators) {
   it3 -= 3;
   EXPECT_EQ(it3, it);
 
-  auto end_minus_one = region.end() - 1;
+  auto end_minus_one = region->end() - 1;
   EXPECT_LT(it, end_minus_one);
   EXPECT_GT(end_minus_one, it);
   EXPECT_LE(it, it);

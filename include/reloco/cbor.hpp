@@ -159,56 +159,59 @@ class RELOCO_POINTER cbor_writer {
 public:
   explicit cbor_writer(data_sink sink RELOCO_LIFETIMEBOUND) noexcept : sink_(sink) {}
 
-  RELOCO_API cbor_writer &null() noexcept;
-  RELOCO_API cbor_writer &undefined() noexcept;
-  RELOCO_API cbor_writer &boolean(bool v) noexcept;
-  RELOCO_API cbor_writer &integer(std::int64_t v) noexcept;
-  RELOCO_API cbor_writer &unsigned_integer(std::uint64_t v) noexcept;
+  RELOCO_API cbor_writer &null() noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API cbor_writer &undefined() noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API cbor_writer &boolean(bool v) noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API cbor_writer &integer(std::int64_t v) noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API cbor_writer &unsigned_integer(std::uint64_t v) noexcept RELOCO_LIFETIMEBOUND;
   /** @brief A float given as the bits of a `double`, written at the shortest exact width. */
-  RELOCO_API cbor_writer &float_bits(std::uint64_t double_bits) noexcept;
+  RELOCO_API cbor_writer &float_bits(std::uint64_t double_bits) noexcept RELOCO_LIFETIMEBOUND;
   /** @brief A text string; `error::invalid_argument` unless @p s is valid UTF-8. */
-  RELOCO_API cbor_writer &string(string_view s) noexcept;
-  RELOCO_API cbor_writer &bytes(span<const std::byte> b) noexcept;
+  RELOCO_API cbor_writer &string(string_view s) noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API cbor_writer &bytes(span<const std::byte> b) noexcept RELOCO_LIFETIMEBOUND;
   /** @brief An object key: the same as `string`. */
-  cbor_writer &key(string_view k) noexcept { return string(k); }
+  cbor_writer &key(string_view k) noexcept RELOCO_LIFETIMEBOUND { return string(k); }
   /** @brief An indefinite-length array, closed by `end_array`. */
-  RELOCO_API cbor_writer &begin_array() noexcept;
+  RELOCO_API cbor_writer &begin_array() noexcept RELOCO_LIFETIMEBOUND;
   /** @brief An array of exactly @p count items. */
-  RELOCO_API cbor_writer &begin_array(std::size_t count) noexcept;
-  RELOCO_API cbor_writer &end_array() noexcept;
+  RELOCO_API cbor_writer &begin_array(std::size_t count) noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API cbor_writer &end_array() noexcept RELOCO_LIFETIMEBOUND;
   /** @brief An indefinite-length map, closed by `end_object`. */
-  RELOCO_API cbor_writer &begin_object() noexcept;
+  RELOCO_API cbor_writer &begin_object() noexcept RELOCO_LIFETIMEBOUND;
   /** @brief A map of exactly @p count key/value pairs. */
-  RELOCO_API cbor_writer &begin_object(std::size_t count) noexcept;
-  RELOCO_API cbor_writer &end_object() noexcept;
+  RELOCO_API cbor_writer &begin_object(std::size_t count) noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API cbor_writer &end_object() noexcept RELOCO_LIFETIMEBOUND;
   /** @brief A tag for the item written next. */
-  RELOCO_API cbor_writer &tag(std::uint64_t number) noexcept;
+  RELOCO_API cbor_writer &tag(std::uint64_t number) noexcept RELOCO_LIFETIMEBOUND;
   /** @brief A simple value: 0-19 or 32-255 (`error::invalid_argument` otherwise). */
-  RELOCO_API cbor_writer &simple(std::uint8_t v) noexcept;
+  RELOCO_API cbor_writer &simple(std::uint8_t v) noexcept RELOCO_LIFETIMEBOUND;
 
 #ifdef RELOCO_ENABLE_FLOAT
-  cbor_writer &floating(double v) noexcept { return float_bits(reloco::bit_cast<std::uint64_t>(v)); }
-  cbor_writer &value(double v) noexcept { return floating(v); }
+  cbor_writer &floating(double v) noexcept RELOCO_LIFETIMEBOUND {
+    return float_bits(reloco::bit_cast<std::uint64_t>(v));
+  }
+  cbor_writer &value(double v) noexcept RELOCO_LIFETIMEBOUND { return floating(v); }
 #endif
 
-  cbor_writer &value(std::nullptr_t) noexcept { return null(); }
-  template <typename B, std::enable_if_t<std::is_same_v<B, bool>, int> = 0> cbor_writer &value(B v) noexcept {
+  cbor_writer &value(std::nullptr_t) noexcept RELOCO_LIFETIMEBOUND { return null(); }
+  template <typename B, std::enable_if_t<std::is_same_v<B, bool>, int> = 0>
+  cbor_writer &value(B v) noexcept RELOCO_LIFETIMEBOUND {
     return boolean(v);
   }
   template <typename I,
             std::enable_if_t<std::is_integral_v<I> && !std::is_same_v<I, bool> && !std::is_same_v<I, char>, int> = 0>
-  cbor_writer &value(I v) noexcept {
+  cbor_writer &value(I v) noexcept RELOCO_LIFETIMEBOUND {
     if constexpr (std::is_signed_v<I>) {
       return v < 0 ? integer(v) : unsigned_integer(static_cast<std::uint64_t>(v));
     } else {
       return unsigned_integer(v);
     }
   }
-  cbor_writer &value(string_view s) noexcept { return string(s); }
-  cbor_writer &value(span<const std::byte> b) noexcept { return bytes(b); }
+  cbor_writer &value(string_view s) noexcept RELOCO_LIFETIMEBOUND { return string(s); }
+  cbor_writer &value(span<const std::byte> b) noexcept RELOCO_LIFETIMEBOUND { return bytes(b); }
 
   /** @brief `w << v` is `w.value(v)`. */
-  template <typename T> cbor_writer &operator<<(const T &v) noexcept { return value(v); }
+  template <typename T> cbor_writer &operator<<(const T &v) noexcept RELOCO_LIFETIMEBOUND { return value(v); }
 
   /** @brief The first error, or `error::invalid_state` while a container is open. */
   [[nodiscard]] result<void> finish() const noexcept {

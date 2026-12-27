@@ -30,6 +30,7 @@
  * alike to turn it on.
  */
 
+#include "../lifetime.hpp"
 #include "compat.hpp"
 
 #if !defined(RELOCO_ENABLE_ABI_CHECK)
@@ -63,23 +64,27 @@
 #define RELOCO_DETAIL_ABI_IMPORT_PREFIX "__imp_"
 #endif
 
+#define RELOCO_DETAIL_ABI_MARKER                                                                                       \
+  RELOCO_UNSAFE_ATTR("a marker with a reloco_abi_ name, which only this check declares and the shared library "        \
+                     "defines")
+
 #if !RELOCO_ENABLE_ABI_CHECK
 #define RELOCO_DETAIL_ABI_CHECK(setting) static_assert(true, "require a semicolon")
 #elif defined(RELOCO_SHARED) && defined(RELOCO_SHARED_BUILD)
 /** @brief Defines the exported marker for @p setting (build translation unit). Use at global scope. */
 #define RELOCO_DETAIL_ABI_CHECK(setting)                                                                               \
-  extern "C" RELOCO_API void RELOCO_DETAIL_ABI_CAT(reloco_abi_, setting)() noexcept {}                                 \
+  extern "C" RELOCO_DETAIL_ABI_MARKER RELOCO_API void RELOCO_DETAIL_ABI_CAT(reloco_abi_, setting)() noexcept {}        \
   static_assert(true, "require a semicolon")
 #elif defined(RELOCO_SHARED) && defined(_MSC_VER) && !defined(__clang__)
 // MSVC has no `used`; force the import instead (see RELOCO_DETAIL_ABI_IMPORT_PREFIX).
 #define RELOCO_DETAIL_ABI_CHECK(setting)                                                                               \
-  extern "C" RELOCO_API void RELOCO_DETAIL_ABI_CAT(reloco_abi_, setting)() noexcept;                                   \
+  extern "C" RELOCO_DETAIL_ABI_MARKER RELOCO_API void RELOCO_DETAIL_ABI_CAT(reloco_abi_, setting)() noexcept;          \
   __pragma(comment(linker, "/include:" RELOCO_DETAIL_ABI_IMPORT_PREFIX RELOCO_DETAIL_ABI_STR(RELOCO_DETAIL_ABI_CAT(    \
                                reloco_abi_, setting)))) static_assert(true, "require a semicolon")
 #elif defined(RELOCO_SHARED)
 /** @brief References the marker for @p setting (consumer translation unit). Use at global scope. */
 #define RELOCO_DETAIL_ABI_CHECK(setting)                                                                               \
-  extern "C" RELOCO_API void RELOCO_DETAIL_ABI_CAT(reloco_abi_, setting)() noexcept;                                   \
+  extern "C" RELOCO_DETAIL_ABI_MARKER RELOCO_API void RELOCO_DETAIL_ABI_CAT(reloco_abi_, setting)() noexcept;          \
   namespace {                                                                                                          \
   [[maybe_unused]] RELOCO_DETAIL_ABI_KEEP void (*const RELOCO_DETAIL_ABI_CAT(reloco_abi_ref_, setting))() noexcept =   \
       &RELOCO_DETAIL_ABI_CAT(reloco_abi_, setting);                                                                    \

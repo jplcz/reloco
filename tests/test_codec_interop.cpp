@@ -5,6 +5,8 @@
 // inflate.hpp and lz4.hpp against the reference libraries, in both directions where reloco can compress. Built only
 // when CMake finds zlib (RELOCO_TEST_HAVE_ZLIB) and/or liblz4 (RELOCO_TEST_HAVE_LZ4).
 
+#include "test_global.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <array>
 #include <gtest/gtest.h>
@@ -97,7 +99,7 @@ buffer deflate_with(const buffer &in, int level, int window_bits, int strategy) 
 
 TEST_F(CodecInteropTest, InflateReadsEverythingZlibWrites) {
   RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
-    static reloco::inflate_workspace work;
+    static const test_global<reloco::inflate_workspace> work{};
     std::mt19937 rng(1);
     for (int t = 0; t < 60; ++t) {
       const std::size_t n = t % 7 == 0 ? rng() % 200000 : rng() % 5000;
@@ -107,9 +109,10 @@ TEST_F(CodecInteropTest, InflateReadsEverythingZlibWrites) {
           for (int window_bits : {-15, -9, 15, 31}) {
             const buffer packed = deflate_with(data, level, window_bits, strategy);
             buffer out(n);
-            auto r = window_bits < 0    ? reloco::inflate(in_span(packed, packed.size()), out_span(out), work)
-                     : window_bits < 16 ? reloco::zlib_decompress(in_span(packed, packed.size()), out_span(out), work)
-                                        : reloco::gzip_decompress(in_span(packed, packed.size()), out_span(out), work);
+            auto r = window_bits < 0 ? reloco::inflate(in_span(packed, packed.size()), out_span(out), work.get())
+                     : window_bits < 16
+                         ? reloco::zlib_decompress(in_span(packed, packed.size()), out_span(out), work.get())
+                         : reloco::gzip_decompress(in_span(packed, packed.size()), out_span(out), work.get());
             ASSERT_TRUE(r) << "t=" << t << " level=" << level << " strategy=" << strategy << " wbits=" << window_bits;
             ASSERT_EQ(r.value().produced, n);
             ASSERT_EQ(r.value().consumed, packed.size());
@@ -124,8 +127,8 @@ TEST_F(CodecInteropTest, InflateReadsEverythingZlibWrites) {
 TEST_F(CodecInteropTest, ZlibReadsEverythingDeflateWrites) {
   RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call; the workspaces are used by "
                 "this test's one thread") {
-    static reloco::deflate_workspace large;
-    static reloco::basic_deflate_workspace<9> small;
+    static const test_global<reloco::deflate_workspace> large{};
+    static const test_global<reloco::basic_deflate_workspace<9>> small{};
     std::mt19937 rng(2);
     for (int t = 0; t < 200; ++t) {
       const std::size_t n = t % 7 == 0 ? rng() % 200000 : rng() % 5000;
@@ -135,10 +138,10 @@ TEST_F(CodecInteropTest, ZlibReadsEverythingDeflateWrites) {
         for (const int kind : {0, 1, 2, 3}) {
           buffer packed(reloco::deflate_bound(n) + 1);
           const auto in = in_span(data, n);
-          const auto size = kind == 0   ? reloco::deflate(in, out_span(packed), large, level)
-                            : kind == 1 ? reloco::zlib_compress(in, out_span(packed), large, level)
-                            : kind == 2 ? reloco::gzip_compress(in, out_span(packed), large, level)
-                                        : reloco::zlib_compress(in, out_span(packed), small, level);
+          const auto size = kind == 0   ? reloco::deflate(in, out_span(packed), large.get(), level)
+                            : kind == 1 ? reloco::zlib_compress(in, out_span(packed), large.get(), level)
+                            : kind == 2 ? reloco::gzip_compress(in, out_span(packed), large.get(), level)
+                                        : reloco::zlib_compress(in, out_span(packed), small.get(), level);
           ASSERT_TRUE(size);
           buffer out(n + 1);
           z_stream z{};
@@ -165,7 +168,7 @@ TEST_F(CodecInteropTest, InflateRejectsCorruptStreamsSafely) {
   RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call; indexes stay within the "
                 "sizes the test set up; iterators stay within the containers the test built; the test runs on one "
                 "thread, and its file-level state is touched only by it") {
-    static reloco::inflate_workspace work;
+    static const test_global<reloco::inflate_workspace> work{};
     std::mt19937 rng(7);
     const buffer data = sample(rng, 1, 100000);
     buffer packed(compressBound(static_cast<uLong>(data.size())));
@@ -177,7 +180,7 @@ TEST_F(CodecInteropTest, InflateRejectsCorruptStreamsSafely) {
       bad[rng() % bad.size()] ^= static_cast<unsigned char>(1U << (rng() % 8));
       // Same verdict and output as zlib itself, and never a read or write out of bounds. (Both accept the odd stream:
       // flips in the padding after the last block, and Adler-32 collisions, common with a two-letter alphabet.)
-      auto r = reloco::zlib_decompress(in_span(bad, bad.size()), out_span(out), work);
+      auto r = reloco::zlib_decompress(in_span(bad, bad.size()), out_span(out), work.get());
       buffer expected(data.size());
       uLongf expected_size = static_cast<uLongf>(expected.size());
       const bool zlib_ok =
@@ -196,7 +199,7 @@ TEST_F(CodecInteropTest, InflateRejectsCorruptStreamsSafely) {
 TEST_F(CodecInteropTest, Lz4BlocksBothWays) {
   RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call; casts recover the type the "
                 "test stored; the test runs on one thread, and its file-level state is touched only by it") {
-    static reloco::lz4_compress_state state;
+    static const test_global<reloco::lz4_compress_state> state{};
     std::mt19937 rng(3);
     for (int t = 0; t < 200; ++t) {
       const std::size_t n = t < 20 ? static_cast<std::size_t>(t) : t % 9 == 0 ? rng() % 1000000 : rng() % 70000;
@@ -213,7 +216,7 @@ TEST_F(CodecInteropTest, Lz4BlocksBothWays) {
       ASSERT_TRUE(same(out, data, n));
 
       buffer packed(reloco::lz4_compress_bound(n));
-      auto written = reloco::lz4_compress_block(in_span(data, n), out_span(packed), state);
+      auto written = reloco::lz4_compress_block(in_span(data, n), out_span(packed), state.get());
       ASSERT_TRUE(written);
       buffer back(n + 1);
       const int back_size =
@@ -228,7 +231,7 @@ TEST_F(CodecInteropTest, Lz4BlocksBothWays) {
 TEST_F(CodecInteropTest, Lz4FramesBothWays) {
   RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call; the test runs on one "
                 "thread, and its file-level state is touched only by it") {
-    static reloco::lz4_compress_state state;
+    static const test_global<reloco::lz4_compress_state> state{};
     std::mt19937 rng(4);
     for (int t = 0; t < 120; ++t) {
       const std::size_t n = t % 9 == 0 ? rng() % 3000000 : rng() % 70000;
@@ -258,7 +261,7 @@ TEST_F(CodecInteropTest, Lz4FramesBothWays) {
       options.content_checksum = (t & 2) != 0;
       options.content_size = (t & 4) != 0;
       buffer frame(reloco::lz4_compress_frame_bound(n, options));
-      auto written = reloco::lz4_compress_frame(in_span(data, n), out_span(frame), state, options);
+      auto written = reloco::lz4_compress_frame(in_span(data, n), out_span(frame), state.get(), options);
       ASSERT_TRUE(written);
       LZ4F_dctx *dctx = nullptr;
       ASSERT_FALSE(LZ4F_isError(LZ4F_createDecompressionContext(&dctx, LZ4F_VERSION)));

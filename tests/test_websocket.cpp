@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/lifetime.hpp>
 #include <reloco/websocket.hpp>
 
 #include <algorithm>
@@ -24,8 +25,13 @@ using reloco::string_view;
 using ws::message_kind;
 using ws::opcode;
 
-string_view sv(const std::string &s) { return {s.data(), s.size()}; }
-std::string str(string_view s) { return std::string(s.begin(), s.end()); }
+string_view sv(const std::string &s RELOCO_LIFETIMEBOUND) { return {s.data(), s.size()}; }
+std::string str(string_view s) {
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    return std::string(s.begin(), s.end());
+  }
+}
 std::string str(span<const std::byte> b) { return str(string_view::from_bytes(b)); }
 template <typename T> error error_of(const result<T> &r) { return r ? error{} : r.error(); }
 /** The value of @p r, which has one. */
@@ -34,28 +40,34 @@ template <typename T> T get(const result<T> &r) {
   return *r;
 }
 std::string hex(span<const std::byte> b) {
-  std::string out;
-  for (const std::byte v : b) {
-    out += "0123456789abcdef"[std::to_integer<unsigned>(v) >> 4U];
-    out += "0123456789abcdef"[std::to_integer<unsigned>(v) & 15U];
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    std::string out;
+    for (const std::byte v : b) {
+      out += "0123456789abcdef"[std::to_integer<unsigned>(v) >> 4U];
+      out += "0123456789abcdef"[std::to_integer<unsigned>(v) & 15U];
+    }
+    return out;
   }
-  return out;
 }
 
 constexpr ws::mask_key key{std::byte{0x37}, std::byte{0xfa}, std::byte{0x21}, std::byte{0x3d}};
 
 std::string frame(opcode op, std::string data, bool final = true, bool masked = true) {
-  ws::frame_header h;
-  h.op = op;
-  h.final = final;
-  h.length = data.size();
-  if (masked) {
-    h.mask = key;
-    for (std::size_t i = 0; i < data.size(); ++i) {
-      data[i] = static_cast<char>(static_cast<std::byte>(data[i]) ^ key[i % 4]);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    ws::frame_header h;
+    h.op = op;
+    h.final = final;
+    h.length = data.size();
+    if (masked) {
+      h.mask = key;
+      for (std::size_t i = 0; i < data.size(); ++i) {
+        data[i] = static_cast<char>(static_cast<std::byte>(data[i]) ^ key[i % 4]);
+      }
     }
+    return str(ws::frame_prefix(h).bytes()) + data;
   }
-  return str(ws::frame_prefix(h).bytes()) + data;
 }
 
 TEST(WebSocketTest, Handshake) {
@@ -77,7 +89,7 @@ TEST(WebSocketTest, Handshake) {
   ASSERT_TRUE(got);
   EXPECT_EQ(str(*got), str(sample));
 
-  const auto refused = [&](const std::string &from, const std::string &to) {
+  auto refused = [&](const std::string &from, const std::string &to) {
     std::string text = asked;
     text.replace(text.find(from), from.size(), to);
     const auto r = http::parse_request(sv(text).as_bytes(), storage.as_span());
@@ -94,7 +106,7 @@ TEST(WebSocketTest, Handshake) {
   http::head_writer a(out.as_span());
   ws::write_response(a, sample);
   const std::string answer = str(get(a.finish()));
-  const auto check = [&](const std::string &text, string_view with) {
+  auto check = [&](const std::string &text, string_view with) {
     const auto r = http::parse_response(sv(text).as_bytes(), storage.as_span());
     EXPECT_TRUE(r);
     return error_of(ws::check_response(*r, with));
@@ -139,16 +151,19 @@ TEST(WebSocketTest, FrameHeaders) {
 }
 
 TEST(WebSocketTest, Masks) {
-  std::string text;
-  for (int i = 0; i < 100; ++i) {
-    text += static_cast<char>(i * 7);
-  }
-  for (std::size_t offset = 0; offset < 9; ++offset) {
-    for (std::size_t size = 0; size < 40; ++size) {
-      std::string got = text.substr(0, size);
-      ws::apply_mask(span<char>(got.data(), got.size()).as_writable_bytes(), key, offset);
-      for (std::size_t i = 0; i < size; ++i) {
-        ASSERT_EQ(static_cast<std::byte>(got[i]), static_cast<std::byte>(text[i]) ^ key[(offset + i) % 4]);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    std::string text;
+    for (int i = 0; i < 100; ++i) {
+      text += static_cast<char>(i * 7);
+    }
+    for (std::size_t offset = 0; offset < 9; ++offset) {
+      for (std::size_t size = 0; size < 40; ++size) {
+        std::string got = text.substr(0, size);
+        ws::apply_mask(span<char>(got.data(), got.size()).as_writable_bytes(), key, offset);
+        for (std::size_t i = 0; i < size; ++i) {
+          ASSERT_EQ(static_cast<std::byte>(got[i]), static_cast<std::byte>(text[i]) ^ key[(offset + i) % 4]);
+        }
       }
     }
   }

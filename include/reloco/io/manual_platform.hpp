@@ -56,7 +56,7 @@ struct manual_platform {
   static constexpr bool concurrent_control = true;
 
   struct backend_type {
-    reloco::instant clock{reloco::instant() + duration::from_secs(1000)};
+    cell<reloco::instant> clock{reloco::instant() + duration::from_secs(1000)};
     std::atomic<bool> interrupted{false}; // interrupt() comes from any context
     std::size_t waits{0};
 
@@ -64,8 +64,9 @@ struct manual_platform {
     friend struct manual_platform;
     // The hook with_idle lends, while its call runs: its address as an integer (Rust's `as usize`), which carries
     // no borrow, and the function that calls it as what it is. Zero outside with_idle.
-    std::uintptr_t idle_hook_{0};
-    void (*idle_call_)(std::uintptr_t) noexcept {nullptr};
+    using idle_function = void (*)(std::uintptr_t) noexcept;
+    cell<std::uintptr_t> idle_hook_{0};
+    cell<idle_function> idle_call_{nullptr};
   };
 
   /**
@@ -74,15 +75,15 @@ struct manual_platform {
    * that outlives the call: completions and guards built from the reactor included.
    */
   template <typename Hook, typename Body>
-  static auto with_idle(backend_type &b, Hook &hook, Body &&body) noexcept -> decltype(body()) {
+  static auto with_idle(const backend_type &b, Hook &hook, Body &&body) noexcept -> decltype(body()) {
     static_assert(std::is_nothrow_invocable_v<Hook &>, "manual_platform::with_idle: the hook must be noexcept");
     RELOCO_UNSAFE("the backend keeps hook's address only until this call returns, and hook outlives the call") {
-      b.idle_hook_ = reinterpret_cast<std::uintptr_t>(std::addressof(hook));
+      b.idle_hook_.set(reinterpret_cast<std::uintptr_t>(std::addressof(hook)));
     }
-    b.idle_call_ = &call_idle<Hook>;
+    b.idle_call_.set(&call_idle<Hook>);
     auto result = static_cast<Body &&>(body)();
-    b.idle_hook_ = 0;
-    b.idle_call_ = nullptr;
+    b.idle_hook_.set(0);
+    b.idle_call_.set(nullptr);
     return result;
   }
 
@@ -98,7 +99,7 @@ struct manual_platform {
 
   static result<void> open(backend_type &) noexcept { return {}; }
   static void close(backend_type &) noexcept {}
-  static reloco::instant now(backend_type &b) noexcept { return b.clock; }
+  static reloco::instant now(backend_type &b) noexcept { return b.clock.get(); }
 
   template <typename Watch>
   static result<void> attach(backend_type &, Watch &w, source_type source RELOCO_LIFETIME_CAPTURE_BY(w), interest what,
@@ -113,13 +114,13 @@ struct manual_platform {
       return {};
     }
     if (deadline.has_value()) {
-      if (b.clock < *deadline) {
-        b.clock = *deadline; // nothing woke us: sleep until the deadline
+      if (b.clock.get() < *deadline) {
+        b.clock.set(*deadline); // nothing woke us: sleep until the deadline
       }
       return {};
     }
-    if (b.idle_call_ != nullptr) {
-      b.idle_call_(b.idle_hook_);
+    if (const auto idle = b.idle_call_.get(); idle != nullptr) {
+      idle(b.idle_hook_.get());
       b.interrupted.store(false, std::memory_order_relaxed);
       return {};
     }
@@ -129,7 +130,7 @@ struct manual_platform {
   static void interrupt(backend_type &b) noexcept { b.interrupted.store(true, std::memory_order_release); }
 
   /** @brief Moves the simulated clock forward by @p d. */
-  static void advance(backend_type &b, duration d) noexcept { b.clock = b.clock + d; }
+  static void advance(const backend_type &b, duration d) noexcept { b.clock.set(b.clock.get() + d); }
 
 private:
   template <typename Hook> static void call_idle(std::uintptr_t hook) noexcept {

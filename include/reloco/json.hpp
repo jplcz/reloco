@@ -518,6 +518,8 @@ struct RELOCO_OWNER json_node {
       : parent(p), key_size(key.size()), value(std::move(v)) {
     value.home_ = this;
   }
+  json_node(const json_node &) = delete; // value.home_ and the neighbours point here
+  json_node &operator=(const json_node &) = delete;
   [[nodiscard]] string_view key() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE(
         "the node's key is stored right after it, key_size bytes long, in the block new_node sized for both") {
@@ -576,7 +578,7 @@ public:
   class iterator : public json_iterator<Const> {
   public:
     using json_iterator<Const>::json_iterator;
-    [[nodiscard]] const iterator &operator*() const noexcept { return *this; }
+    [[nodiscard]] const iterator &operator*() const noexcept RELOCO_LIFETIMEBOUND { return *this; }
   };
   RELOCO_UNSAFE("first is null or the first node of an array or object that outlives every use of the range")
   constexpr explicit json_item_range(json_node *first) noexcept : first_(first) {}

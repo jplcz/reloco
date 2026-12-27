@@ -13,6 +13,7 @@
 #include <reloco/secure_wipe.hpp>
 #include <reloco/vector.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -23,10 +24,20 @@ namespace {
 
 // An allocator that checks what a block contains at the moment it is freed:
 // a secure container must have wiped it first.
+/** Counted through shared access: allocator operations take `&self`. */
+class counter {
+public:
+  void add() const noexcept { n_.fetch_add(1, std::memory_order_relaxed); }
+  std::size_t get() const noexcept { return n_.load(std::memory_order_relaxed); }
+
+private:
+  mutable std::atomic<std::size_t> n_{0};
+};
+
 struct spy_context {
-  reloco::cell<std::size_t> allocations{0}; // counted through shared access (allocator operations take `&self`)
-  reloco::cell<std::size_t> frees{0};
-  reloco::cell<std::size_t> frees_not_zero{0};
+  counter allocations{};
+  counter frees{};
+  counter frees_not_zero{};
 };
 
 struct spy_allocator_tag {};
@@ -66,7 +77,7 @@ template <> struct reloco::allocator_traits<spy_allocator_tag> {
       void *ptr = spy_aligned_alloc(alignment, rounded);
       if (ptr == nullptr)
         return reloco::unexpected(reloco::error::allocation_failed);
-      ctx->allocations.set(ctx->allocations.get() + 1);
+      ctx->allocations.add();
       return reloco::mem_block{ptr, bytes};
     }
   }
@@ -84,9 +95,9 @@ template <> struct reloco::allocator_traits<spy_allocator_tag> {
         }
       }
 
-      ctx->frees.set(ctx->frees.get() + 1);
+      ctx->frees.add();
       if (!zero)
-        ctx->frees_not_zero.set(ctx->frees_not_zero.get() + 1);
+        ctx->frees_not_zero.add();
       spy_aligned_free(ptr);
     }
   }

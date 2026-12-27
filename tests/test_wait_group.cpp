@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <atomic>
 #include <chrono>
 #include <gtest/gtest.h>
@@ -27,7 +29,7 @@ TEST(WaitGroupTest, WaitBlocksUntilEveryCloneIsDropped) {
   {
     reloco::wait_group copy = *wg;
     auto worker_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-      auto worker = s.spawn([clone = std::move(copy), &worker_done]() mutable noexcept {
+      auto worker = s.spawn([clone = test_take(copy), &worker_done]() mutable noexcept {
         worker_done.store(true, std::memory_order_release);
         // clone destroyed here, releasing its outstanding unit
       });
@@ -51,7 +53,7 @@ TEST(WaitGroupTest, WaitBlocksUntilAllClonesAcrossMultipleThreadsAreDropped) {
     for (int i = 0; i < kWorkers; ++i) {
       reloco::wait_group copy = *wg;
       {
-        auto h = s.spawn([clone = std::move(copy), &completed]() mutable noexcept {
+        auto h = s.spawn([clone = test_take(copy), &completed]() mutable noexcept {
           completed.fetch_add(1, std::memory_order_relaxed);
         });
         ASSERT_TRUE(h.has_value());
@@ -59,7 +61,7 @@ TEST(WaitGroupTest, WaitBlocksUntilAllClonesAcrossMultipleThreadsAreDropped) {
       }
     }
 
-    std::move(*wg).wait();
+    test_take(*wg).wait();
   });
   ASSERT_TRUE(threads_scope.has_value());
 
@@ -77,8 +79,8 @@ TEST(WaitGroupTest, CopyIncrementsOutstandingCount) {
 
   std::atomic<bool> waited{false};
   auto waiter_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    auto waiter = s.spawn([w = std::move(wg), &waited]() mutable noexcept {
-      std::move(w).wait();
+    auto waiter = s.spawn([w = test_take(wg), &waited]() mutable noexcept {
+      test_take(w).wait();
       waited.store(true, std::memory_order_release);
     });
     ASSERT_TRUE(waiter.has_value());
@@ -89,8 +91,8 @@ TEST(WaitGroupTest, CopyIncrementsOutstandingCount) {
     EXPECT_FALSE(waited.load(std::memory_order_acquire));
 
     {
-      reloco::wait_group drop1 = std::move(clone1);
-      reloco::wait_group drop2 = std::move(clone2);
+      reloco::wait_group drop1 = test_take(clone1);
+      reloco::wait_group drop2 = test_take(clone2);
       (void)drop1;
       (void)drop2;
     } // drop1/drop2 destroyed here, releasing the remaining outstanding units.

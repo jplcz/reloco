@@ -16,19 +16,20 @@
  * gone) instead of hanging.
  */
 
+#include "print.hpp"
+
 #include <reloco/channel.hpp>
 #include <reloco/duration.hpp>
 #include <reloco/park.hpp>
 #include <reloco/thread.hpp>
 
-#include <cstdio>
 #include <cstdlib>
 #include <utility>
 
 int main() {
   auto channel_result = reloco::channel<int>();
   if (!channel_result) {
-    std::fprintf(stderr, "channel() failed\n");
+    demo::complain("channel() failed");
     return EXIT_FAILURE;
   }
 
@@ -38,7 +39,7 @@ int main() {
     for (int item = 1; item <= 5; ++item) {
       auto send_result = sender.try_send(item);
       if (!send_result) {
-        std::fprintf(stderr, "producer: try_send failed for item %d\n", item);
+        demo::complain("producer: try_send failed for item ", item);
         return;
       }
       reloco::this_thread::sleep_for(reloco::duration::from_millis(20));
@@ -48,7 +49,7 @@ int main() {
   });
 
   if (!producer) {
-    std::fprintf(stderr, "spawn(producer) failed\n");
+    demo::complain("spawn(producer) failed");
     return EXIT_FAILURE;
   }
 
@@ -56,10 +57,10 @@ int main() {
   // but 200ms is generously longer than the producer's 20ms send interval.
   auto first = rx.recv_timeout(reloco::duration::from_millis(200));
   if (!first) {
-    std::fprintf(stderr, "recv_timeout() unexpectedly failed\n");
+    demo::complain("recv_timeout() unexpectedly failed");
     return EXIT_FAILURE;
   }
-  std::printf("received (via recv_timeout): %d\n", *first);
+  demo::say("received (via recv_timeout): ", *first);
 
   // Remaining items via plain blocking recv(), until every sender has
   // been dropped (error::container_empty).
@@ -67,10 +68,10 @@ int main() {
     auto item = rx.recv();
     if (!item)
       break;
-    std::printf("received: %d\n", *item);
+    demo::say("received: ", *item);
   }
 
   std::move(*producer).join();
-  std::printf("channel drained, producer joined\n");
+  demo::say("channel drained, producer joined");
   return EXIT_SUCCESS;
 }

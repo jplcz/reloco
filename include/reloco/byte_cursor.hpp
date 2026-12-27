@@ -146,9 +146,11 @@ public:
   template <typename T, byte_order Order>
   [[nodiscard]] RELOCO_UNSAFE("callers ensure enough bytes remain") T unsafe_read() noexcept {
     RELOCO_DEBUG_ASSERT(remaining() >= sizeof(T), "byte_reader::unsafe_read: not enough bytes");
-    const T value = unsafe_load<T, Order>(tail(0, sizeof(T)));
-    pos_ += sizeof(T);
-    return value;
+    RELOCO_UNSAFE("this function's contract: callers ensure enough bytes remain") {
+      const T value = unsafe_load<T, Order>(tail(0, sizeof(T)));
+      pos_ += sizeof(T);
+      return value;
+    }
   }
 
   /** @brief Returns a view of the next `count` bytes and consumes them. */

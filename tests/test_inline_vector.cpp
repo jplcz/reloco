@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
@@ -476,16 +478,16 @@ TEST(InlineVectorTest, TryToVectorClonesWithoutConsumingSource) {
 }
 
 TEST(InlineVectorTest, TryToVectorMoveConsumesSource) {
-  inline_vector<reloco::string, 4> v;
-  ASSERT_TRUE(v.try_emplace_back(reloco::string_view("hello")));
-  ASSERT_TRUE(v.try_emplace_back(reloco::string_view("world")));
+  const test_cell<inline_vector<reloco::string, 4>> v{};
+  ASSERT_TRUE(v->try_emplace_back(reloco::string_view("hello")));
+  ASSERT_TRUE(v->try_emplace_back(reloco::string_view("world")));
 
-  auto vec_res = std::move(v).try_to_vector();
+  auto vec_res = test_moved(v).try_to_vector();
   ASSERT_TRUE(vec_res);
   EXPECT_EQ(vec_res->size(), 2u);
   EXPECT_EQ((*vec_res)[0].view(), "hello");
   EXPECT_EQ((*vec_res)[1].view(), "world");
-  EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
+  EXPECT_TRUE(v->empty()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(InlineVectorTest, TryToVectorWithExplicitAllocator) {

@@ -163,58 +163,61 @@ public:
   explicit json_writer(data_sink sink RELOCO_LIFETIMEBOUND, int indent = -1) noexcept
       : sink_(sink), indent_(indent), format_float_(detail::json_default_float_formatter) {}
 
-  RELOCO_API json_writer &null() noexcept;
+  RELOCO_API json_writer &null() noexcept RELOCO_LIFETIMEBOUND;
   /** @brief CBOR undefined: written as `null`. */
-  json_writer &undefined() noexcept { return null(); }
-  RELOCO_API json_writer &boolean(bool v) noexcept;
-  RELOCO_API json_writer &integer(std::int64_t v) noexcept;
-  RELOCO_API json_writer &unsigned_integer(std::uint64_t v) noexcept;
+  json_writer &undefined() noexcept RELOCO_LIFETIMEBOUND { return null(); }
+  RELOCO_API json_writer &boolean(bool v) noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API json_writer &integer(std::int64_t v) noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API json_writer &unsigned_integer(std::uint64_t v) noexcept RELOCO_LIFETIMEBOUND;
   /** @brief A float given as `double` bits; needs `RELOCO_ENABLE_FLOAT`. */
-  RELOCO_API json_writer &float_bits(std::uint64_t double_bits) noexcept;
+  RELOCO_API json_writer &float_bits(std::uint64_t double_bits) noexcept RELOCO_LIFETIMEBOUND;
   /** @brief A number given as JSON number text, written as is (`error::invalid_argument` if malformed). */
-  RELOCO_API json_writer &number_text(string_view text) noexcept;
+  RELOCO_API json_writer &number_text(string_view text) noexcept RELOCO_LIFETIMEBOUND;
   /** @brief A string, or the key when an object expects one. */
-  RELOCO_API json_writer &string(string_view s) noexcept;
+  RELOCO_API json_writer &string(string_view s) noexcept RELOCO_LIFETIMEBOUND;
   /** @brief A byte string, as an unpadded base64url string. */
-  RELOCO_API json_writer &bytes(span<const std::byte> b) noexcept;
+  RELOCO_API json_writer &bytes(span<const std::byte> b) noexcept RELOCO_LIFETIMEBOUND;
   /** @brief An object key (`error::invalid_state` unless an object expects one). */
-  RELOCO_API json_writer &key(string_view k) noexcept;
-  RELOCO_API json_writer &begin_array() noexcept;
+  RELOCO_API json_writer &key(string_view k) noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API json_writer &begin_array() noexcept RELOCO_LIFETIMEBOUND;
   /** @brief The same as `begin_array()`: JSON arrays carry no count. */
-  json_writer &begin_array(std::size_t) noexcept { return begin_array(); }
-  RELOCO_API json_writer &end_array() noexcept;
-  RELOCO_API json_writer &begin_object() noexcept;
+  json_writer &begin_array(std::size_t) noexcept RELOCO_LIFETIMEBOUND { return begin_array(); }
+  RELOCO_API json_writer &end_array() noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_API json_writer &begin_object() noexcept RELOCO_LIFETIMEBOUND;
   /** @brief The same as `begin_object()`: JSON objects carry no count. */
-  json_writer &begin_object(std::size_t) noexcept { return begin_object(); }
-  RELOCO_API json_writer &end_object() noexcept;
+  json_writer &begin_object(std::size_t) noexcept RELOCO_LIFETIMEBOUND { return begin_object(); }
+  RELOCO_API json_writer &end_object() noexcept RELOCO_LIFETIMEBOUND;
   /** @brief A CBOR tag: dropped. */
-  json_writer &tag(std::uint64_t) noexcept { return *this; }
+  json_writer &tag(std::uint64_t) noexcept RELOCO_LIFETIMEBOUND { return *this; }
   /** @brief A CBOR simple value: `error::unsupported_operation`. */
-  RELOCO_API json_writer &simple(std::uint8_t v) noexcept;
+  RELOCO_API json_writer &simple(std::uint8_t v) noexcept RELOCO_LIFETIMEBOUND;
 
 #ifdef RELOCO_ENABLE_FLOAT
-  json_writer &floating(double v) noexcept { return float_bits(reloco::bit_cast<std::uint64_t>(v)); }
-  json_writer &value(double v) noexcept { return floating(v); }
+  json_writer &floating(double v) noexcept RELOCO_LIFETIMEBOUND {
+    return float_bits(reloco::bit_cast<std::uint64_t>(v));
+  }
+  json_writer &value(double v) noexcept RELOCO_LIFETIMEBOUND { return floating(v); }
 #endif
 
-  json_writer &value(std::nullptr_t) noexcept { return null(); }
-  template <typename B, std::enable_if_t<std::is_same_v<B, bool>, int> = 0> json_writer &value(B v) noexcept {
+  json_writer &value(std::nullptr_t) noexcept RELOCO_LIFETIMEBOUND { return null(); }
+  template <typename B, std::enable_if_t<std::is_same_v<B, bool>, int> = 0>
+  json_writer &value(B v) noexcept RELOCO_LIFETIMEBOUND {
     return boolean(v);
   }
   template <typename I,
             std::enable_if_t<std::is_integral_v<I> && !std::is_same_v<I, bool> && !std::is_same_v<I, char>, int> = 0>
-  json_writer &value(I v) noexcept {
+  json_writer &value(I v) noexcept RELOCO_LIFETIMEBOUND {
     if constexpr (std::is_signed_v<I>) {
       return v < 0 ? integer(v) : unsigned_integer(static_cast<std::uint64_t>(v));
     } else {
       return unsigned_integer(v);
     }
   }
-  json_writer &value(string_view s) noexcept { return string(s); }
-  json_writer &value(span<const std::byte> b) noexcept { return bytes(b); }
+  json_writer &value(string_view s) noexcept RELOCO_LIFETIMEBOUND { return string(s); }
+  json_writer &value(span<const std::byte> b) noexcept RELOCO_LIFETIMEBOUND { return bytes(b); }
 
   /** @brief `w << v` is `w.value(v)`. */
-  template <typename T> json_writer &operator<<(const T &v) noexcept { return value(v); }
+  template <typename T> json_writer &operator<<(const T &v) noexcept RELOCO_LIFETIMEBOUND { return value(v); }
 
   /** @brief The first error, or `error::invalid_state` unless exactly one complete value was written. */
   [[nodiscard]] result<void> finish() const noexcept {

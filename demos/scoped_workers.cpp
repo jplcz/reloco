@@ -18,11 +18,12 @@
  * alive for the whole run.
  */
 
+#include "print.hpp"
+
 #include <reloco/barrier.hpp>
 #include <reloco/guarded_mutex.hpp>
 #include <reloco/scope.hpp>
 
-#include <cstdio>
 #include <cstdlib>
 #include <vector>
 
@@ -57,13 +58,13 @@ int main() {
           // once-per-wave leader work without any extra synchronization.
           if (wave_barrier.wait()) {
             auto guard = counter.lock();
-            std::printf("wave %zu complete, counter = %llu\n", wave, static_cast<unsigned long long>(*guard));
+            demo::say("wave ", wave, " complete, counter = ", *guard);
           }
         }
       });
 
       if (!spawn_result) {
-        std::fprintf(stderr, "failed to spawn worker %zu\n", worker_id);
+        demo::complain("failed to spawn worker ", worker_id);
         return;
       }
 
@@ -73,17 +74,15 @@ int main() {
     // scope() itself would still wait for every worker even without this
     // loop (see ~thread_scope()), but joining explicitly here also
     // surfaces each worker's completion in program order.
-    for (auto &handle : handles)
-      std::move(handle).join();
+    handles.clear(); // a dropped handle joins its thread
   });
 
   if (!scope_result) {
-    std::fprintf(stderr, "scope() failed\n");
+    demo::complain("scope() failed");
     return EXIT_FAILURE;
   }
 
   auto final_guard = counter.lock();
-  std::printf("final counter = %llu (expected %llu)\n", static_cast<unsigned long long>(*final_guard),
-              static_cast<unsigned long long>(kNumWorkers * kNumWaves));
+  demo::say("final counter = ", *final_guard, " (expected ", kNumWorkers * kNumWaves, ")");
   return EXIT_SUCCESS;
 }

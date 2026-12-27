@@ -5,6 +5,10 @@
 // io/tls.hpp and io/https.hpp with each TLS library that RELOCO_TEST_TLS_* names, and every pair of them. Built as
 // C++17 and as C++20.
 
+#include "test_cell.hpp"
+
+#include "reactor_threads.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/https.hpp>
@@ -32,7 +36,6 @@
 
 #include <atomic>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -168,14 +171,18 @@ AA==
 )";
 #endif
 
-std::string str(string_view v) { return {v.begin(), v.end()}; }
+std::string str(string_view v) {
+  RELOCO_UNSAFE("both iterators are of v") { return {v.begin(), v.end()}; }
+}
 std::string str(const io::tls_text &t) { return str(t.view()); }
-span<const std::byte> view(const std::vector<std::byte> &v) { return span<const std::byte>(v.data(), v.size()); }
-span<std::byte> room(std::vector<std::byte> &v) { return span<std::byte>(v.data(), v.size()); }
+span<const std::byte> view(const std::vector<std::byte> &v RELOCO_LIFETIMEBOUND) {
+  return span<const std::byte>(v.data(), v.size());
+}
+span<std::byte> room(std::vector<std::byte> &v RELOCO_LIFETIMEBOUND) { return span<std::byte>(v.data(), v.size()); }
 std::vector<std::byte> pattern(std::size_t size, unsigned seed) {
   std::vector<std::byte> v(size);
   for (std::size_t i = 0; i < size; ++i) {
-    v[i] = static_cast<std::byte>((i * 31 + (i >> 9U) + seed) & 0xFFU);
+    v.at(i) = static_cast<std::byte>((i * 31 + (i >> 9U) + seed) & 0xFFU);
   }
   return v;
 }
@@ -239,52 +246,53 @@ protected:
     ASSERT_TRUE(r.open());
     ASSERT_TRUE(pair.open(1000));
   }
-  client_stream connect(const char *host = "localhost", std::size_t buffer = 17 * 1024) {
+  client_stream connect(const char *host = "localhost", std::size_t buffer = 17 * 1024) const {
     return get(client_stream::try_create(r, pair.first(), get(ct.client_session(host)), {buffer}));
   }
-  server_stream accept(std::size_t buffer = 17 * 1024) {
+  server_stream accept(std::size_t buffer = 17 * 1024) const {
     return get(server_stream::try_create(r, pair.second(), get(st.server_session()), {buffer}));
   }
   /** The outcomes of both handshakes. */
-  std::pair<error, error> agree(const client_stream &c, const server_stream &s) {
-    std::pair<error, error> out{error::busy, error::busy};
+  std::pair<error, error> agree(const client_stream &c, const server_stream &s) const {
+    const test_cell<std::pair<error, error>> out{error::busy, error::busy};
     typename client_stream::handshake_operation a(r);
     typename server_stream::handshake_operation b(r);
-    io::async_handshake(a, c, [&out](result<void> v) noexcept { out.first = error_of(v); });
-    io::async_handshake(b, s, [&out](result<void> v) noexcept { out.second = error_of(v); });
+    io::async_handshake(a, c, [&out](result<void> v) noexcept { out->first = error_of(v); });
+    io::async_handshake(b, s, [&out](result<void> v) noexcept { out->second = error_of(v); });
     EXPECT_TRUE(r.run());
-    return out;
+    return *out;
   }
-  template <typename From, typename To> void carry(const From &from, const To &to, const std::vector<std::byte> &data) {
+  template <typename From, typename To>
+  void carry(const From &from, const To &to, const std::vector<std::byte> &data) const {
+    const test_cell<std::vector<std::byte>> got(data.size());
+    const test_cell<std::size_t> n{std::size_t{0}};
     io::stream_write_operation<From> write(r);
     io::stream_read_operation<To> read(r);
-    std::vector<std::byte> got(data.size());
-    std::size_t n = 0;
     io::async_write(write, from, view(data),
                     [&data](result<std::size_t> w) noexcept { EXPECT_TRUE(w && *w == data.size()); });
-    io::async_read(read, to, room(got), [&n](result<std::size_t> g) noexcept { n = g ? *g : 0; });
+    io::async_read(read, to, room(*got), [&n](result<std::size_t> g) noexcept { *n = g ? *g : 0; });
     EXPECT_TRUE(r.run());
-    EXPECT_EQ(n, data.size());
-    EXPECT_TRUE(got == data);
+    EXPECT_EQ(*n, data.size());
+    EXPECT_TRUE(*got == data);
   }
-  template <typename From> result<std::size_t> read_some(const From &from) {
+  template <typename From> result<std::size_t> read_some(const From &from) const {
+    const test_cell<reloco::array<std::byte, 100>> buf{};
+    const test_cell<result<std::size_t>> n(test_pending<std::size_t>());
     typename From::read_operation read(r);
-    reloco::array<std::byte, 100> buf{};
-    result<std::size_t> n = reloco::unexpected(error::busy);
-    from.start_read(read, buf, [&n](result<std::size_t> g) noexcept { n = g; }, reloco::nullopt);
+    from.start_read(read, *buf, [&n](result<std::size_t> g) noexcept { *n = g; }, reloco::nullopt);
     EXPECT_TRUE(r.run());
-    return n;
+    return *n;
   }
   /** Ends what @p from writes, which @p to reads as the end. */
-  template <typename From, typename To> error finish(const From &from, const To &to) {
+  template <typename From, typename To> error finish(const From &from, const To &to) const {
+    const test_cell<reloco::array<std::byte, 10>> buf{};
+    const test_cell<error> e{error::busy};
     typename From::finish_operation op(r);
     typename To::read_operation read(r);
-    reloco::array<std::byte, 10> buf{};
-    error e = error::busy;
-    io::async_finish(op, from, [&e](result<void> v) noexcept { e = error_of(v); });
-    to.start_read(read, buf, [](result<std::size_t> n) noexcept { EXPECT_TRUE(n && *n == 0); }, reloco::nullopt);
+    io::async_finish(op, from, [&e](result<void> v) noexcept { *e = error_of(v); });
+    to.start_read(read, *buf, [](result<std::size_t> n) noexcept { EXPECT_TRUE(n && *n == 0); }, reloco::nullopt);
     EXPECT_TRUE(r.run());
-    return e;
+    return *e;
   }
 
   client_tls ct = get(client_tls::client(ca_pem));
@@ -370,12 +378,13 @@ TYPED_TEST(IoTlsTest, CarriesBothWays) {
     const auto end = this->read_some(s);
     EXPECT_TRUE(end && *end == 0);
     this->carry(s, c, pattern(5000, 4));
+    const test_cell<error> e{};
     typename client_stream::write_operation write(this->r);
-    error e{};
     c.start_write(
-        write, string_view("x").as_bytes(), [&e](result<std::size_t> n) noexcept { e = error_of(n); }, reloco::nullopt);
+        write, string_view("x").as_bytes(), [&e](result<std::size_t> n) noexcept { *e = error_of(n); },
+        reloco::nullopt);
     EXPECT_TRUE(this->r.run());
-    EXPECT_EQ(e, error::broken_pipe);
+    EXPECT_EQ(*e, error::broken_pipe);
     EXPECT_EQ(this->finish(s, c), error{});
     const auto other_end = this->read_some(c);
     EXPECT_TRUE(other_end && *other_end == 0);
@@ -392,18 +401,18 @@ TYPED_TEST(IoTlsTest, BothDirectionsAtOnce) {
   const auto down = pattern(90'000, 2);
   std::vector<std::byte> got_up(up.size());
   std::vector<std::byte> got_down(down.size());
+  const test_cell<int> done{0};
   io::stream_write_operation<client_stream> w1(r);
   io::stream_write_operation<server_stream> w2(r);
   io::stream_read_operation<client_stream> r1(r);
   io::stream_read_operation<server_stream> r2(r);
-  int done = 0;
-  const auto count = [&done](result<std::size_t> n) noexcept { done += n ? 1 : 0; };
+  const auto count = [&done](result<std::size_t> n) noexcept { *done += n ? 1 : 0; };
   io::async_read(r1, c, room(got_down), count);
   io::async_read(r2, s, room(got_up), count);
   io::async_write(w1, c, view(up), count);
   io::async_write(w2, s, view(down), count);
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(done, 4);
+  EXPECT_EQ(*done, 4);
   EXPECT_TRUE(got_up == up);
   EXPECT_TRUE(got_down == down);
 }
@@ -520,12 +529,13 @@ TYPED_TEST(IoTlsTest, CutAndGarbage) {
     this->pair.first().start_write(
         write, hello.as_bytes(), [](result<std::size_t> n) noexcept { EXPECT_TRUE(n); }, reloco::nullopt);
     EXPECT_EQ(this->read_some(s).error(), error::protocol_error);
-    typename pipe_end::read_operation read(this->r);
     reloco::array<std::byte, 100> buf{};
-    std::size_t n = 0;
-    this->pair.first().start_read(read, buf, [&n](result<std::size_t> g) noexcept { n = g ? *g : 0; }, reloco::nullopt);
+    const test_cell<std::size_t> n{0};
+    typename pipe_end::read_operation read(this->r);
+    this->pair.first().start_read(
+        read, buf, [&n](result<std::size_t> g) noexcept { *n = g ? *g : 0; }, reloco::nullopt);
     EXPECT_TRUE(this->r.run());
-    EXPECT_EQ(n, 7U);
+    EXPECT_EQ(*n, 7U);
     EXPECT_EQ(buf[0], std::byte{21}); // an alert
   }
 }
@@ -533,27 +543,29 @@ TYPED_TEST(IoTlsTest, CutAndGarbage) {
 TYPED_TEST(IoTlsTest, CancelsAndDrops) {
   using server_stream = typename TestFixture::server_stream;
   auto &r = this->r;
-  const auto c = this->connect();
-  const auto s = this->accept();
-  this->carry(c, s, pattern(10, 1));
-  typename server_stream::read_operation read(r);
-  reactor::cancel_signal stop(r);
-  reloco::array<std::byte, 100> buf{};
-  error e{};
-  s.start_read(read, buf, [&e](result<std::size_t> n) noexcept { e = error_of(n); }, stop);
-  EXPECT_TRUE(r.run_for(duration::from_millis(5)));
-  EXPECT_TRUE(read.busy());
-  stop.emit();
-  EXPECT_TRUE(r.run()); // returns: nothing goes on reading
-  EXPECT_EQ(e, error::operation_canceled);
-  this->carry(c, s, pattern(3000, 2)); // and nothing was lost
   {
-    typename server_stream::read_operation dropped(r);
-    s.start_read(dropped, buf, [](result<std::size_t>) noexcept { ADD_FAILURE(); }, reloco::nullopt);
+    const auto c = this->connect();
+    const auto s = this->accept();
+    this->carry(c, s, pattern(10, 1));
+    const test_cell<error> e{};
+    reactor::cancel_signal stop(r);
+    typename server_stream::read_operation read(r);
+    const test_cell<reloco::array<std::byte, 100>> buf{};
+    s.start_read(read, *buf, [&e](result<std::size_t> n) noexcept { *e = error_of(n); }, stop);
     EXPECT_TRUE(r.run_for(duration::from_millis(5)));
+    EXPECT_TRUE(read.busy());
+    stop.emit();
+    EXPECT_TRUE(r.run()); // returns: nothing goes on reading
+    EXPECT_EQ(*e, error::operation_canceled);
+    this->carry(c, s, pattern(3000, 2)); // and nothing was lost
+    {
+      typename server_stream::read_operation dropped(r);
+      s.start_read(dropped, *buf, [](result<std::size_t>) noexcept { ADD_FAILURE(); }, reloco::nullopt);
+      EXPECT_TRUE(r.run_for(duration::from_millis(5)));
+    }
+    EXPECT_TRUE(r.run());
+    this->carry(c, s, pattern(3000, 3));
   }
-  EXPECT_TRUE(r.run());
-  this->carry(c, s, pattern(3000, 3));
   // A stream may go in the middle of anything.
   ASSERT_TRUE(this->pair.open(10));
   {
@@ -590,13 +602,15 @@ TYPED_TEST(IoTlsTest, Settings) {
 #if defined(RELOCO_TEST_TLS_OPENSSL) && defined(TLS1_3_VERSION)
 using IoTlsOpenSslTest = IoTlsTest<sides<io::openssl_tls, io::openssl_tls>>;
 TEST_F(IoTlsOpenSslTest, NewKeysAndOldVersions) {
-  {
-    auto session = get(ct.client_session("localhost"));
-    ::SSL *const ssl = session.native();
-    const auto c = get(client_stream::try_create(r, pair.first(), std::move(session)));
-    const auto s = accept();
-    carry(c, s, pattern(10, 1));
-    EXPECT_EQ(str(c.version()), "TLSv1.3");
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    {
+      auto session = get(ct.client_session("localhost"));
+      ::SSL *const ssl = session.native();
+      const auto c = get(client_stream::try_create(r, pair.first(), std::move(session)));
+      const auto s = accept();
+      carry(c, s, pattern(10, 1));
+      EXPECT_EQ(str(c.version()), "TLSv1.3");
 #if defined(SSL_KEY_UPDATE_REQUESTED)
     ASSERT_EQ(::SSL_key_update(ssl, SSL_KEY_UPDATE_REQUESTED), 1);
 #else
@@ -604,7 +618,7 @@ TEST_F(IoTlsOpenSslTest, NewKeysAndOldVersions) {
 #endif
     carry(c, s, pattern(40'000, 2));
     carry(s, c, pattern(40'000, 3));
-  }
+    }
   ASSERT_TRUE(pair.open(1000));
   ASSERT_EQ(SSL_CTX_set_max_proto_version(ct.native(), TLS1_2_VERSION), 1);
   const auto c = connect();
@@ -613,6 +627,7 @@ TEST_F(IoTlsOpenSslTest, NewKeysAndOldVersions) {
   EXPECT_EQ(str(c.version()), "TLSv1.2");
   EXPECT_EQ(finish(c, s), error{});
   carry(s, c, pattern(40'000, 5));
+  }
 }
 #endif
 
@@ -664,8 +679,8 @@ template <typename Reactor, typename Sides> void fetch_many(int threads) {
     co_await co_await c.respond(200, {}, string_view("hello").as_bytes());
   }));
   using plain_connection = io::http_connection_of<Reactor>;
-  io::http_router<plain_connection> moved;
   const std::string there = base + "/hello";
+  io::http_router<plain_connection> moved;
   ASSERT_TRUE(moved.add("GET", "/hello", [&there](plain_connection &c, const http::path_params &) -> task {
     const reloco::array<http::header, 1> to{{{"Location", string_view(there.data(), there.size())}}};
     co_await co_await c.respond(302, to.as_span());
@@ -713,14 +728,7 @@ template <typename Reactor, typename Sides> void fetch_many(int threads) {
   for (int i = 0; i < 8; ++i) {
     ASSERT_TRUE(io::spawn(r, ask(i)));
   }
-  std::vector<std::thread> more;
-  for (int i = 1; i < threads; ++i) {
-    more.emplace_back([&r]() noexcept { EXPECT_TRUE(r.run()); });
-  }
-  EXPECT_TRUE(r.run());
-  for (auto &t : more) {
-    t.join();
-  }
+  run_on(r, threads);
   EXPECT_EQ(good, 48);
 }
 

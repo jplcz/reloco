@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/concepts.hpp>
@@ -133,7 +135,7 @@ TEST(FunctionTest, NullptrConstructedIsEmpty) {
 TEST(FunctionTest, MoveConstructionTransfersOwnershipAndEmptiesSource) {
   auto fn = reloco::function<int(int)>::try_create(big_capture(7));
   ASSERT_TRUE(fn);
-  reloco::function<int(int)> moved(std::move(*fn));
+  reloco::function<int(int)> moved(test_moved(fn));
   EXPECT_TRUE(moved);
   EXPECT_EQ(moved(1), 8);
   EXPECT_FALSE(*fn);
@@ -144,7 +146,7 @@ TEST(FunctionTest, MoveAssignmentDestroysPreviousAndTransfersOwnership) {
   auto second = reloco::function<int(int)>::try_create(big_capture(2));
   ASSERT_TRUE(first);
   ASSERT_TRUE(second);
-  *first = std::move(*second);
+  *first = test_moved(second);
   EXPECT_EQ((*first)(0), 2);
   EXPECT_FALSE(*second);
 }

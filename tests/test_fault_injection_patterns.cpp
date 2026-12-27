@@ -7,6 +7,8 @@
 // RELOCO_ENABLE_FAULT_INJECTION is defined locally here.
 #define RELOCO_ENABLE_FAULT_INJECTION
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/fault_injection_patterns.hpp>
 
@@ -46,19 +48,19 @@ TEST(FaultInjectionPatternsTest, SetOverwritesUnconditionally) {
 }
 
 TEST(FaultInjectionPatternsTest, SpyCountsFiringsWithoutMutating) {
-  int hits = 0;
-  RELOCO_FAULT_SPY(fi, spy_pattern_point, hits);
+  const test_cell<int> hits{0};
+  RELOCO_FAULT_SPY(fi, spy_pattern_point, *hits);
 
   RELOCO_FAULT_POINT(spy_pattern_point);
   RELOCO_FAULT_POINT(spy_pattern_point);
   RELOCO_FAULT_POINT(spy_pattern_point);
-  EXPECT_EQ(3, hits);
+  EXPECT_EQ(3, *hits);
 }
 
 TEST(FaultInjectionPatternsTest, FireNOnlyFiresFirstCountTimes) {
-  int fires = 0;
+  const test_cell<int> fires{0};
   RELOCO_FAULT_FIRE_N(fi, fire_n_pattern_point, 2, [&](int &x) {
-    ++fires;
+    ++*fires;
     x = -1;
   });
 
@@ -74,18 +76,18 @@ TEST(FaultInjectionPatternsTest, FireNOnlyFiresFirstCountTimes) {
   RELOCO_FAULT_POINT_ARGS(fire_n_pattern_point, c);
   EXPECT_EQ(3, c); // third hit: countdown exhausted, hook no longer fires
 
-  EXPECT_EQ(2, fires);
+  EXPECT_EQ(2, *fires);
   EXPECT_EQ(0u, fi_countdown.remaining());
 }
 
 TEST(FaultInjectionPatternsTest, FireOnceFiresExactlyOnce) {
-  int fires = 0;
-  RELOCO_FAULT_FIRE_ONCE(fi, fire_once_pattern_point, [&] { ++fires; });
+  const test_cell<int> fires{0};
+  RELOCO_FAULT_FIRE_ONCE(fi, fire_once_pattern_point, [&] { ++*fires; });
 
   RELOCO_FAULT_POINT(fire_once_pattern_point);
   RELOCO_FAULT_POINT(fire_once_pattern_point);
   RELOCO_FAULT_POINT(fire_once_pattern_point);
-  EXPECT_EQ(1, fires);
+  EXPECT_EQ(1, *fires);
 }
 
 TEST(FaultInjectionPatternsTest, WhenOnlyFiresIfPredicateHolds) {

@@ -63,5 +63,22 @@ template <typename T>
 struct has_location_unlock_shared<
     T, std::void_t<decltype(std::declval<T &>().unlock_shared(std::declval<call_location_ref>()))>> : std::true_type {};
 
+/**
+ * @brief What a lock wrapper borrows of a mutex: shared access when that is enough to lock it, as for every reloco
+ * mutex (Rust's `lock(&self)`), and exclusive access otherwise (`std::mutex`).
+ */
+template <typename T, typename = void> struct locked_as {
+  using type = T;
+};
+template <typename T> struct locked_as<T, std::void_t<decltype(std::declval<const T &>().lock())>> {
+  using type = const T;
+};
+template <typename T, typename = void> struct shared_locked_as {
+  using type = T;
+};
+template <typename T> struct shared_locked_as<T, std::void_t<decltype(std::declval<const T &>().lock_shared())>> {
+  using type = const T;
+};
+
 } // namespace detail
 } // namespace reloco

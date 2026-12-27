@@ -4,6 +4,8 @@
 
 // command_options.hpp
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/command_options.hpp>
@@ -19,7 +21,12 @@ using reloco::error;
 using reloco::result;
 using reloco::string_view;
 
-std::string str(string_view s) { return std::string(s.begin(), s.end()); }
+std::string str(string_view s) {
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    return std::string(s.begin(), s.end());
+  }
+}
 
 /** The value of @p r, which has one. */
 template <typename T> T get(result<T> r) {
@@ -48,6 +55,7 @@ struct given {
   std::vector<std::string> words{};
   std::vector<char *> pointers{};
   reloco::command_line line{};
+  test_pinned pinned{};
 };
 
 TEST(CommandOptionsTest, Looks) {

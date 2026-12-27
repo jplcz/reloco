@@ -4,11 +4,14 @@
 
 // unix_sockets.hpp, and the Unix datagrams of posix/socket.hpp. Built as C++17 and as C++20.
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/coroutine.hpp>
 #include <reloco/io/platform.hpp>
 #include <reloco/io/unix_sockets.hpp>
+#include <reloco/lifetime.hpp>
 
 #if RELOCO_IO_HAS_SOCKETS && RELOCO_IO_HAS_POSIX && RELOCO_IO_HAS_DEFAULT_PLATFORM
 
@@ -32,30 +35,44 @@ namespace posix = reloco::posix;
 using reactor = io::reactor;
 
 template <typename T> error error_of(const result<T> &v) noexcept { return v ? error{} : v.error(); }
-std::string text(string_view v) { return std::string(v.begin(), v.end()); }
+std::string text(string_view v) {
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    return std::string(v.begin(), v.end());
+  }
+}
 
 class IoUnixSocketsTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    std::string name = "/tmp/reloco-unix-XXXXXX";
-    ASSERT_NE(::mkdtemp(name.data()), nullptr);
-    dir = name;
-    ASSERT_TRUE(r.open());
+    RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test "
+                  "made, within their bounds") {
+      std::string name = "/tmp/reloco-unix-XXXXXX";
+      ASSERT_NE(::mkdtemp(name.data()), nullptr);
+      dir = name;
+      ASSERT_TRUE(r.open());
+    }
   }
   void TearDown() override {
-    for (const std::string &p : used) {
-      (void)::unlink(p.c_str());
+    RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test "
+                  "made, within their bounds") {
+      for (const std::string &p : *used) {
+        (void)::unlink(p.c_str());
+      }
+      EXPECT_EQ(::rmdir(dir.c_str()), 0);
     }
-    EXPECT_EQ(::rmdir(dir.c_str()), 0);
   }
-  std::string path(const char *name) {
-    used.push_back(dir + "/" + name);
-    return used.back();
+  std::string path(const char *name) const {
+    RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test "
+                  "made, within their bounds") {
+      used->push_back(dir + "/" + name);
+      return used->back();
+    }
   }
-  static string_view view(const std::string &s) { return string_view(s.data(), s.size()); }
+  static string_view view(const std::string &s RELOCO_LIFETIMEBOUND) { return string_view(s.data(), s.size()); }
 
   std::string dir;
-  std::vector<std::string> used;
+  const test_cell<std::vector<std::string>> used{};
   reactor r;
 };
 
@@ -93,7 +110,9 @@ TEST_F(IoUnixSocketsTest, BlockingDatagrams) {
 }
 
 TEST_F(IoUnixSocketsTest, AbstractNames) {
-  const std::string at = "@reloco-test-" + std::to_string(::getpid());
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const std::string at = "@reloco-test-" + std::to_string(::getpid());
 #if defined(__linux__)
   const std::string from = at + "-b";
   {
@@ -113,11 +132,11 @@ TEST_F(IoUnixSocketsTest, AbstractNames) {
   }
   auto listener = io::unix_listen(view(at)); // free again
   ASSERT_TRUE(listener);
+  const test_cell<bool> connected{false};
   io::unix_connect_operation<reactor> connect(r);
-  bool connected = false;
-  io::async_unix_connect(connect, view(at), [&](result<posix::unix_stream> s) noexcept { connected = s.has_value(); });
+  io::async_unix_connect(connect, view(at), [&](result<posix::unix_stream> s) noexcept { *connected = s.has_value(); });
   ASSERT_TRUE(r.run());
-  EXPECT_TRUE(connected);
+  EXPECT_TRUE(*connected);
 
   // The longest name there is, and names that are none. Zero bytes are part of a name.
   const std::string longest = "@" + std::string(107, 'n');
@@ -134,106 +153,110 @@ TEST_F(IoUnixSocketsTest, AbstractNames) {
   EXPECT_EQ(error_of(posix::unix_address::from_path(view(std::string("a\0b", 3)))), error::invalid_argument);
   auto file = posix::unix_address::from_path(string_view("./@name"));
   EXPECT_TRUE(file && text(file->path()) == "./@name");
+  }
 }
 
 TEST_F(IoUnixSocketsTest, Connects) {
   const std::string at = path("s");
   auto listener = io::unix_listen(view(at));
   ASSERT_TRUE(listener);
+  const test_cell<reloco::optional<posix::unix_stream>> far_end{};
+  reactor::cancel_signal stop(r);
+  const test_cell<error> e{};
   io::unix_accept_operation<reactor> accept(r);
+  const test_cell<reloco::optional<posix::unix_stream>> near_end{};
   io::unix_connect_operation<reactor> connect(r);
-  reloco::optional<posix::unix_stream> near_end;
-  reloco::optional<posix::unix_stream> far_end;
   io::async_accept(accept, *listener, [&](result<posix::unix_stream> s) noexcept {
     ASSERT_TRUE(s);
-    far_end.emplace(std::move(*s));
+    far_end->emplace(std::move(*s));
   });
   io::async_unix_connect(connect, view(at), [&](result<posix::unix_stream> s) noexcept {
     ASSERT_TRUE(s);
-    near_end.emplace(std::move(*s));
+    near_end->emplace(std::move(*s));
   });
   ASSERT_TRUE(r.run());
-  ASSERT_TRUE(near_end.has_value() && far_end.has_value());
-  ASSERT_TRUE(near_end->write_all(string_view("abc").as_bytes()));
+  ASSERT_TRUE(near_end->has_value() && far_end->has_value());
+  ASSERT_TRUE((*near_end)->write_all(string_view("abc").as_bytes()));
   reloco::array<std::byte, 3> buf{};
-  ASSERT_TRUE(far_end->read_exact(buf.as_span()));
+  ASSERT_TRUE((*far_end)->read_exact(buf.as_span()));
   EXPECT_EQ(text(string_view::from_bytes(buf.as_span())), "abc");
 
-  error e{};
-  auto on_end = [&e](result<posix::unix_stream> s) noexcept { e = error_of(s); };
+  auto on_end = [&e](result<posix::unix_stream> s) noexcept { *e = error_of(s); };
   io::async_unix_connect(connect, view(dir + "/none"), on_end);
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error::not_found);
+  EXPECT_EQ(*e, error::not_found);
   io::async_unix_connect(connect, string_view(std::string(200, 'x').c_str(), 200), on_end);
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error::name_too_long);
-  reactor::cancel_signal stop(r);
+  EXPECT_EQ(*e, error::name_too_long);
   stop.emit();
   io::async_unix_connect(connect, view(at), on_end, stop);
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error::operation_canceled);
+  EXPECT_EQ(*e, error::operation_canceled);
 }
 
 TEST_F(IoUnixSocketsTest, DescriptorsWithBytes) {
-  auto ends = posix::unix_stream::make_pair();
-  ASSERT_TRUE(ends);
-  ASSERT_TRUE(ends->first.set_nonblocking(true));
-  ASSERT_TRUE(ends->second.set_nonblocking(true));
-  auto pipe = posix::make_pipe();
-  ASSERT_TRUE(pipe);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const auto ends = posix::unix_stream::make_pair();
+    ASSERT_TRUE(ends);
+    ASSERT_TRUE(ends->first.set_nonblocking(true));
+    ASSERT_TRUE(ends->second.set_nonblocking(true));
+    auto pipe = posix::make_pipe();
+    ASSERT_TRUE(pipe);
 
-  // More than the socket holds: the descriptor goes with the first part, once.
-  const std::vector<std::byte> sent(2'000'000, std::byte{7});
-  std::vector<std::byte> buf(100'000);
-  const reloco::array<c_fd, 1> fds{pipe->writer.borrow()};
-  io::write_with_fds_operation<reactor> write(r);
-  io::read_with_fds_operation<reactor> read(r);
-  std::size_t written = 0;
-  std::size_t received = 0;
-  std::vector<reloco::owned_c_fd> got;
-  io::async_write_with_fds(write, ends->first, span<const std::byte>(sent.data(), sent.size()),
-                           span<const c_fd>(fds.data(), fds.size()), [&](result<std::size_t> n) noexcept {
-                             EXPECT_TRUE(n);
-                             written = n ? *n : 0;
-                             EXPECT_TRUE(ends->first.shutdown(reloco::net::shutdown_mode::write));
-                           });
-  struct reader {
-    io::read_with_fds_operation<reactor> &op;
-    const posix::unix_stream &from;
-    std::vector<std::byte> &buf;
-    std::size_t &received;
-    std::vector<reloco::owned_c_fd> &got;
-    void next() noexcept {
-      io::async_read_with_fds(op, from, span<std::byte>(buf.data(), buf.size()),
-                              [this](result<posix::unix_stream::message> m) noexcept {
-                                ASSERT_TRUE(m);
-                                EXPECT_FALSE(m->fds_lost);
-                                received += m->size;
-                                while (!m->fds.empty()) {
-                                  auto fd = m->fds.pop();
-                                  got.push_back(std::move(*fd));
-                                }
-                                if (m->size != 0) {
-                                  next();
-                                }
-                              });
-    }
-  } in{read, ends->second, buf, received, got};
-  in.next();
-  ASSERT_TRUE(r.run());
-  EXPECT_EQ(written, sent.size());
-  EXPECT_EQ(received, sent.size());
-  ASSERT_EQ(got.size(), 1U);
-  ASSERT_TRUE(got[0].borrow().write_all(string_view("x"))); // the other end of the same pipe
-  reloco::array<std::byte, 1> x{};
-  auto n = pipe->reader.borrow().read(x.as_span());
-  EXPECT_TRUE(n && *n == 1);
+    // More than the socket holds: the descriptor goes with the first part, once.
+    const std::vector<std::byte> sent(2'000'000, std::byte{7});
+    std::vector<std::byte> buf(100'000);
+    const reloco::array<c_fd, 1> fds{pipe->writer.borrow()};
+    const test_cell<error> e{};
+    const test_cell<std::size_t> written{0};
+    io::write_with_fds_operation<reactor> write(r);
+    const test_cell<io::read_with_fds_operation<reactor>> read(r);
+    const test_cell<std::size_t> received{0};
+    const test_cell<std::vector<reloco::owned_c_fd>> got{};
+    io::async_write_with_fds(write, ends->first, span<const std::byte>(sent.data(), sent.size()),
+                             span<const c_fd>(fds.data(), fds.size()), [&](result<std::size_t> n) noexcept {
+                               EXPECT_TRUE(n);
+                               *written = n ? *n : 0;
+                               EXPECT_TRUE(ends->first.shutdown(reloco::net::shutdown_mode::write));
+                             });
+    struct reader {
+      const test_cell<io::read_with_fds_operation<reactor>> &op;
+      const posix::unix_stream &from;
+      std::vector<std::byte> &buf;
+      const test_cell<std::size_t> &received;
+      const test_cell<std::vector<reloco::owned_c_fd>> &got;
+      void next() const noexcept {
+        io::async_read_with_fds(*op, from, span<std::byte>(buf.data(), buf.size()),
+                                [this](result<posix::unix_stream::message> m) noexcept {
+                                  ASSERT_TRUE(m);
+                                  EXPECT_FALSE(m->fds_lost);
+                                  *received += m->size;
+                                  while (!m->fds.empty()) {
+                                    auto fd = m->fds.pop();
+                                    got->push_back(std::move(*fd));
+                                  }
+                                  if (m->size != 0) {
+                                    next();
+                                  }
+                                });
+      }
+    } in{read, ends->second, buf, received, got};
+    in.next();
+    ASSERT_TRUE(r.run());
+    EXPECT_EQ(*written, sent.size());
+    EXPECT_EQ(*received, sent.size());
+    ASSERT_EQ(got->size(), 1U);
+    ASSERT_TRUE((*got)[0].borrow().write_all(string_view("x"))); // the other end of the same pipe
+    reloco::array<std::byte, 1> x{};
+    auto n = pipe->reader.borrow().read(x.as_span());
+    EXPECT_TRUE(n && *n == 1);
 
-  error e{};
-  io::async_write_with_fds(write, ends->second, span<const std::byte>(), span<const c_fd>(fds.data(), fds.size()),
-                           [&e](result<std::size_t> v) noexcept { e = error_of(v); });
-  ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error::invalid_argument);
+    io::async_write_with_fds(write, ends->second, span<const std::byte>(), span<const c_fd>(fds.data(), fds.size()),
+                             [&e](result<std::size_t> v) noexcept { *e = error_of(v); });
+    ASSERT_TRUE(r.run());
+    EXPECT_EQ(*e, error::invalid_argument);
+  }
 }
 
 TEST_F(IoUnixSocketsTest, Datagrams) {
@@ -243,45 +266,45 @@ TEST_F(IoUnixSocketsTest, Datagrams) {
   ASSERT_TRUE(in && out);
   ASSERT_TRUE(out->set_nonblocking(true));
 
+  const test_cell<std::size_t> size{0};
+  const test_cell<error> e{};
   io::unix_receive_operation<reactor> receive(r);
   io::unix_send_to_operation<reactor> send_to(r);
-  reloco::array<std::byte, 8> buf{};
-  std::size_t size = 0;
-  io::async_receive_from(receive, *in, buf.as_span(), [&](result<posix::unix_datagram::datagram> d) noexcept {
+  const test_cell<reloco::array<std::byte, 8>> buf{};
+  io::async_receive_from(receive, *in, buf->as_span(), [&](result<posix::unix_datagram::datagram> d) noexcept {
     ASSERT_TRUE(d);
-    size = d->size;
+    *size = d->size;
     EXPECT_TRUE(d->sender.is_unnamed());
   });
   io::async_send_to(send_to, *out, string_view("one").as_bytes(), view(at),
                     [](result<std::size_t> n) noexcept { EXPECT_TRUE(n && *n == 3); });
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(size, 3U);
+  EXPECT_EQ(*size, 3U);
 
   // Until the receiver is full: no busy waiting.
-  error e{};
-  for (int i = 0; i < 100'000 && e == error{}; ++i) {
+  for (int i = 0; i < 100'000 && *e == error{}; ++i) {
     io::async_send_to(send_to, *out, string_view("one").as_bytes(), view(at),
-                      [&e](result<std::size_t> n) noexcept { e = error_of(n); });
+                      [&e](result<std::size_t> n) noexcept { *e = error_of(n); });
     ASSERT_TRUE(r.run());
   }
 #if defined(__linux__)
-  EXPECT_EQ(e, error::try_again);
+  EXPECT_EQ(*e, error::try_again);
   // Connected, it waits for room.
   ASSERT_TRUE(out->connect(view(at)));
+  const test_cell<bool> sent{false};
   io::unix_send_operation<reactor> send(r);
-  bool sent = false;
   io::async_send(send, *out, string_view("two").as_bytes(), [&](result<std::size_t> n) noexcept {
     EXPECT_TRUE(n);
-    sent = true;
+    *sent = true;
   });
   ASSERT_TRUE(r.run_until(r.now() + reloco::duration::from_millis(20)));
-  EXPECT_FALSE(sent);
-  for (int i = 0; i < 1000 && in->receive(buf.as_span()); ++i) { // Linux wakes the sender only once half is free
+  EXPECT_FALSE(*sent);
+  for (int i = 0; i < 1000 && in->receive(buf->as_span()); ++i) { // Linux wakes the sender only once half is free
   }
   ASSERT_TRUE(r.run());
-  EXPECT_TRUE(sent);
+  EXPECT_TRUE(*sent);
 #else
-  EXPECT_NE(e, error{});
+  EXPECT_NE(*e, error{});
 #endif
 }
 

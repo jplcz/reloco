@@ -38,6 +38,7 @@
 #include "detail/lock_location_traits.hpp"
 #include "lock_tags.hpp"
 
+#include <type_traits>
 #include <utility>
 
 namespace reloco {
@@ -52,6 +53,8 @@ namespace reloco {
 template <typename SharedMutexT> class RELOCO_POINTER RELOCO_SCOPED_CAPABILITY shared_lock {
 public:
   using mutex_type = SharedMutexT;
+  /** @brief The mutex as the lock borrows it: `const` if a `const` mutex can be locked, as every reloco one. */
+  using borrowed_type = typename detail::shared_locked_as<SharedMutexT>::type;
 
   /** @brief Owns no mutex; `owns_lock()` is `false` until a later
    * `lock()`/`try_lock()`/swap/move-assignment brings one in. */
@@ -60,7 +63,7 @@ public:
   /** @brief Blocks until @p m is acquired for shared access, capturing
    * @p where (see the file-level documentation's caller-location
    * forwarding section). */
-  explicit shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND,
+  explicit shared_lock(borrowed_type &m RELOCO_LIFETIMEBOUND,
                        debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) noexcept
       RELOCO_ACQUIRE_SHARED(m)
       : mutex_(&m) {
@@ -71,7 +74,7 @@ public:
   /** @brief Blocks until @p m is acquired for shared access. The
    * `release_call_location_ref` side of the paired overload above -- see
    * the file-level documentation's caller-location forwarding section. */
-  explicit shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND,
+  explicit shared_lock(borrowed_type &m RELOCO_LIFETIMEBOUND,
                        release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) noexcept
       RELOCO_ACQUIRE_SHARED(m)
       : mutex_(&m) {
@@ -83,21 +86,21 @@ public:
   /** @brief Does not touch @p m at all -- a later `lock()`/`try_lock()`
    * acquires it. See `unique_lock.hpp` for why this constructor carries
    * no Clang TSA annotation. */
-  shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND, defer_lock_t) noexcept : mutex_(&m) {}
+  shared_lock(borrowed_type &m RELOCO_LIFETIMEBOUND, defer_lock_t) noexcept : mutex_(&m) {}
 
   /** @brief Assumes the calling thread already holds a shared lock on
    * @p m (e.g. acquired directly, or adopted from another `shared_lock`
    * via `release()`); records ownership without calling `lock_shared()`
    * again. */
   RELOCO_UNSAFE("callers hold m locked in shared mode, and hand that ownership to this lock: its destructor unlocks it")
-  shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND, adopt_lock_t) noexcept RELOCO_ASSERT_SHARED_CAPABILITY(m)
+  shared_lock(borrowed_type &m RELOCO_LIFETIMEBOUND, adopt_lock_t) noexcept RELOCO_ASSERT_SHARED_CAPABILITY(m)
       : mutex_(&m), owns_(true) {}
 
   /** @brief Attempts `m.try_lock_shared()` non-blockingly, capturing
    * @p where; check `owns_lock()` to see whether it succeeded. See
    * `unique_lock.hpp` for why this constructor carries no Clang TSA
    * annotation. */
-  shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
+  shared_lock(borrowed_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
               debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) noexcept
       : mutex_(&m) {
     owns_ = do_try_lock_shared(where);
@@ -107,7 +110,7 @@ public:
    * `owns_lock()` to see whether it succeeded. The
    * `release_call_location_ref` side of the paired overload above -- see
    * the file-level documentation's caller-location forwarding section. */
-  shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
+  shared_lock(borrowed_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
               release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) noexcept
       : mutex_(&m) {
     (void)where;
@@ -235,14 +238,14 @@ public:
 
   /** @brief The wrapped mutex, or `nullptr` if default-constructed or
    * moved-from. Does not imply ownership -- check `owns_lock()`. */
-  [[nodiscard]] mutex_type *mutex() const & noexcept { return mutex_; }
+  [[nodiscard]] borrowed_type *mutex() const & noexcept { return mutex_; }
 
   /** @brief Detaches from the wrapped mutex without unlocking it,
    * returning it to the caller, who becomes responsible for eventually
    * unlocking it (typically by adopting it into another lock wrapper via
    * `adopt_lock`). Matches `std::shared_lock::release()`. */
-  [[nodiscard]] mutex_type *release() & noexcept {
-    mutex_type *m = mutex_;
+  [[nodiscard]] borrowed_type *release() & noexcept {
+    borrowed_type *m = mutex_;
     mutex_ = nullptr;
     owns_ = false;
     return m;
@@ -261,7 +264,7 @@ private:
    * `release_call_location_ref` overloads of the acquiring constructor
    * and `lock()`. */
   void do_lock_shared(call_location_ref where) noexcept {
-    if constexpr (detail::has_location_lock_shared<mutex_type>::value) {
+    if constexpr (detail::has_location_lock_shared<borrowed_type>::value) {
       mutex_->lock_shared(where);
     } else {
       (void)where;
@@ -277,7 +280,7 @@ private:
    * both the `debug_call_location_ref` and `release_call_location_ref`
    * overloads of the `try_to_lock_t` constructor and `try_lock()`. */
   [[nodiscard]] bool do_try_lock_shared(call_location_ref where) noexcept {
-    if constexpr (detail::has_location_try_lock_shared<mutex_type>::value) {
+    if constexpr (detail::has_location_try_lock_shared<borrowed_type>::value) {
       return mutex_->try_lock_shared(where);
     } else {
       (void)where;
@@ -293,7 +296,7 @@ private:
    * the `debug_call_location_ref` and `release_call_location_ref`
    * overloads of `unlock()`. */
   void do_unlock_shared(call_location_ref where) noexcept {
-    if constexpr (detail::has_location_unlock_shared<mutex_type>::value) {
+    if constexpr (detail::has_location_unlock_shared<borrowed_type>::value) {
       mutex_->unlock_shared(where);
     } else {
       (void)where;
@@ -316,9 +319,12 @@ private:
     return where.has_value() ? where.value() : call_location{nullptr, 0};
   }
 
-  mutex_type *mutex_ = nullptr;
+  borrowed_type *mutex_ = nullptr;
   bool owns_ = false;
 };
+
+template <typename SharedMutexT, typename... Args>
+shared_lock(SharedMutexT &, Args...) -> shared_lock<std::remove_const_t<SharedMutexT>>;
 
 template <typename SharedMutexT> void swap(shared_lock<SharedMutexT> &lhs, shared_lock<SharedMutexT> &rhs) noexcept {
   lhs.swap(rhs);

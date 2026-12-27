@@ -123,17 +123,17 @@ TYPED_TEST_SUITE(IoAsyncFdTest, platforms, platform_names);
 
 // ---- coroutine bodies ----
 
-template <typename R> task<std::size_t> read_some_into(R &r, int fd, std::string &buf) {
+template <typename R> task<std::size_t> read_some_into(const R &r, int fd, std::string &buf) {
   auto n = co_await io::async_read_some(r, fd, bytes_of(buf));
   co_return co_await std::move(n);
 }
 
-template <typename R> task<std::size_t> read_all_into(R &r, int fd, std::string &buf) {
+template <typename R> task<std::size_t> read_all_into(const R &r, int fd, std::string &buf) {
   auto n = co_await io::async_read(r, fd, bytes_of(buf));
   co_return co_await std::move(n);
 }
 
-template <typename R> task<void> write_in_pieces(R &r, int fd, std::string text) {
+template <typename R> task<void> write_in_pieces(const R &r, int fd, std::string text) {
   for (std::size_t i = 0; i < text.size(); i += 4) {
     const std::string piece = text.substr(i, 4);
     auto w = co_await io::async_write(r, fd, bytes_of(piece));
@@ -143,12 +143,12 @@ template <typename R> task<void> write_in_pieces(R &r, int fd, std::string text)
   }
 }
 
-template <typename R> task<std::size_t> write_all(R &r, int fd, const std::string &data) {
+template <typename R> task<std::size_t> write_all(const R &r, int fd, const std::string &data) {
   auto w = co_await io::async_write(r, fd, bytes_of(data));
   co_return co_await std::move(w);
 }
 
-template <typename R> task<std::size_t> drain(R &r, int fd, std::size_t expected) {
+template <typename R> task<std::size_t> drain(const R &r, int fd, std::size_t expected) {
   std::string buf(65536, '\0');
   std::size_t total = 0;
   while (total < expected) {
@@ -163,23 +163,23 @@ template <typename R> task<std::size_t> drain(R &r, int fd, std::size_t expected
 }
 
 template <typename R>
-task<std::size_t> read_until_stopped(R &r, int fd, std::string &buf, typename R::cancel_signal &stop) {
+task<std::size_t> read_until_stopped(const R &r, int fd, std::string &buf, typename R::cancel_signal &stop) {
   auto n = co_await io::async_read_some(r, fd, bytes_of(buf), stop);
   co_return co_await std::move(n);
 }
 
-template <typename R> task<std::size_t> read_with_timeout(R &r, int fd, std::string &buf, duration d) {
+template <typename R> task<std::size_t> read_with_timeout(const R &r, int fd, std::string &buf, duration d) {
   auto n = co_await io::with_timeout(
       r, d, [&r, fd, &buf](auto &sig) noexcept { return io::async_read_some(r, fd, bytes_of(buf), sig); });
   co_return co_await std::move(n);
 }
 
-template <typename R> task<reloco::owned_c_fd> accept_one(R &r, int listener) {
+template <typename R> task<reloco::owned_c_fd> accept_one(const R &r, int listener) {
   auto c = co_await io::async_accept(r, listener);
   co_return co_await std::move(c);
 }
 
-template <typename R> task<void> connect_to(R &r, int fd, sockaddr_in addr) {
+template <typename R> task<void> connect_to(const R &r, int fd, sockaddr_in addr) {
   auto c = co_await io::async_connect(r, fd, addr);
   co_await std::move(c);
 }

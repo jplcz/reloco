@@ -4,11 +4,16 @@
 
 // io/http_client.hpp, against servers on threads of their own. Built as C++17 and as C++20.
 
+#include "test_cell.hpp"
+
+#include "scoped_threads.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/coroutine.hpp>
 #include <reloco/io/http_client.hpp>
 #include <reloco/io/platform.hpp>
+#include <reloco/lifetime.hpp>
 
 #if RELOCO_IO_HAS_DEFAULT_PLATFORM && RELOCO_IO_HAS_SOCKETS
 
@@ -34,8 +39,13 @@ using reloco::string_view;
 using reactor = io::reactor;
 using shared_reactor = io::basic_reactor<io::default_platform, io::multi_threaded>;
 
-std::string str(string_view s) { return {s.begin(), s.end()}; }
-string_view sv(const std::string &s) { return {s.data(), s.size()}; }
+std::string str(string_view s) {
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    return {s.begin(), s.end()};
+  }
+}
+string_view sv(const std::string &s RELOCO_LIFETIMEBOUND) { return {s.data(), s.size()}; }
 
 struct answer {
   std::string text;
@@ -43,33 +53,31 @@ struct answer {
 };
 
 /** Answers every request with what @p respond gives for it: head and body as one text. */
-class server {
+template <typename Respond> class server {
 public:
-  explicit server(std::function<answer(const std::string &)> respond) : respond_(std::move(respond)) {
+  explicit server(Respond respond RELOCO_REQUIRE_STATIC) : state_(std::make_shared<const state>(std::move(respond))) {
     auto l = net::tcp_listener::bind(net::socket_address(net::ipv4_address::loopback(), 0));
     EXPECT_TRUE(l);
     const auto at = l->local_address();
     EXPECT_TRUE(at);
     port = at->port();
-    accepts_ = std::thread([this, on = std::move(*l)]() {
-      for (;;) {
-        auto c = on.accept();
-        if (!c || ending_) {
-          break;
+    accepts_ = std::thread([st = state_, on = std::move(*l)]() {
+      with_threads([&on, &shared = of(st)](scoped_threads &talks) {
+        for (;;) {
+          auto c = on.accept();
+          if (!c || shared.ending) {
+            break;
+          }
+          ++shared.connections;
+          talks.spawn([&shared, s = std::move(c->stream)]() noexcept { talk(shared, s); });
         }
-        ++connections;
-        const std::lock_guard<std::mutex> g(lock_);
-        talks_.emplace_back([this, s = std::move(c->stream)]() { talk(s); });
-      }
+      });
     });
   }
   ~server() {
-    ending_ = true;
+    of(state_).ending = true;
     (void)net::tcp_stream::connect(net::socket_address(net::ipv4_address::loopback(), port));
     accepts_.join();
-    for (auto &t : talks_) {
-      t.join();
-    }
   }
   server(const server &) = delete;
   server &operator=(const server &) = delete;
@@ -77,15 +85,28 @@ public:
     return "http://127.0.0.1:" + std::to_string(port) + path;
   }
 
+  [[nodiscard]] int connections() const { return of(state_).connections; }
+
   std::uint16_t port{0};
-  std::atomic<int> connections{0};
 
 private:
-  void talk(const net::tcp_stream &s) {
+  /** What the server's threads share with it. */
+  struct state {
+    explicit state(Respond r) : respond(std::move(r)) {}
+    Respond respond;
+    mutable std::atomic<int> connections{0};
+    mutable std::atomic<bool> ending{false};
+  };
+
+  static const state &of(const std::shared_ptr<const state> &p RELOCO_LIFETIMEBOUND) {
+    RELOCO_UNSAFE("made by the constructor, and never null") { return *p; }
+  }
+
+  static void talk(const state &st, const net::tcp_stream &s) {
     EXPECT_TRUE(s.set_read_timeout(duration::from_millis(100)));
     std::string in;
     reloco::array<std::byte, 4096> buf{};
-    while (!ending_) {
+    while (!st.ending) {
       std::size_t end = in.find("\r\n\r\n");
       if (end != std::string::npos) {
         end += 4;
@@ -93,7 +114,7 @@ private:
         end += length < end ? std::stoul(in.substr(length + 16)) : 0;
       }
       if (end != std::string::npos && in.size() >= end) {
-        const answer a = respond_(in.substr(0, end));
+        const answer a = st.respond(in.substr(0, end));
         in.erase(0, end);
         if (!s.write_all(sv(a.text).as_bytes()) || a.close) {
           return;
@@ -111,10 +132,7 @@ private:
     }
   }
 
-  std::function<answer(const std::string &)> respond_;
-  std::atomic<bool> ending_{false};
-  std::mutex lock_{};
-  std::vector<std::thread> talks_{};
+  std::shared_ptr<const state> state_;
   std::thread accepts_{};
 };
 
@@ -134,13 +152,13 @@ protected:
     options.timeout = duration::from_secs(20);
   }
   result<io::http_response> fetch(const io::http_client<dialer_type> &client, const io::http_request &request) const {
+    const test_cell<reloco::optional<result<io::http_response>>> out{};
     io::http_fetch<dialer_type> op(client);
-    reloco::optional<result<io::http_response>> out;
-    op.start(request, [&out](result<io::http_response> got) noexcept { out.emplace(std::move(got)); });
+    op.start(request, [&out](result<io::http_response> got) noexcept { out->emplace(std::move(got)); });
     EXPECT_TRUE(op.busy());
     EXPECT_TRUE(r.run());
     EXPECT_FALSE(op.busy());
-    return std::move(*out);
+    return test_moved(*out);
   }
   result<io::http_response> get(const io::http_client<dialer_type> &client, const std::string &url) const {
     io::http_request request;
@@ -149,7 +167,10 @@ protected:
   }
   /** The body, or the error's name. */
   static std::string text(const result<io::http_response> &got) {
-    return got ? str(got->text()) : std::string(reloco::error_name(got.error()));
+    RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test "
+                  "made, within their bounds") {
+      return got ? str(got->text()) : std::string(reloco::error_name(got.error()));
+    }
   }
 
   reactor r;
@@ -177,36 +198,40 @@ TEST_F(IoHttpClientTest, FetchesAndReuses) {
   EXPECT_EQ(client.idle_connections(), 1U);
   EXPECT_TRUE(get(client, s.url("/2")));
   EXPECT_TRUE(get(client, s.url("/3")));
-  EXPECT_EQ(s.connections, 1);
+  EXPECT_EQ(s.connections(), 1);
 
   request.method = "POST";
   request.body = string_view("some data").as_bytes();
   EXPECT_NE(text(fetch(client, request)).find("Content-Length: 9\r\n\r\nsome data"), std::string::npos);
-  EXPECT_EQ(s.connections, 2); // not on one that may just be closing
+  EXPECT_EQ(s.connections(), 2); // not on one that may just be closing
   EXPECT_EQ(client.idle_connections(), 2U);
   request.repeatable = true;
   EXPECT_TRUE(fetch(client, request));
-  EXPECT_EQ(s.connections, 2);
+  EXPECT_EQ(s.connections(), 2);
   client.close_idle();
   EXPECT_EQ(client.idle_connections(), 0U);
 }
 
 TEST_F(IoHttpClientTest, ServersThatClose) {
-  int n = 0;
-  const server s([&n](const std::string &) {
-    ++n;
-    answer a = ok(std::to_string(n));
+  struct counts {
+    std::shared_ptr<std::atomic<int>> n = std::make_shared<std::atomic<int>>(0);
+    int next() const {
+      RELOCO_UNSAFE("made with it, and never null") { return ++*n; }
+    }
+  };
+  const server s([n = counts{}](const std::string &) {
+    answer a = ok(std::to_string(n.next()));
     a.close = true; // without having said so
     return a;
   });
   const io::http_client<dialer_type> client(r, dialer, options);
   EXPECT_EQ(text(get(client, s.url("/"))), "1");
   EXPECT_EQ(text(get(client, s.url("/"))), "2"); // on a new connection, after the old one failed
-  EXPECT_EQ(s.connections, 2);
+  EXPECT_EQ(s.connections(), 2);
 
   const server silent([](const std::string &) { return answer{"", true}; });
   EXPECT_EQ(get(client, silent.url("/")).error(), error::connection_reset);
-  EXPECT_EQ(silent.connections, 1); // no second try on a new one
+  EXPECT_EQ(silent.connections(), 1); // no second try on a new one
 }
 
 TEST_F(IoHttpClientTest, KindsOfResponses) {
@@ -256,7 +281,7 @@ TEST_F(IoHttpClientTest, KindsOfResponses) {
 
 TEST_F(IoHttpClientTest, Redirects) {
   const server other([](const std::string &q) { return ok(q); });
-  const server s([&other](const std::string &q) -> answer {
+  const server s([there = other.url("/there")](const std::string &q) -> answer {
     const std::string path = q.substr(q.find(' ') + 1, q.find(" HTTP") - q.find(' ') - 1);
     if (path == "/a/1") {
       return redirect(302, "../b?x");
@@ -265,7 +290,7 @@ TEST_F(IoHttpClientTest, Redirects) {
       return redirect(307, "/end");
     }
     if (path == "/other") {
-      return redirect(301, other.url("/there"));
+      return redirect(301, there);
     }
     if (path == "/loop") {
       return redirect(302, "/loop");
@@ -279,24 +304,24 @@ TEST_F(IoHttpClientTest, Redirects) {
   const auto first = get(client, s.url("/a/1"));
   EXPECT_EQ(text(first).rfind("GET /b?x HTTP", 0), 0U) << text(first);
   EXPECT_EQ(str(first->url()), s.url("/b?x"));
-  EXPECT_EQ(s.connections, 1);
+  EXPECT_EQ(s.connections(), 1);
   EXPECT_EQ(get(client, s.url("/loop")).error(), error::symlink_loop);
   EXPECT_EQ(get(client, s.url("/bad")).error(), error::invalid_argument);
 
   const reloco::array<http::header, 3> headers{
       {{"Authorization", "secret"}, {"Content-Type", "text/plain"}, {"X-Other", "1"}}};
-  std::string url = s.url("/307");
+  const test_cell<std::string> url{s.url("/307")};
   io::http_request post;
   post.method = "POST";
-  post.url = sv(url);
+  post.url = sv(*url);
   post.headers = headers.as_span();
   post.body = string_view("data").as_bytes();
   const std::string kept = text(fetch(client, post));
   EXPECT_EQ(kept.rfind("POST /end HTTP", 0), 0U) << kept;
   EXPECT_NE(kept.find("Authorization: secret"), std::string::npos);
   EXPECT_NE(kept.find("\r\n\r\ndata"), std::string::npos);
-  url = s.url("/other");
-  post.url = sv(url);
+  *url = s.url("/other");
+  post.url = sv(*url);
   const std::string moved = text(fetch(client, post));
   EXPECT_EQ(moved.rfind("GET /there HTTP", 0), 0U) << moved;
   EXPECT_EQ(moved.find("Authorization"), std::string::npos);
@@ -343,23 +368,23 @@ TEST_F(IoHttpClientTest, TimeLimitAndCancel) {
 
   options.timeout = reloco::nullopt;
   const io::http_client<dialer_type> patient(r, dialer, options);
-  io::http_fetch<dialer_type> op(patient);
-  reactor::cancel_signal stop(r);
-  const std::string url = s.url("/");
+  const test_cell<error> e{};
   io::http_request request;
+  const std::string url = s.url("/");
+  reactor::cancel_signal stop(r);
+  io::http_fetch<dialer_type> op(patient);
   request.url = sv(url);
-  error e{};
-  const auto note = [&e](result<io::http_response> got) noexcept { e = got ? error{} : got.error(); };
+  const auto note = [&e](result<io::http_response> got) noexcept { *e = got ? error{} : got.error(); };
   op.start(request, note, stop);
   EXPECT_TRUE(r.run_for(duration::from_millis(50)));
   EXPECT_TRUE(op.busy());
   stop.emit();
   EXPECT_TRUE(r.run());
-  EXPECT_EQ(e, error::operation_canceled);
-  e = error{};
+  EXPECT_EQ(*e, error::operation_canceled);
+  *e = error{};
   op.start(request, note, stop); // emitted before
   EXPECT_TRUE(r.run());
-  EXPECT_EQ(e, error::operation_canceled);
+  EXPECT_EQ(*e, error::operation_canceled);
   {
     io::http_fetch<dialer_type> dropped(patient);
     dropped.start(request, [](result<io::http_response>) noexcept { ADD_FAILURE(); });
@@ -378,10 +403,10 @@ TEST_F(IoHttpClientTest, KeepsOnlySoMany) {
   EXPECT_TRUE(get(client, b.url("/")));
   EXPECT_EQ(client.idle_connections(), 1U);
   EXPECT_TRUE(get(client, b.url("/")));
-  EXPECT_EQ(b.connections, 1);
+  EXPECT_EQ(b.connections(), 1);
   std::this_thread::sleep_for(std::chrono::milliseconds(80));
   EXPECT_TRUE(get(client, b.url("/")));
-  EXPECT_EQ(b.connections, 2);
+  EXPECT_EQ(b.connections(), 2);
 }
 
 #if RELOCO_HAS_COROUTINES
@@ -421,41 +446,42 @@ TEST_F(IoHttpClientTest, OneConnectionInPieces) {
 }
 
 void many_at_once(const io::http_client_options &options, const char *path) {
-  const server s(
-      [](const std::string &q) { return q.find(" /moved ") != std::string::npos ? redirect(302, "/") : ok(q); });
-  shared_reactor r;
-  ASSERT_TRUE(r.open());
-  io::blocking_pool pool;
-  ASSERT_TRUE(pool.start(2));
-  const io::tcp_dialer<shared_reactor> dialer(r, pool);
-  const io::http_client<io::tcp_dialer<shared_reactor>> client(r, dialer, options);
-  std::atomic<int> fetched{0};
-  const std::string url = s.url(path);
-  const auto run = [](const io::http_client<io::tcp_dialer<shared_reactor>> &c, const std::string &u,
-                      std::atomic<int> &n) -> reloco::task<void> {
-    for (int i = 0; i < 25; ++i) {
-      io::http_request request;
-      request.url = sv(u);
-      const auto got = co_await c.fetch(request);
-      EXPECT_TRUE(got) << reloco::error_name(got ? error{} : got.error());
-      n += got && got->ok() ? 1 : 0;
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const server s(
+        [](const std::string &q) { return q.find(" /moved ") != std::string::npos ? redirect(302, "/") : ok(q); });
+    shared_reactor r;
+    ASSERT_TRUE(r.open());
+    io::blocking_pool pool;
+    ASSERT_TRUE(pool.start(2));
+    const io::tcp_dialer<shared_reactor> dialer(r, pool);
+    const io::http_client<io::tcp_dialer<shared_reactor>> client(r, dialer, options);
+    std::atomic<int> fetched{0};
+    const std::string url = s.url(path);
+    const auto run = [](const io::http_client<io::tcp_dialer<shared_reactor>> &c, const std::string &u,
+                        std::atomic<int> &n) -> reloco::task<void> {
+      for (int i = 0; i < 25; ++i) {
+        io::http_request request;
+        request.url = sv(u);
+        const auto got = co_await c.fetch(request);
+        EXPECT_TRUE(got) << reloco::error_name(got ? error{} : got.error());
+        n += got && got->ok() ? 1 : 0;
+      }
+    };
+    for (int i = 0; i < 12; ++i) {
+      ASSERT_TRUE(io::spawn(r, run(client, url, fetched)));
     }
-  };
-  for (int i = 0; i < 12; ++i) {
-    ASSERT_TRUE(io::spawn(r, run(client, url, fetched)));
+    with_threads([&](scoped_threads &threads) {
+      for (int i = 0; i < 4; ++i) {
+        threads.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+      }
+    });
+    EXPECT_EQ(fetched, 300);
+    if (options.max_idle != 1) {
+      EXPECT_LT(s.connections(), 100);
+    }
+    EXPECT_LE(client.idle_connections(), options.max_idle);
   }
-  std::vector<std::thread> threads;
-  for (int i = 0; i < 4; ++i) {
-    threads.emplace_back([&r]() noexcept { EXPECT_TRUE(r.run()); });
-  }
-  for (auto &t : threads) {
-    t.join();
-  }
-  EXPECT_EQ(fetched, 300);
-  if (options.max_idle != 1) {
-    EXPECT_LT(s.connections, 100);
-  }
-  EXPECT_LE(client.idle_connections(), options.max_idle);
 }
 
 TEST(IoHttpClientThreads, ManyAtOnce) { many_at_once({}, "/"); }

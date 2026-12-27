@@ -1,4 +1,6 @@
-#include <iostream>
+#include "print.hpp"
+
+#include <reloco/array.hpp>
 #include <reloco/bucket_allocator.hpp>
 #include <reloco/default_allocator.hpp>
 #include <reloco/expected.hpp>
@@ -9,12 +11,12 @@
 using namespace reloco;
 
 int main() {
-  std::cout << "--- Reloco Bucket Allocator & Vector Demo ---\n";
+  demo::say("--- Reloco Bucket Allocator & Vector Demo ---");
 
   // Initialize the Bucket Allocator
   // Buckets: 32, 64, 128, 256 bytes.
   // Alignment: 8. Upstream slabs: 64KB.
-  bucket_allocator<null_mutex, 32, 64, 128, 256> pool(8, default_allocator(), 65536);
+  bucket_allocator<mutex, 32, 64, 128, 256> pool(8, default_allocator(), 65536);
 
   // Grab the type-erased reference to pass around
   allocator_ref alloc = pool.ref();
@@ -23,16 +25,13 @@ int main() {
   // We use .expect() from your new expected.hpp to safely unwrap or assert!
   auto vec = vector<string>::try_allocate(alloc, 4).expect("Fatal: Failed to allocate vector");
 
-  // Create strings of varying lengths
-  const char *messages[] = {
-      "Short string",                      // Fits in 32-byte bucket
-      "This is a slightly longer string.", // Fits in 64-byte bucket
-      "This string is definitively much longer and will require a larger capacity to hold its contents." // Fits in
-                                                                                                         // 128-byte
-                                                                                                         // bucket
+  const reloco::array<string_view, 3> messages{
+      "Short string",                      // fits in the 32-byte bucket
+      "This is a slightly longer string.", // the 64-byte one
+      "This string is definitively much longer and will require a larger capacity to hold its contents.", // 128 bytes
   };
 
-  for (const char *msg : messages) {
+  for (const string_view msg : messages) {
     // Fallibly allocate the string's character buffer from the same pool
     auto str = string::try_allocate(alloc, msg).expect("Fatal: Failed to allocate string");
 
@@ -41,13 +40,15 @@ int main() {
   }
 
   // Iterate and Print
-  std::cout << "\nContents of reloco::vector:\n";
+  demo::say();
+  demo::say("Contents of reloco::vector:");
   for (std::size_t i = 0; i < vec.size(); ++i) {
-    std::cout << "[" << i << "] (" << vec[i].size() << " chars) : " << std::string_view(vec[i]) << "\n";
+    demo::say("[", i, "] (", vec[i].size(), " chars) : ", vec[i]);
   }
 
   // Demonstrate Zero-Copy Expansion
-  std::cout << "\n--- Zero-Copy Expansion Test ---\n";
+  demo::say();
+  demo::say("--- Zero-Copy Expansion Test ---");
 
   // The first string is 12 chars + null terminator = 13 bytes.
   // It was allocated in the 32-byte bucket.
@@ -56,7 +57,7 @@ int main() {
   // `try_expand_in_place` will succeed instantly with ZERO memory copying!
   vec[0].try_append(" (Expanded!)").expect("Fatal: Failed to append to string");
 
-  std::cout << "Successfully appended: " << std::string_view(vec[0]) << "\n";
+  demo::say("Successfully appended: ", vec[0]);
 
   // As `vec` goes out of scope, it destroys the strings, and all memory
   // automatically routes back to the correct physical buckets in the pool.

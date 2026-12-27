@@ -1,3 +1,5 @@
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/vec_deque.hpp>
 
@@ -20,9 +22,9 @@ TEST(VecDequeTest, SpanFactoriesAppendAssignAndRejectAliasing) {
     ASSERT_TRUE(d->try_pop_front());
     for (int i = 0; i < 3; ++i)
       ASSERT_TRUE(d->try_push_back(i));
-    auto slices = std::as_const(*d).as_slices();
-    EXPECT_EQ(d->try_append(slices.first).error(), error::invalid_argument);
-    EXPECT_EQ(d->try_assign(slices.first).error(), error::invalid_argument);
+    const auto first = test_alias(std::as_const(*d).as_slices().first);
+    EXPECT_EQ(d->try_append(first).error(), error::invalid_argument);
+    EXPECT_EQ(d->try_assign(first).error(), error::invalid_argument);
     EXPECT_EQ(d->size(), 3u);
     auto from_span = span<const int>(src, 3).try_to_vector<vec_deque<int>>();
     ASSERT_TRUE(from_span);
@@ -433,24 +435,27 @@ TEST(VecDequeTest, Contains) {
 }
 
 TEST(VecDequeTest, PopGivesTheElement) {
-  reloco::vec_deque<std::unique_ptr<int>> d;
-  EXPECT_FALSE(d.pop_front().has_value());
-  EXPECT_FALSE(d.pop_back().has_value());
-  // Popping while pushing goes around the end of the buffer.
-  int next = 0;
-  for (int i = 0; i < 40; ++i) {
-    for (int k = 0; k < 2; ++k) {
-      ASSERT_TRUE(d.try_push_back(std::make_unique<int>(i * 2 + k)));
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    reloco::vec_deque<std::unique_ptr<int>> d;
+    EXPECT_FALSE(d.pop_front().has_value());
+    EXPECT_FALSE(d.pop_back().has_value());
+    // Popping while pushing goes around the end of the buffer.
+    int next = 0;
+    for (int i = 0; i < 40; ++i) {
+      for (int k = 0; k < 2; ++k) {
+        ASSERT_TRUE(d.try_push_back(std::make_unique<int>(i * 2 + k)));
+      }
+      if (i % 4 != 0) {
+        auto front = d.pop_front();
+        ASSERT_TRUE(front.has_value());
+        EXPECT_EQ(**front, next++);
+      }
     }
-    if (i % 4 != 0) {
-      auto front = d.pop_front();
-      ASSERT_TRUE(front.has_value());
-      EXPECT_EQ(**front, next++);
+    int last = 79;
+    while (auto back = d.pop_back()) {
+      EXPECT_EQ(**back, last--);
     }
+    EXPECT_EQ(last, next - 1);
   }
-  int last = 79;
-  while (auto back = d.pop_back()) {
-    EXPECT_EQ(**back, last--);
-  }
-  EXPECT_EQ(last, next - 1);
 }

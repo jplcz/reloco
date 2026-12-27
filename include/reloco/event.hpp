@@ -48,7 +48,7 @@ public:
 
   // Sleeps while the word is 0. Waiters announce themselves before the final check (sequentially consistent on both
   // sides), so a set() either is seen here or sees the waiter and wakes it.
-  RELOCO_MIGHT_SLEEP void sleep_while_clear() noexcept {
+  RELOCO_MIGHT_SLEEP void sleep_while_clear() const noexcept {
     waiters_.fetch_add(1, std::memory_order_seq_cst);
     if (state_.load(std::memory_order_seq_cst) == 0)
       futex_wait(state_, 0);
@@ -56,7 +56,7 @@ public:
   }
 
 #if RELOCO_DETAIL_INSTANT_HAS_NOW
-  RELOCO_MIGHT_SLEEP void sleep_while_clear_for(duration timeout) noexcept {
+  RELOCO_MIGHT_SLEEP void sleep_while_clear_for(duration timeout) const noexcept {
     waiters_.fetch_add(1, std::memory_order_seq_cst);
     if (state_.load(std::memory_order_seq_cst) == 0)
       (void)futex_wait_timeout(state_, 0, timeout);
@@ -66,10 +66,10 @@ public:
 
   [[nodiscard]] bool has_waiters() const noexcept { return waiters_.load(std::memory_order_seq_cst) != 0; }
 
-  futex_word state_{0};
+  mutable futex_word state_{0};
 
 private:
-  std::atomic<std::uint32_t> waiters_{0};
+  mutable std::atomic<std::uint32_t> waiters_{0};
 };
 
 } // namespace detail
@@ -83,26 +83,26 @@ public:
   event &operator=(const event &) = delete;
 
   /** @brief Sets the event and wakes every waiter. Writes made before `set()` are visible after a wait returns. */
-  void set() noexcept {
+  void set() const noexcept {
     if (word_.state_.exchange(1, std::memory_order_seq_cst) == 0 && word_.has_waiters())
       futex_wake_all(word_.state_);
   }
 
   /** @brief Clears the event; later waits block until the next `set()`. */
-  void reset() noexcept { word_.state_.store(0, std::memory_order_relaxed); }
+  void reset() const noexcept { word_.state_.store(0, std::memory_order_relaxed); }
 
   /** @brief Whether the event is set right now. */
   [[nodiscard]] bool is_set() const noexcept { return word_.is_set(); }
 
   /** @brief Sleeps until the event is set. */
-  RELOCO_MIGHT_SLEEP void wait() noexcept {
+  RELOCO_MIGHT_SLEEP void wait() const noexcept {
     while (!word_.is_set())
       word_.sleep_while_clear();
   }
 
 #if RELOCO_DETAIL_INSTANT_HAS_NOW
   /** @brief Sleeps at most @p timeout for the event. `true` if it is set. */
-  [[nodiscard]] RELOCO_MIGHT_SLEEP bool wait_for(duration timeout) noexcept {
+  [[nodiscard]] RELOCO_MIGHT_SLEEP bool wait_for(duration timeout) const noexcept {
     const instant start = instant::now();
     while (!word_.is_set()) {
       const duration waited = start.elapsed();
@@ -127,29 +127,29 @@ public:
   auto_reset_event &operator=(const auto_reset_event &) = delete;
 
   /** @brief Signals the event and wakes one waiter. Does nothing if the event is already signaled. */
-  void set() noexcept {
+  void set() const noexcept {
     if (word_.state_.exchange(1, std::memory_order_seq_cst) == 0 && word_.has_waiters())
       futex_wake_one(word_.state_);
   }
 
   /** @brief Clears a pending signal without consuming it in a wait. */
-  void reset() noexcept { word_.state_.store(0, std::memory_order_relaxed); }
+  void reset() const noexcept { word_.state_.store(0, std::memory_order_relaxed); }
 
   /** @brief Consumes the signal if there is one, without blocking. */
-  [[nodiscard]] bool try_wait() noexcept {
+  [[nodiscard]] bool try_wait() const noexcept {
     std::uint32_t expected = 1;
     return word_.state_.compare_exchange_strong(expected, 0, std::memory_order_acquire, std::memory_order_relaxed);
   }
 
   /** @brief Sleeps until signaled, consuming the signal. */
-  RELOCO_MIGHT_SLEEP void wait() noexcept {
+  RELOCO_MIGHT_SLEEP void wait() const noexcept {
     while (!try_wait())
       word_.sleep_while_clear();
   }
 
 #if RELOCO_DETAIL_INSTANT_HAS_NOW
   /** @brief Sleeps at most @p timeout for a signal, consuming it. `true` if one arrived. */
-  [[nodiscard]] RELOCO_MIGHT_SLEEP bool wait_for(duration timeout) noexcept {
+  [[nodiscard]] RELOCO_MIGHT_SLEEP bool wait_for(duration timeout) const noexcept {
     const instant start = instant::now();
     while (!try_wait()) {
       const duration waited = start.elapsed();

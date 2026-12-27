@@ -4,9 +4,12 @@
 
 // toml.hpp. The reader also passes the official suite, https://github.com/toml-lang/toml-test, for TOML 1.0 and 1.1.
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/fixed_point.hpp>
+#include <reloco/lifetime.hpp>
 #include <reloco/toml.hpp>
 
 #include <cstdint>
@@ -25,18 +28,24 @@ long outstanding = 0;
 template <> struct reloco::allocator_traits<counting_tag> {
   using context_type = void;
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t) noexcept {
-    if (budget == 0) {
-      return reloco::unexpected(reloco::error::allocation_failed);
+    RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test "
+                  "made, within their bounds") {
+      if (budget == 0) {
+        return reloco::unexpected(reloco::error::allocation_failed);
+      }
+      if (budget > 0) {
+        --budget;
+      }
+      ++outstanding;
+      return reloco::mem_block{std::malloc(bytes == 0 ? 1 : bytes), bytes};
     }
-    if (budget > 0) {
-      --budget;
-    }
-    ++outstanding;
-    return reloco::mem_block{std::malloc(bytes == 0 ? 1 : bytes), bytes};
   }
   static void deallocate(void *p, std::size_t) noexcept {
-    --outstanding;
-    std::free(p);
+    RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test "
+                  "made, within their bounds") {
+      --outstanding;
+      std::free(p);
+    }
   }
 };
 
@@ -68,16 +77,19 @@ namespace {
 using reloco::error;
 using reloco::string_view;
 
-string_view view(const std::string &s) { return string_view(s.data(), s.size()); }
+string_view view(const std::string &s RELOCO_LIFETIMEBOUND) { return string_view(s.data(), s.size()); }
 
 /** The document as compact JSON, or its error. */
 std::string read(const std::string &text) {
-  const auto j = reloco::parse_toml(view(text));
-  if (!j) {
-    return reloco::error_name(j.error());
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const auto j = reloco::parse_toml(view(text));
+    if (!j) {
+      return reloco::error_name(j.error());
+    }
+    const auto out = j->dump();
+    return out ? std::string(out->view().begin(), out->view().end()) : reloco::error_name(out.error());
   }
-  const auto out = j->dump();
-  return out ? std::string(out->view().begin(), out->view().end()) : reloco::error_name(out.error());
 }
 
 TEST(Toml, Tables) {
@@ -101,37 +113,40 @@ TEST(Toml, Scalars) {
 }
 
 TEST(Toml, ErrorsAndWhereTheyAre) {
-  struct wrong {
-    const char *text;
-    error e;
-    std::size_t line;
-    std::size_t column;
-  };
-  for (const wrong &w : {
-           wrong{"a = 1\nb = \n", error::bad_message, 2, 5},
-           wrong{"a = 1\n\na = 2\n", error::already_exists, 3, 1},
-           wrong{"[t]\n[u]\n[ t ]\n", error::already_exists, 3, 3},
-           wrong{"t = {}\n[t.u]\n", error::already_exists, 2, 2},
-           wrong{"t = {a = 1}\nt.b = 1\n", error::already_exists, 2, 1},
-           wrong{"[t]\na.b = 1\n[t.a]\n", error::already_exists, 3, 4},
-           wrong{"t = []\n[[t]]\n", error::already_exists, 2, 3},
-           wrong{"a = 18446744073709551616\n", error::out_of_range, 1, 5},
-           wrong{"a = -9223372036854775809\n", error::out_of_range, 1, 5},
-           wrong{"a = 012\n", error::bad_message, 1, 5},
-           wrong{"a = 1__0\n", error::bad_message, 1, 5},
-           wrong{"a = 2023-02-29\n", error::bad_message, 1, 5},
-           wrong{"a = \"\\q\"\n", error::bad_message, 1, 6},
-           wrong{"a = [1 2]\n", error::bad_message, 1, 8},
-           wrong{"a = 1 b = 2\n", error::bad_message, 1, 7},
-           wrong{"a = 1 # \x01\n", error::bad_message, 1, 9},
-           wrong{"a = '\xFF'\n", error::bad_message, 1, 6},
-       }) {
-    reloco::toml_location at;
-    const auto doc = reloco::toml_document::parse(string_view(w.text), reloco::default_allocator(), at);
-    ASSERT_FALSE(doc) << w.text;
-    EXPECT_EQ(doc.error(), w.e) << w.text;
-    EXPECT_EQ(at.line, w.line) << w.text;
-    EXPECT_EQ(at.column, w.column) << w.text;
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    struct wrong {
+      const char *text;
+      error e;
+      std::size_t line;
+      std::size_t column;
+    };
+    for (const wrong &w : {
+             wrong{"a = 1\nb = \n", error::bad_message, 2, 5},
+             wrong{"a = 1\n\na = 2\n", error::already_exists, 3, 1},
+             wrong{"[t]\n[u]\n[ t ]\n", error::already_exists, 3, 3},
+             wrong{"t = {}\n[t.u]\n", error::already_exists, 2, 2},
+             wrong{"t = {a = 1}\nt.b = 1\n", error::already_exists, 2, 1},
+             wrong{"[t]\na.b = 1\n[t.a]\n", error::already_exists, 3, 4},
+             wrong{"t = []\n[[t]]\n", error::already_exists, 2, 3},
+             wrong{"a = 18446744073709551616\n", error::out_of_range, 1, 5},
+             wrong{"a = -9223372036854775809\n", error::out_of_range, 1, 5},
+             wrong{"a = 012\n", error::bad_message, 1, 5},
+             wrong{"a = 1__0\n", error::bad_message, 1, 5},
+             wrong{"a = 2023-02-29\n", error::bad_message, 1, 5},
+             wrong{"a = \"\\q\"\n", error::bad_message, 1, 6},
+             wrong{"a = [1 2]\n", error::bad_message, 1, 8},
+             wrong{"a = 1 b = 2\n", error::bad_message, 1, 7},
+             wrong{"a = 1 # \x01\n", error::bad_message, 1, 9},
+             wrong{"a = '\xFF'\n", error::bad_message, 1, 6},
+         }) {
+      reloco::toml_location at;
+      const auto doc = reloco::toml_document::parse(string_view(w.text), reloco::default_allocator(), at);
+      ASSERT_FALSE(doc) << w.text;
+      EXPECT_EQ(doc.error(), w.e) << w.text;
+      EXPECT_EQ(at.line, w.line) << w.text;
+      EXPECT_EQ(at.column, w.column) << w.text;
+    }
   }
 }
 
@@ -150,14 +165,14 @@ TEST(Toml, DepthIsLimitedAndNothingRecurses) {
 
 // Finding a key does not walk the table: this takes minutes if it does.
 TEST(Toml, ManyKeys) {
-  std::string text;
+  const test_cell<std::string> text{};
   for (int i = 0; i < 200'000; ++i) {
-    text += "key" + std::to_string(i) + " = 1\n";
+    *text += "key" + std::to_string(i) + " = 1\n";
   }
-  const auto doc = reloco::toml_document::parse(view(text));
+  const auto doc = reloco::toml_document::parse(view(*text));
   ASSERT_TRUE(doc);
-  text += "key777 = 1\n";
-  EXPECT_FALSE(reloco::toml_document::parse(view(text)));
+  *text += "key777 = 1\n";
+  EXPECT_FALSE(reloco::toml_document::parse(view(*text)));
 }
 
 constexpr const char *site = R"(
@@ -174,53 +189,59 @@ host = 'b'
 )";
 
 TEST(Toml, IntoAStruct) {
-  cfg::settings s;
-  ASSERT_TRUE(reloco::read_toml(site, s));
-  EXPECT_EQ(s.title.view(), "caf\xC3\xA9");
-  EXPECT_EQ(s.ratio.raw(), (10 << 16) + (1 << 14)); // 10.25, without RELOCO_ENABLE_FLOAT
-  ASSERT_EQ(s.servers.size(), 2U);
-  EXPECT_EQ(s.servers[0].port, 8080);
-  EXPECT_EQ(s.servers[1].host.view(), "b");
-  EXPECT_EQ(s.servers[1].port, 80);
-  EXPECT_FALSE(s.debug.has_value());
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    cfg::settings s;
+    ASSERT_TRUE(reloco::read_toml(site, s));
+    EXPECT_EQ(s.title.view(), "caf\xC3\xA9");
+    EXPECT_EQ(s.ratio.raw(), (10 << 16) + (1 << 14)); // 10.25, without RELOCO_ENABLE_FLOAT
+    ASSERT_EQ(s.servers.size(), 2U);
+    EXPECT_EQ(s.servers[0].port, 8080);
+    EXPECT_EQ(s.servers[1].host.view(), "b");
+    EXPECT_EQ(s.servers[1].port, 80);
+    EXPECT_FALSE(s.debug.has_value());
 
-  reloco::data_path where;
-  EXPECT_EQ(reloco::read_toml("[[servers]]\n[[servers]]\nport = 65536\n", s, where).error(), error::out_of_range);
-  EXPECT_EQ(where.view(), "/servers/1/port");
-  EXPECT_EQ(reloco::read_toml("title", s, where).error(), error::bad_message);
-  EXPECT_EQ(where.view(), "");
+    reloco::data_path where;
+    EXPECT_EQ(reloco::read_toml("[[servers]]\n[[servers]]\nport = 65536\n", s, where).error(), error::out_of_range);
+    EXPECT_EQ(where.view(), "/servers/1/port");
+    EXPECT_EQ(reloco::read_toml("title", s, where).error(), error::bad_message);
+    EXPECT_EQ(where.view(), "");
 
-  cfg::viewing v;
-  const std::string text = "name = 'plain'";
-  ASSERT_TRUE(reloco::read_toml(view(text), v));
-  EXPECT_EQ(v.name, "plain");
-  EXPECT_EQ(v.name.data(), text.data() + 8); // the text itself
-  EXPECT_EQ(reloco::read_toml(R"(name = "a\tb")", v).error(), error::unsupported_operation);
+    cfg::viewing v;
+    const std::string text = "name = 'plain'";
+    ASSERT_TRUE(reloco::read_toml(view(text), v));
+    EXPECT_EQ(v.name, "plain");
+    EXPECT_EQ(v.name.data(), text.data() + 8); // the text itself
+    EXPECT_EQ(reloco::read_toml(R"(name = "a\tb")", v).error(), error::unsupported_operation);
+  }
 }
 
 TEST(Toml, UsesTheGivenAllocatorAndSurvivesItsFailures) {
-  const reloco::allocator<counting_tag> alloc;
-  for (long n = 0;; ++n) {
-    budget = n;
-    bool done = false;
-    {
-      cfg::settings s;
-      const auto ok = reloco::read_toml(site, s, alloc.ref());
-      if (!ok) {
-        ASSERT_EQ(ok.error(), error::allocation_failed);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const reloco::allocator<counting_tag> alloc;
+    for (long n = 0;; ++n) {
+      budget = n;
+      bool done = false;
+      {
+        cfg::settings s;
+        const auto ok = reloco::read_toml(site, s, alloc.ref());
+        if (!ok) {
+          ASSERT_EQ(ok.error(), error::allocation_failed);
+        }
+        done = ok.has_value();
+        if (done) {
+          EXPECT_TRUE(s.title.get_allocator() == alloc.ref());
+        }
       }
-      done = ok.has_value();
+      ASSERT_EQ(outstanding, 0);
       if (done) {
-        EXPECT_TRUE(s.title.get_allocator() == alloc.ref());
+        EXPECT_GT(n, 3);
+        break;
       }
     }
-    ASSERT_EQ(outstanding, 0);
-    if (done) {
-      EXPECT_GT(n, 3);
-      break;
-    }
+    budget = -1;
   }
-  budget = -1;
 }
 
 reloco::data_event next(reloco::toml_reader &r) {

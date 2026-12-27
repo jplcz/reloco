@@ -53,12 +53,15 @@ static_assert(!std::is_default_constructible_v<reloco::hmac_sha256_hasher>); // 
 static_assert(!std::is_constructible_v<reloco::sha256_hasher, span<const std::byte>>);
 
 TEST(DigestTest, Library) {
-  RecordProperty("library", std::string(reloco::crypto_library().begin(), reloco::crypto_library().end()));
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    RecordProperty("library", std::string(reloco::crypto_library().begin(), reloco::crypto_library().end()));
 #ifdef RELOCO_TEST_CRYPTO_LIBRARY
   EXPECT_EQ(reloco::crypto_library(), string_view(RELOCO_TEST_CRYPTO_LIBRARY));
 #else
   EXPECT_EQ(reloco::crypto_library(), string_view("built-in")); // nothing is chosen for the user
 #endif
+  }
 }
 
 struct known {

@@ -9,6 +9,8 @@
 // itself, ...).
 #define RELOCO_ENABLE_FAULT_INJECTION
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/fault_injection.hpp>
 
@@ -33,23 +35,23 @@ TEST(FaultInjectionTest, NoOpWhenNothingArmed) {
 }
 
 TEST(FaultInjectionTest, HookFiresOnlyWhileArmed) {
-  int fire_count = 0;
-  auto hook = [&] { ++fire_count; };
+  const test_cell<int> fire_count{0};
+  auto hook = [&] { ++*fire_count; };
 
   RELOCO_FAULT_POINT(simple_point);
-  EXPECT_EQ(0, fire_count);
+  EXPECT_EQ(0, *fire_count);
 
   {
     reloco::fault_injector<simple_point> fi(hook);
     EXPECT_TRUE(reloco::fault_armed<simple_point>());
     RELOCO_FAULT_POINT(simple_point);
     RELOCO_FAULT_POINT(simple_point);
-    EXPECT_EQ(2, fire_count);
+    EXPECT_EQ(2, *fire_count);
   }
 
   EXPECT_FALSE(reloco::fault_armed<simple_point>());
   RELOCO_FAULT_POINT(simple_point);
-  EXPECT_EQ(2, fire_count); // no further increments once disarmed
+  EXPECT_EQ(2, *fire_count); // no further increments once disarmed
 }
 
 TEST(FaultInjectionTest, MutatesLocalStateByReference) {
@@ -78,38 +80,38 @@ TEST(FaultInjectionTest, MultipleArguments) {
 }
 
 TEST(FaultInjectionTest, NestingRestoresPreviousInjectorOnDestruction) {
-  int outer_calls = 0;
-  int inner_calls = 0;
-  auto outer_hook = [&] { ++outer_calls; };
-  auto inner_hook = [&] { ++inner_calls; };
+  const test_cell<int> outer_calls{0};
+  const test_cell<int> inner_calls{0};
+  auto outer_hook = [&] { ++*outer_calls; };
+  auto inner_hook = [&] { ++*inner_calls; };
 
   reloco::fault_injector<nested_point> outer(outer_hook);
   RELOCO_FAULT_POINT(nested_point);
-  EXPECT_EQ(1, outer_calls);
+  EXPECT_EQ(1, *outer_calls);
 
   {
     reloco::fault_injector<nested_point> inner(inner_hook);
     RELOCO_FAULT_POINT(nested_point);
-    EXPECT_EQ(1, inner_calls);
-    EXPECT_EQ(1, outer_calls); // inner shadows outer while alive
+    EXPECT_EQ(1, *inner_calls);
+    EXPECT_EQ(1, *outer_calls); // inner shadows outer while alive
   }
 
   // outer is restored once inner is destroyed
   RELOCO_FAULT_POINT(nested_point);
-  EXPECT_EQ(2, outer_calls);
-  EXPECT_EQ(1, inner_calls);
+  EXPECT_EQ(2, *outer_calls);
+  EXPECT_EQ(1, *inner_calls);
 }
 
 TEST(FaultInjectionTest, DistinctTagsAreIndependent) {
-  int a_calls = 0;
+  const test_cell<int> a_calls{0};
   int b_calls = 0;
-  auto hook_a = [&] { ++a_calls; };
+  auto hook_a = [&] { ++*a_calls; };
 
   reloco::fault_injector<simple_point> fi(hook_a);
   RELOCO_FAULT_POINT(simple_point);
   RELOCO_FAULT_POINT(other_tag_point); // distinct, unrelated tag: no effect
 
-  EXPECT_EQ(1, a_calls);
+  EXPECT_EQ(1, *a_calls);
   EXPECT_EQ(0, b_calls);
   EXPECT_FALSE(reloco::fault_armed<other_tag_point>());
 }
@@ -120,26 +122,26 @@ TEST(FaultInjectionTest, DistinctTagsAreIndependent) {
 // correctly, and destroyed in strict LIFO order across tags, not just
 // within the same tag.
 TEST(FaultInjectionTest, NestedDifferentTagsShareOneStackCorrectly) {
-  int outer_calls = 0;
-  int inner_calls = 0;
-  auto hook_outer = [&] { ++outer_calls; };
-  auto hook_inner = [&] { ++inner_calls; };
+  const test_cell<int> outer_calls{0};
+  const test_cell<int> inner_calls{0};
+  auto hook_outer = [&] { ++*outer_calls; };
+  auto hook_inner = [&] { ++*inner_calls; };
 
   reloco::fault_injector<outer_tag_point> outer(hook_outer);
   RELOCO_FAULT_POINT(outer_tag_point);
-  EXPECT_EQ(1, outer_calls);
+  EXPECT_EQ(1, *outer_calls);
 
   {
     reloco::fault_injector<inner_tag_point> inner(hook_inner);
     RELOCO_FAULT_POINT(inner_tag_point);
     RELOCO_FAULT_POINT(outer_tag_point); // outer_tag_point is still findable while nested
-    EXPECT_EQ(1, inner_calls);
-    EXPECT_EQ(2, outer_calls);
+    EXPECT_EQ(1, *inner_calls);
+    EXPECT_EQ(2, *outer_calls);
   }
 
   RELOCO_FAULT_POINT(outer_tag_point);
-  EXPECT_EQ(3, outer_calls);
-  EXPECT_EQ(1, inner_calls); // inner_tag_point's hook did not fire again after its guard died
+  EXPECT_EQ(3, *outer_calls);
+  EXPECT_EQ(1, *inner_calls); // inner_tag_point's hook did not fire again after its guard died
 }
 
 TEST(FaultInjectionTest, InvokeDirectlyWithoutTheMacro) {
@@ -157,9 +159,9 @@ TEST(FaultInjectionTest, InvokeDirectlyWithoutTheMacro) {
 RELOCO_FAULT_TAG(macro_point);
 
 TEST(FaultInjectionTest, ConvenienceMacroDeducesArgsAndArms) {
-  int calls = 0;
+  const test_cell<int> calls{0};
   RELOCO_FAULT_INJECTOR(fi, macro_point, [&](int &a, bool &blocked) {
-    ++calls;
+    ++*calls;
     a *= 10;
     blocked = true;
   });
@@ -168,7 +170,7 @@ TEST(FaultInjectionTest, ConvenienceMacroDeducesArgsAndArms) {
   int a = 3;
   bool blocked = false;
   RELOCO_FAULT_POINT_ARGS(macro_point, a, blocked);
-  EXPECT_EQ(1, calls);
+  EXPECT_EQ(1, *calls);
   EXPECT_EQ(30, a);
   EXPECT_TRUE(blocked);
 }

@@ -30,9 +30,9 @@ TEST(BoostIntrusiveSafeListTest, UsableAsOrdinaryBoostIntrusiveList) {
   list.push_back(t2);
   list.push_back(t3);
   EXPECT_EQ(list.size(), 3u);
-  list.erase(list.iterator_to(t1));
-  list.erase(list.iterator_to(t2));
-  list.erase(list.iterator_to(t3));
+  list.erase(list.s_iterator_to(t1));
+  list.erase(list.s_iterator_to(t2));
+  list.erase(list.s_iterator_to(t3));
   EXPECT_TRUE(list.empty());
 }
 
@@ -48,9 +48,9 @@ TEST(BoostIntrusiveSafeListTest, IterOverlayMatchesFreeFunctionIter) {
   EXPECT_EQ(member_total, 23);
   EXPECT_EQ(member_total, free_function_total);
 
-  list.erase(list.iterator_to(t1));
-  list.erase(list.iterator_to(t2));
-  list.erase(list.iterator_to(t3));
+  list.erase(list.s_iterator_to(t1));
+  list.erase(list.s_iterator_to(t2));
+  list.erase(list.s_iterator_to(t3));
 }
 
 TEST(BoostIntrusiveSafeListTest, ConstIterOverlayWorksOnConstList) {
@@ -63,8 +63,8 @@ TEST(BoostIntrusiveSafeListTest, ConstIterOverlayWorksOnConstList) {
   int total = const_list.iter().map([](const task &t) { return t.priority; }).sum();
   EXPECT_EQ(total, 6);
 
-  list.erase(list.iterator_to(t1));
-  list.erase(list.iterator_to(t2));
+  list.erase(list.s_iterator_to(t1));
+  list.erase(list.s_iterator_to(t2));
 }
 
 TEST(BoostIntrusiveSafeListTest, ExtractIfOverlayRelinksBetweenTwoSafeLists) {
@@ -85,9 +85,9 @@ TEST(BoostIntrusiveSafeListTest, ExtractIfOverlayRelinksBetweenTwoSafeLists) {
   EXPECT_EQ(blocked.front().priority, 1);
   EXPECT_EQ(blocked.back().priority, 3);
 
-  blocked.erase(blocked.iterator_to(t1));
-  blocked.erase(blocked.iterator_to(t3));
-  active.erase(active.iterator_to(t2));
+  blocked.erase(blocked.s_iterator_to(t1));
+  blocked.erase(blocked.s_iterator_to(t3));
+  active.erase(active.s_iterator_to(t2));
 }
 
 TEST(BoostIntrusiveSafeListTest, ExtractIfOverlayDisposesFinishedTasks) {
@@ -105,7 +105,7 @@ TEST(BoostIntrusiveSafeListTest, ExtractIfOverlayDisposesFinishedTasks) {
 
     ASSERT_EQ(queue.size(), 1u);
     EXPECT_EQ(&queue.front(), pending);
-    queue.erase(queue.iterator_to(*pending));
+    queue.erase(queue.s_iterator_to(*pending));
     delete pending;
   }
 }
@@ -122,6 +122,6 @@ TEST(BoostIntrusiveSafeListTest, MoveConstructionTransfersOwnershipOfLinkedNodes
   task_list moved(static_cast<task_list &&>(source));
   EXPECT_EQ(moved.size(), 2u);
 
-  moved.erase(moved.iterator_to(t1));
-  moved.erase(moved.iterator_to(t2));
+  moved.erase(moved.s_iterator_to(t1));
+  moved.erase(moved.s_iterator_to(t2));
 }

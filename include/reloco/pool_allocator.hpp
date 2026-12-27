@@ -76,11 +76,11 @@ namespace reloco {
  * other, external synchronization.
  */
 struct null_mutex {
-  void lock() noexcept {}
+  void lock() const noexcept {}
 
-  void unlock() noexcept {}
+  void unlock() const noexcept {}
 
-  [[nodiscard]] bool try_lock() noexcept { return true; }
+  [[nodiscard]] bool try_lock() const noexcept { return true; }
 };
 
 /** @brief `null_mutex` excludes nothing, so what it guards is not Sync: neither is the lock, as a lock. */

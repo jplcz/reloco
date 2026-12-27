@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
@@ -219,18 +221,18 @@ TEST(InlineFlatMapTest, TryToFlatMapClonesWithoutConsumingSource) {
 }
 
 TEST(InlineFlatMapTest, TryToFlatMapMoveConsumesSource) {
-  reloco::inline_flat_map<int, int, 4> map;
-  ASSERT_TRUE(map.try_insert(1, 10));
-  ASSERT_TRUE(map.try_insert(2, 20));
+  const test_cell<reloco::inline_flat_map<int, int, 4>> map{};
+  ASSERT_TRUE(map->try_insert(1, 10));
+  ASSERT_TRUE(map->try_insert(2, 20));
 
-  auto flat_res = std::move(map).try_to_flat_map();
+  auto flat_res = test_moved(map).try_to_flat_map();
   ASSERT_TRUE(flat_res.has_value());
   EXPECT_EQ(flat_res->size(), 2);
   auto v = flat_res->try_at(2);
   ASSERT_TRUE(v.has_value());
   EXPECT_EQ(v.value(), 20);
 
-  EXPECT_EQ(map.size(), 0);
+  EXPECT_EQ(map->size(), 0);
 }
 
 TEST(InlineFlatMapTest, TryToFlatMapWithExplicitAllocator) {

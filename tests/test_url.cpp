@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/lifetime.hpp>
 #include <reloco/url.hpp>
 
 #include <string>
@@ -19,7 +20,12 @@ using reloco::result;
 using reloco::string_view;
 using reloco::url_view;
 
-std::string str(string_view s) { return std::string(s.begin(), s.end()); }
+std::string str(string_view s) {
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    return std::string(s.begin(), s.end());
+  }
+}
 
 /** The value of @p r, which has one. */
 template <typename T> T get(result<T> r) {
@@ -28,7 +34,7 @@ template <typename T> T get(result<T> r) {
   return value;
 }
 std::string str(const result<reloco::string> &s) { return s ? str(s->view()) : "failed"; }
-string_view sv(const std::string &s) { return string_view(s); }
+string_view sv(const std::string &s RELOCO_LIFETIMEBOUND) { return string_view(s); }
 
 TEST(UrlTest, Parts) {
   const auto u = url_view::parse("https://me:pw@Example.org:8443/a%20b/c;d?x=1&y=/?#top?");

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
@@ -223,7 +225,7 @@ TEST(LruCacheTest, MoveConstructionTransfersOwnership) {
   auto &cache = *cache_res;
   ASSERT_TRUE(cache.try_put(1, 100).has_value());
 
-  reloco::lru_cache<int, int> moved(std::move(cache));
+  reloco::lru_cache<int, int> moved(test_take(cache));
   EXPECT_TRUE(moved.contains(1));
   EXPECT_EQ(moved.capacity(), 2);
 }

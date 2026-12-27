@@ -625,8 +625,9 @@ public:
   /** @brief See `tls_slot_vector::get_or_create`; lazily creates this
    * context's vector itself (through @p alloc) first, if needed. */
   template <typename T, typename Tag2>
-  [[nodiscard]] static result<T &> get_or_create(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
-                                                 T initial = T{}) noexcept {
+  [[nodiscard]] static result<T &>
+  get_or_create(allocator_ref alloc RELOCO_LIFETIMEBOUND RELOCO_REQUIRE_STATIC = default_allocator(),
+                T initial = T{}) noexcept {
     auto vec = ensure_vector(alloc);
     if (!vec)
       return reloco::unexpected(vec.error());
@@ -638,7 +639,8 @@ public:
   /** @brief See `tls_slot_vector::set`; lazily creates this context's
    * vector itself (through @p alloc) first, if needed. */
   template <typename T, typename Tag2>
-  [[nodiscard]] static result<void> set(T value, allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] static result<void> set(T value,
+                                        allocator_ref alloc RELOCO_REQUIRE_STATIC = default_allocator()) noexcept {
     auto vec = ensure_vector(alloc);
     if (!vec)
       return reloco::unexpected(vec.error());
@@ -689,7 +691,8 @@ private:
     }
   }
 
-  [[nodiscard]] static result<slot_vector *> ensure_vector(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
+  [[nodiscard]] static result<slot_vector *>
+  ensure_vector(allocator_ref alloc RELOCO_LIFETIMEBOUND RELOCO_REQUIRE_STATIC) noexcept {
     slot_vector *vec = current();
     if (vec != nullptr)
       return vec;

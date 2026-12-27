@@ -61,7 +61,7 @@ public:
 
   /** @brief Feeds @p data (rvalue chaining: `adler32::resume(v).update(x).value()`). */
   template <typename B, std::enable_if_t<is_byte_like_v<B>, int> = 0>
-  [[nodiscard]] constexpr adler32 &&update(span<B> data) && noexcept {
+  [[nodiscard]] constexpr adler32 &&update(span<B> data) && noexcept RELOCO_LIFETIMEBOUND {
     update(data);
     return static_cast<adler32 &&>(*this);
   }

@@ -1975,7 +1975,8 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
         if (const auto *om = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee())) {
           const Expr *obj = strip(oc->getArg(0));
           const int from = static_cast<int>(facts->memberResult(om));
-          if (llvm::isa<CXXThisExpr>(obj) || rootedAtThis(obj))
+          // `*this + n`, `(*this)[i]`: the object itself, as for a member call on it.
+          if (llvm::isa<CXXThisExpr>(obj) || rootedAtThis(obj) || selfReference(obj))
             raise(facts->memberResult(om));
           else if ((from & static_cast<int>(ResultFrom::object)) != 0)
             classify(obj);

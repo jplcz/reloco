@@ -392,7 +392,9 @@ void UninitCheck::check(const MatchFinder::MatchResult &result) {
 
   CFG::BuildOptions opts;
   opts.setAllAlwaysAdd();
-  std::unique_ptr<CFG> cfg = CFG::buildCFG(fn, fn->getBody(), &ctx, opts);
+  std::unique_ptr<CFG> cfg = ctx.getDiagnostics().hasUncompilableErrorOccurred()
+                                 ? nullptr // no reliable flow graph of code that does not compile
+                                 : CFG::buildCFG(fn, fn->getBody(), &ctx, opts);
   if (!cfg)
     return;
   for (const CFGBlock *b : *cfg)

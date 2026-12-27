@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/arena_allocator.hpp>
 #include <reloco/cell.hpp>
@@ -23,6 +25,8 @@ struct counting_tag {};
 } // namespace
 
 namespace reloco {
+template <> struct is_sync<counting_context> : std::false_type {};
+
 template <> struct allocator_traits<counting_tag> {
   using context_type = counting_context;
   static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
@@ -57,11 +61,9 @@ protected:
   reloco::arena_allocator arena;
   reloco::allocator_ref ref;
 
-  RELOCO_UNSAFE("upstream and arena are members declared before what borrows them, so they outlive the handles; the "
-                "fixture runs on one thread")
-  ArenaAllocatorTest() : arena{reloco::arena_allocator_context(1024, upstream.ref())}, ref{arena.ref()} {}
+  ArenaAllocatorTest() : arena{reloco::arena_allocator_context(1024, test_ref(upstream))}, ref{test_ref(arena)} {}
 
-  int live_blocks() {
+  int live_blocks() const {
     RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
       return upstream.context()->live.get();
     }

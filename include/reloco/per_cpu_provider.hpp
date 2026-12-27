@@ -111,7 +111,8 @@ private:
 template <typename T, typename Tag> T &per_cpu_provider<T, Tag>::slot() noexcept {
   RELOCO_UNSAFE("the single-CPU model: instance_ is reached only from atomic context (see this file's docs), so no two "
                 "references are used at once (not checked, see findings)") {
-    return instance_;
+    T *const at = &instance_;
+    return *at;
   }
 }
 

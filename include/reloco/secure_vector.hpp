@@ -322,7 +322,7 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept
       RELOCO_LIFETIMEBOUND {
-    return data_.unsafe_at(index);
+    RELOCO_UNSAFE("this function's contract: callers pass an index below size()") { return data_.unsafe_at(index); }
   }
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const & noexcept
       RELOCO_LIFETIMEBOUND {
@@ -331,7 +331,10 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
       T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
-    return data_.unsafe_data();
+    RELOCO_UNSAFE(
+        "this function's contract: callers ensure it is not empty and do not keep the pointer past the next change") {
+      return data_.unsafe_data();
+    }
   }
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
       const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {

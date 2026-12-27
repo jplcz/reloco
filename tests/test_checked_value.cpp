@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/checked_value.hpp>
@@ -77,12 +79,12 @@ TEST(CheckedValueTest, ReassigningAMovedFromWrapperRevivesIt) {
 }
 
 TEST(CheckedValueTest, TakeMovesValueOutAndPoisonsWrapper) {
-  checked_value<std::string> value(std::string("owned"));
+  const test_cell<checked_value<std::string>> value(std::string("owned"));
 
-  std::string extracted = std::move(value).take();
+  std::string extracted = test_moved(value).take();
 
   EXPECT_EQ(extracted, "owned");
-  EXPECT_TRUE(value.is_moved_from());
+  EXPECT_TRUE(value->is_moved_from());
 }
 
 TEST(CheckedValueTest, CloneProducesAnIndependentCopy) {
@@ -165,12 +167,12 @@ TEST(CheckedValuePointerTest, MoveTransfersPointerAndNullsSource) {
 TEST(CheckedValuePointerTest, TakeNullsSourceAndPoisonsWrapper) {
   RELOCO_UNSAFE("the wrapped pointer is null or a local that outlives the wrapper") {
     widget w;
-    checked_value<widget *> p(&w);
+    const test_cell<checked_value<widget *>> p(&w);
 
-    widget *raw = std::move(p).take();
+    widget *raw = test_moved(p).take();
 
     EXPECT_EQ(raw, &w);
-    EXPECT_TRUE(p.is_moved_from());
+    EXPECT_TRUE(p->is_moved_from());
   }
 }
 

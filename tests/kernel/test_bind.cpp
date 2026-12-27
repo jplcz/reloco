@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "../test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/kernel/kernel.hpp>
 #include <reloco/span.hpp>
@@ -153,9 +155,9 @@ TEST(KernelBindTest, WindowsGiveSubspans) {
 }
 
 TEST(KernelBindTest, MacroMakesIndependentBrands) {
-  std::vector<int> a(4);
-  auto r1 = RELOCO_KERNEL_BIND(4, reloco::span<int>(a));
-  auto r2 = RELOCO_KERNEL_BIND(4, reloco::span<int>(a));
+  const test_cell<std::vector<int>> a(std::size_t{4});
+  auto r1 = RELOCO_KERNEL_BIND(4, reloco::span<int>(*a));
+  auto r2 = RELOCO_KERNEL_BIND(4, reloco::span<int>(*a));
   static_assert(!std::is_same_v<decltype(r1), decltype(r2)>);
   EXPECT_TRUE(r1.has_value());
   EXPECT_TRUE(r2.has_value());

@@ -61,6 +61,9 @@ public:
       : fn_(fn), ctx_(ctx), facts_(facts), body_(body), pm_(fn->getBody()) {}
 
   bool run() {
+    // Clang builds no reliable flow graph of code that does not compile (it may crash); its errors are reported anyway.
+    if (ctx_.getDiagnostics().hasUncompilableErrorOccurred())
+      return false;
     CFG::BuildOptions opts;
     opts.AddImplicitDtors = true;
     opts.AddTemporaryDtors = true;

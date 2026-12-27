@@ -35,7 +35,7 @@ namespace io = reloco::io;
 class IoCoroutineTest : public ::testing::Test {
 protected:
   void SetUp() override { ASSERT_TRUE(r.open()); }
-  reloco::instant now() noexcept { return r.now(); }
+  reloco::instant now() const noexcept { return r.now(); }
   reactor r;
 };
 

@@ -132,7 +132,10 @@ public:
   RELOCO_UNSAFE("callers pass size readable bytes that stay mapped while the view is used, and that this program "
                 "accesses only atomically")
   [[nodiscard]] static untrusted_bytes from_raw(std::byte *data, std::size_t size) noexcept {
-    return untrusted_bytes(data, size);
+    RELOCO_UNSAFE("this function's contract: callers pass size readable bytes that stay mapped while the view is used, "
+                  "and that this program accesses only atomically") {
+      return untrusted_bytes(data, size);
+    }
   }
 
   [[nodiscard]] constexpr std::size_t size() const noexcept { return size_; }
@@ -189,7 +192,10 @@ public:
   RELOCO_UNSAFE("callers pass size readable and writable bytes that stay mapped while the view is used, and that this "
                 "program accesses only atomically")
   [[nodiscard]] static untrusted_bytes_mut from_raw(std::byte *data, std::size_t size) noexcept {
-    return untrusted_bytes_mut(data, size);
+    RELOCO_UNSAFE("this function's contract: callers pass size readable and writable bytes that stay mapped while the "
+                  "view is used, and that this program accesses only atomically") {
+      return untrusted_bytes_mut(data, size);
+    }
   }
 
   /**
@@ -229,7 +235,10 @@ public:
 
 private:
   RELOCO_UNSAFE("callers pass size writable bytes, accessed only atomically while the view is used")
-  constexpr untrusted_bytes_mut(std::byte *data, std::size_t size) noexcept : untrusted_bytes(data, size) {}
+  constexpr untrusted_bytes_mut(std::byte *data, std::size_t size) noexcept {
+    data_ = data;
+    size_ = size;
+  }
 };
 
 } // namespace reloco

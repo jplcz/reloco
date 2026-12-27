@@ -196,14 +196,17 @@ public:
       "callers write every new element before reading it: the new elements are "
       "uninitialized") static result<sso_vector> try_allocate_for_overwrite(allocator_ref alloc RELOCO_LIFETIMEBOUND,
                                                                             size_type count) noexcept {
-    auto vec = try_allocate(alloc, count);
-    if (!vec) {
+    RELOCO_UNSAFE("this function's contract: callers write every new element before reading it: the new elements are "
+                  "uninitialized") {
+      auto vec = try_allocate(alloc, count);
+      if (!vec) {
+        return vec;
+      }
+      if (auto res = vec->try_resize_for_overwrite(count); !res) {
+        return reloco::unexpected(res.error());
+      }
       return vec;
     }
-    if (auto res = vec->try_resize_for_overwrite(count); !res) {
-      return reloco::unexpected(res.error());
-    }
-    return vec;
   }
 
   /** @brief `try_allocate_for_overwrite` using the default allocator. */

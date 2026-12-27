@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
@@ -70,7 +72,7 @@ TEST(StringTest, TryConcatJoinsPartsWithOneAllocation) {
 TEST(StringTest, TryAppendAllHandlesAliasingViews) {
   auto s = reloco::string::try_create(reloco::string_view("ab"));
   ASSERT_TRUE(s);
-  ASSERT_TRUE(s->try_append_all(s->view(), reloco::string_view("-"), s->view()));
+  ASSERT_TRUE(s->try_append_all(test_alias(s->view()), reloco::string_view("-"), test_alias(s->view())));
   EXPECT_EQ(s->view(), reloco::string_view("abab-ab"));
 }
 
@@ -295,7 +297,7 @@ TEST(StringTest, ConversionsToStandardTypes) {
 TEST(StringTest, MoveConstructionTransfersOwnership) {
   auto s = string::try_create(string_view("move-me"));
   ASSERT_TRUE(s);
-  string moved(std::move(*s));
+  string moved(test_moved(s));
   EXPECT_EQ(moved.view(), "move-me");
   EXPECT_TRUE(s->empty());
 }
@@ -305,7 +307,7 @@ TEST(StringTest, MoveAssignmentReleasesPreviousStorage) {
   auto b = string::try_create(string_view("second"));
   ASSERT_TRUE(a);
   ASSERT_TRUE(b);
-  *a = std::move(*b);
+  *a = test_moved(b);
   EXPECT_EQ(a->view(), "second");
   EXPECT_TRUE(b->empty());
 }
@@ -345,37 +347,37 @@ TEST(StringTest, SelfAppendWithoutGrowthIsSafe) {
   auto s = string::try_create(string_view("ab"));
   ASSERT_TRUE(s);
   ASSERT_TRUE(s->try_reserve(16));
-  ASSERT_TRUE(s->try_append(s->view()));
+  ASSERT_TRUE(s->try_append(test_alias(s->view())));
   EXPECT_EQ(s->view(), "abab");
 }
 
 TEST(StringTest, SelfAppendForcingGrowthIsSafe) {
   auto s = string::try_create(string_view("xy"));
   ASSERT_TRUE(s);
-  ASSERT_TRUE(s->try_append(s->view()));
+  ASSERT_TRUE(s->try_append(test_alias(s->view())));
   EXPECT_EQ(s->view(), "xyxy");
-  ASSERT_TRUE(s->try_append(s->view()));
+  ASSERT_TRUE(s->try_append(test_alias(s->view())));
   EXPECT_EQ(s->view(), "xyxyxyxy");
 }
 
 TEST(StringTest, SelfAssignWithOverlappingSubstringIsSafe) {
   auto s = string::try_create(string_view("abcdef"));
   ASSERT_TRUE(s);
-  ASSERT_TRUE(s->try_assign(s->view().substr(2)));
+  ASSERT_TRUE(s->try_assign(test_alias(s->view().substr(2))));
   EXPECT_EQ(s->view(), "cdef");
 }
 
 TEST(StringTest, SelfInsertOfWholeStringIsSafe) {
   auto s = string::try_create(string_view("abcdef"));
   ASSERT_TRUE(s);
-  ASSERT_TRUE(s->try_insert(2, s->view()));
+  ASSERT_TRUE(s->try_insert(2, test_alias(s->view())));
   EXPECT_EQ(s->view(), "ababcdefcdef");
 }
 
 TEST(StringTest, SelfInsertOfOverlappingSubstringIsSafe) {
   auto s = string::try_create(string_view("hello world"));
   ASSERT_TRUE(s);
-  ASSERT_TRUE(s->try_insert(0, s->view().substr(6)));
+  ASSERT_TRUE(s->try_insert(0, test_alias(s->view().substr(6))));
   EXPECT_EQ(s->view(), "worldhello world");
 }
 
@@ -400,13 +402,16 @@ TEST(StringRustTest, CharOperations) {
 }
 
 TEST(StringRustTest, FromUtf8) {
-  const unsigned char good[] = {'h', 0xC3, 0xA9};
-  const unsigned char bad[] = {'h', 0xC3};
-  auto ok = reloco::string::try_from_utf8(reloco::span<const unsigned char>(good));
-  ASSERT_TRUE(ok);
-  EXPECT_EQ(ok->size(), 3u);
-  EXPECT_EQ(reloco::string::try_from_utf8(reloco::span<const unsigned char>(bad)).error(),
-            reloco::error::invalid_argument);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const unsigned char good[] = {'h', 0xC3, 0xA9};
+    const unsigned char bad[] = {'h', 0xC3};
+    auto ok = reloco::string::try_from_utf8(reloco::span<const unsigned char>(good));
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(ok->size(), 3u);
+    EXPECT_EQ(reloco::string::try_from_utf8(reloco::span<const unsigned char>(bad)).error(),
+              reloco::error::invalid_argument);
+  }
 }
 
 TEST(StringTest, Truncate) {

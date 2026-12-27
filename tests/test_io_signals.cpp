@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/cell.hpp>
@@ -49,23 +51,23 @@ protected:
 TEST_F(IoSignalsTest, AsyncWaitGetsTheSignal) {
   RELOCO_UNSAFE("test code: values are checked present before they are dereferenced") {
     // Declared before the object whose callback captures it: the callback must not outlive it.
-    std::optional<result<int>> got;
+    const test_cell<std::optional<result<int>>> got{};
     io::signal_set<reactor> sigs(r);
     ASSERT_TRUE(sigs.add(SIGUSR1));
-    sigs.async_wait([&got](result<int> signo) noexcept { got.emplace(signo); });
+    sigs.async_wait([&got](result<int> signo) noexcept { got->emplace(signo); });
     (void)r.poll();
-    EXPECT_FALSE(got.has_value());
+    EXPECT_FALSE(got->has_value());
     ASSERT_EQ(::raise(SIGUSR1), 0);
     EXPECT_TRUE(r.run()); // the wait was the only work
-    ASSERT_TRUE(got.has_value());
     ASSERT_TRUE(got->has_value());
-    EXPECT_EQ(got->value(), SIGUSR1);
+    ASSERT_TRUE((*got)->has_value());
+    EXPECT_EQ((*got)->value(), SIGUSR1);
   }
 }
 
 TEST_F(IoSignalsTest, SignalsWhileNobodyWaitsAreKept) {
   // Declared before the object whose callback captures it: the callback must not outlive it.
-  std::vector<int> seen;
+  const test_cell<std::vector<int>> seen{};
   reloco::cell<bool> inline_call(true); // shared with the callback the set keeps (Rust's Cell)
   io::signal_set<reactor> sigs(r);
   ASSERT_TRUE(sigs.add(SIGUSR1));
@@ -77,29 +79,29 @@ TEST_F(IoSignalsTest, SignalsWhileNobodyWaitsAreKept) {
     inline_call.set(true);
     sigs.async_wait([&seen, &inline_call](result<int> signo) noexcept {
       EXPECT_FALSE(inline_call.get()); // never inside async_wait, even with signals pending
-      seen.push_back(signo.value_or(-1));
+      seen->push_back(signo.value_or(-1));
     });
     inline_call.set(false);
     EXPECT_TRUE(r.run());
   }
-  ASSERT_EQ(seen.size(), 3U);
-  EXPECT_EQ(std::count(seen.begin(), seen.end(), SIGUSR1), 2);
-  EXPECT_EQ(std::count(seen.begin(), seen.end(), SIGUSR2), 1);
+  ASSERT_EQ(seen->size(), 3U);
+  EXPECT_EQ(std::count(seen->begin(), seen->end(), SIGUSR1), 2);
+  EXPECT_EQ(std::count(seen->begin(), seen->end(), SIGUSR2), 1);
 }
 
 TEST_F(IoSignalsTest, EverySetGetsEveryOccurrence) {
-  int got_a = 0;
-  int got_b = 0;
+  const test_cell<int> got_a{0};
+  const test_cell<int> got_b{0};
   io::signal_set<reactor> a(r);
   io::signal_set<reactor> b(r);
   ASSERT_TRUE(a.add(SIGUSR1));
   ASSERT_TRUE(b.add(SIGUSR1));
-  a.async_wait([&got_a](result<int> s) noexcept { got_a = s.value_or(-1); });
-  b.async_wait([&got_b](result<int> s) noexcept { got_b = s.value_or(-1); });
+  a.async_wait([&got_a](result<int> s) noexcept { *got_a = s.value_or(-1); });
+  b.async_wait([&got_b](result<int> s) noexcept { *got_b = s.value_or(-1); });
   ASSERT_EQ(::raise(SIGUSR1), 0);
   EXPECT_TRUE(r.run());
-  EXPECT_EQ(got_a, SIGUSR1);
-  EXPECT_EQ(got_b, SIGUSR1);
+  EXPECT_EQ(*got_a, SIGUSR1);
+  EXPECT_EQ(*got_b, SIGUSR1);
 }
 
 TEST_F(IoSignalsTest, TheLastRemoveRestoresThePreviousAction) {
@@ -129,16 +131,16 @@ TEST_F(IoSignalsTest, TheLastRemoveRestoresThePreviousAction) {
 
 TEST_F(IoSignalsTest, RemovingASignalDropsItsPendingOccurrences) {
   // Declared before the object whose callback captures it: the callback must not outlive it.
-  int got = 0;
+  const test_cell<int> got{0};
   io::signal_set<reactor> sigs(r);
   ASSERT_TRUE(sigs.add(SIGUSR1));
   ASSERT_TRUE(sigs.add(SIGUSR2));
   ASSERT_EQ(::raise(SIGUSR1), 0);
   ASSERT_TRUE(sigs.remove(SIGUSR1));
   ASSERT_EQ(::raise(SIGUSR2), 0);
-  sigs.async_wait([&got](result<int> s) noexcept { got = s.value_or(-1); });
+  sigs.async_wait([&got](result<int> s) noexcept { *got = s.value_or(-1); });
   EXPECT_TRUE(r.run());
-  EXPECT_EQ(got, SIGUSR2);
+  EXPECT_EQ(*got, SIGUSR2);
 }
 
 TEST_F(IoSignalsTest, BadSignalsAreRefused) {
@@ -153,35 +155,35 @@ TEST_F(IoSignalsTest, BadSignalsAreRefused) {
 
 TEST_F(IoSignalsTest, WaitingWithNoSignalsFailsFromTheReactor) {
   // Declared before the object whose callback captures it: the callback must not outlive it.
-  error got = error{};
-  bool ran = false;
+  const test_cell<error> got{error{}};
+  const test_cell<bool> ran{false};
   io::signal_set<reactor> sigs(r);
   sigs.async_wait([&got, &ran](result<int> s) noexcept {
-    got = error_of(s);
-    ran = true;
+    *got = error_of(s);
+    *ran = true;
   });
-  EXPECT_FALSE(ran);
+  EXPECT_FALSE(*ran);
   EXPECT_TRUE(r.run());
-  EXPECT_EQ(got, error::invalid_state);
+  EXPECT_EQ(*got, error::invalid_state);
 }
 
 TEST_F(IoSignalsTest, CancelEndsAPendingWait) {
   // Declared before the object whose callback captures it: the callback must not outlive it.
-  error got = error{};
+  const test_cell<error> got{error{}};
   // Declared before the set that keeps a wait linked to it: the signal must outlive the set.
   reactor::cancel_signal stop(r);
   io::signal_set<reactor> sigs(r);
   ASSERT_TRUE(sigs.add(SIGUSR1));
-  sigs.async_wait([&got](result<int> s) noexcept { got = error_of(s); });
+  sigs.async_wait([&got](result<int> s) noexcept { *got = error_of(s); });
   (void)r.poll();
   sigs.cancel();
   EXPECT_TRUE(r.run());
-  EXPECT_EQ(got, error::operation_canceled);
+  EXPECT_EQ(*got, error::operation_canceled);
   // A cancel_signal works too.
-  sigs.async_wait([&got](result<int> s) noexcept { got = error_of(s); }, stop);
+  sigs.async_wait([&got](result<int> s) noexcept { *got = error_of(s); }, stop);
   stop.emit();
   EXPECT_TRUE(r.run());
-  EXPECT_EQ(got, error::operation_canceled);
+  EXPECT_EQ(*got, error::operation_canceled);
 }
 
 TEST_F(IoSignalsTest, StopTheReactorOnASignal) {
@@ -206,28 +208,28 @@ TEST_F(IoSignalsTest, StopTheReactorOnASignal) {
 TEST_F(IoSignalsTest, WorksOnOtherPlatformsToo) {
   io::basic_reactor<io::poll_platform> pr;
   ASSERT_TRUE(pr.open());
-  int got = 0;
+  const test_cell<int> got{0};
   io::signal_set<io::basic_reactor<io::poll_platform>> sigs(pr);
   ASSERT_TRUE(sigs.add(SIGUSR1));
-  sigs.async_wait([&got](result<int> s) noexcept { got = s.value_or(-1); });
+  sigs.async_wait([&got](result<int> s) noexcept { *got = s.value_or(-1); });
   ASSERT_EQ(::raise(SIGUSR1), 0);
   EXPECT_TRUE(pr.run());
-  EXPECT_EQ(got, SIGUSR1);
+  EXPECT_EQ(*got, SIGUSR1);
 }
 
 TEST(IoSignalsThreads, SignalsFromAnotherThreadOnAPool) {
   using mt = io::basic_reactor<RELOCO_IO_PLATFORM, io::multi_threaded>;
   mt r;
   ASSERT_TRUE(r.open());
-  io::signal_set<mt> sigs(r);
-  ASSERT_TRUE(sigs.add(SIGUSR1));
+  const test_chain_cell<io::signal_set<mt>> sigs(r);
+  ASSERT_TRUE(sigs->add(SIGUSR1));
   constexpr int rounds = 50;
   std::atomic<int> got{0};
   struct waiter {
-    io::signal_set<mt> &sigs;
+    const test_chain_cell<io::signal_set<mt>> &sigs;
     std::atomic<int> &got;
-    void next() noexcept {
-      sigs.async_wait([this](result<int> s) noexcept {
+    void next() const noexcept {
+      sigs->async_wait([this](result<int> s) noexcept {
         if (s && got.fetch_add(1) + 1 < rounds) {
           next();
         }

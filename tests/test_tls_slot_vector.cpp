@@ -2,8 +2,11 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/default_allocator.hpp>
+#include <reloco/lifetime.hpp>
 #include <reloco/scope.hpp>
 #include <reloco/spin_lock.hpp>
 #include <reloco/tls_slot_vector.hpp>
@@ -28,7 +31,7 @@ using tagged_local_slots =
 
 template <> struct reloco::tls_local_state_traits<test_traits_tag> {
   [[nodiscard]] static void *get() noexcept { return ptr_; }
-  static void set(void *ptr) noexcept { ptr_ = ptr; }
+  static void set(void *ptr RELOCO_REQUIRE_STATIC) noexcept { ptr_ = ptr; }
 
 private:
   static inline thread_local void *ptr_ = nullptr;
@@ -87,17 +90,17 @@ TEST(TlsSlotVectorTest, EraseRemovesValue) {
 }
 
 TEST(TlsSlotVectorTest, DistinctTagsGetDistinctSlots) {
-  reloco::tls_slot_vector<> vec;
-  auto created_int = vec.get_or_create<int, int_tag>(1);
+  const test_cell<reloco::tls_slot_vector<>> vec{};
+  auto created_int = vec->get_or_create<int, int_tag>(1);
   ASSERT_TRUE(created_int.has_value());
-  auto created_string = vec.get_or_create<std::string, string_tag>("a");
+  auto created_string = vec->get_or_create<std::string, string_tag>("a");
   ASSERT_TRUE(created_string.has_value());
-  auto created_other_int = vec.get_or_create<int, other_int_tag>(2);
+  auto created_other_int = vec->get_or_create<int, other_int_tag>(2);
   ASSERT_TRUE(created_other_int.has_value());
 
-  auto found_int = vec.try_find<int, int_tag>();
-  auto found_string = vec.try_find<std::string, string_tag>();
-  auto found_other_int = vec.try_find<int, other_int_tag>();
+  auto found_int = vec->try_find<int, int_tag>();
+  auto found_string = vec->try_find<std::string, string_tag>();
+  auto found_other_int = vec->try_find<int, other_int_tag>();
   EXPECT_EQ(found_int.value(), 1);
   EXPECT_EQ(found_string.value(), "a");
   EXPECT_EQ(found_other_int.value(), 2);

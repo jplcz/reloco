@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/command_line.hpp>
+#include <reloco/lifetime.hpp>
 
 #include <cstdint>
 
@@ -21,7 +22,7 @@ template <std::size_t N> command_line make(reloco::array<char *, N> &argv) {
   return out;
 }
 
-char *word(const char *s) {
+char *word(const char *s RELOCO_LIFETIMEBOUND) {
   RELOCO_UNSAFE("tests only read these literals") { return const_cast<char *>(s); }
 }
 

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/lazy_cell.hpp>
 #include <reloco/once_cell.hpp>
@@ -102,15 +104,15 @@ TEST(OnceCellTest, NeverSync) {
 }
 
 TEST(LazyCellTest, RunsClosureOnceOnFirstAccess) {
-  int calls = 0;
+  const test_cell<int> calls{0};
   reloco::lazy_cell value([&] {
-    ++calls;
+    ++*calls;
     return std::string("hello");
   });
-  EXPECT_EQ(calls, 0);
+  EXPECT_EQ(*calls, 0);
   EXPECT_EQ(*value, "hello");
   EXPECT_EQ(value->size(), 5u);
-  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(*calls, 1);
   EXPECT_FALSE(reloco::is_sync_v<decltype(value)>);
 }
 

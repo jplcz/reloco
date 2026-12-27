@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/c_file.hpp>
@@ -147,7 +149,7 @@ TEST(OwnedCFile, RejectsAPathWithANul) {
 TEST(OwnedCFile, MovesOwnership) {
   auto tmp = owned_c_file::temporary();
   ASSERT_TRUE(tmp);
-  owned_c_file first = std::move(*tmp);
+  owned_c_file first = test_moved(tmp);
   EXPECT_FALSE(*tmp);
   EXPECT_TRUE(first);
   owned_c_file second = std::move(first);

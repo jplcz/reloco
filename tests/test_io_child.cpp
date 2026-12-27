@@ -4,6 +4,8 @@
 
 // child.hpp, on every platform that watches descriptors. Built as C++17 and as C++20.
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/child.hpp>
@@ -69,26 +71,26 @@ TYPED_TEST_SUITE(IoChildTest, platforms, );
 } // namespace
 
 TYPED_TEST(IoChildTest, WaitsForTheEnd) {
-  auto slow = shell("sleep 0.05; exit 7");
-  auto killed = shell("kill -KILL $$");
-  ASSERT_TRUE(slow);
-  ASSERT_TRUE(killed);
+  const test_cell slow(shell("sleep 0.05; exit 7"));
+  const test_cell killed(shell("kill -KILL $$"));
+  ASSERT_TRUE(*slow);
+  ASSERT_TRUE(*killed);
+  const test_cell<int> code{-1};
+  const test_cell<int> signal{-1};
   io::wait_child_operation<typename TestFixture::reactor> a(this->r);
   io::wait_child_operation<typename TestFixture::reactor> b(this->r);
-  int code = -1;
-  int signal = -1;
-  io::async_wait_child(a, *slow, [&code](result<exit_status> s) noexcept { code = s ? s->code().value_or(-2) : -3; });
-  io::async_wait_child(b, *killed,
-                       [&signal](result<exit_status> s) noexcept { signal = s ? s->signal().value_or(-2) : -3; });
+  io::async_wait_child(a, **slow, [&code](result<exit_status> s) noexcept { *code = s ? s->code().value_or(-2) : -3; });
+  io::async_wait_child(b, **killed,
+                       [&signal](result<exit_status> s) noexcept { *signal = s ? s->signal().value_or(-2) : -3; });
   EXPECT_TRUE(a.busy());
   ASSERT_TRUE(this->r.run());
-  EXPECT_EQ(code, 7);
-  EXPECT_EQ(signal, SIGKILL);
+  EXPECT_EQ(*code, 7);
+  EXPECT_EQ(*signal, SIGKILL);
   // It has ended, and says so again.
-  code = -1;
-  io::async_wait_child(a, *slow, [&code](result<exit_status> s) noexcept { code = s ? s->code().value_or(-2) : -3; });
+  *code = -1;
+  io::async_wait_child(a, **slow, [&code](result<exit_status> s) noexcept { *code = s ? s->code().value_or(-2) : -3; });
   ASSERT_TRUE(this->r.run());
-  EXPECT_EQ(code, 7);
+  EXPECT_EQ(*code, 7);
 }
 
 TYPED_TEST(IoChildTest, AnOperationIsReusedForOneChildAfterAnother) {
@@ -98,35 +100,36 @@ TYPED_TEST(IoChildTest, AnOperationIsReusedForOneChildAfterAnother) {
     ASSERT_TRUE(c);
     children.push_back(std::move(*c));
   }
+  const test_cell<int> code{-1};
   io::wait_child_operation<typename TestFixture::reactor> op(this->r);
   for (child &c : children) {
-    int code = -1;
-    io::async_wait_child(op, c, [&code](result<exit_status> s) noexcept { code = s ? s->code().value_or(-2) : -3; });
+    *code = -1;
+    io::async_wait_child(op, c, [&code](result<exit_status> s) noexcept { *code = s ? s->code().value_or(-2) : -3; });
     ASSERT_TRUE(this->r.run());
-    EXPECT_EQ(code, 3);
+    EXPECT_EQ(*code, 3);
   }
 }
 
 TYPED_TEST(IoChildTest, CancellingLeavesTheChildAlone) {
-  auto c = shell("exec sleep 30");
-  ASSERT_TRUE(c);
-  io::wait_child_operation<typename TestFixture::reactor> op(this->r);
+  const test_cell c(shell("exec sleep 30"));
+  ASSERT_TRUE(*c);
+  const test_cell<int> signal{-1};
+  const test_cell<error> got{};
   typename TestFixture::reactor::cancel_signal stop(this->r);
-  error got{};
-  io::async_wait_child(op, *c, [&got](result<exit_status> s) noexcept { got = error_of(s); }, stop);
+  io::wait_child_operation<typename TestFixture::reactor> op(this->r);
+  io::async_wait_child(op, **c, [&got](result<exit_status> s) noexcept { *got = error_of(s); }, stop);
   (void)stop.emit();
   ASSERT_TRUE(this->r.run());
-  EXPECT_EQ(got, error::operation_canceled);
-  auto still = c->try_wait();
+  EXPECT_EQ(*got, error::operation_canceled);
+  auto still = (*c)->try_wait();
   ASSERT_TRUE(still);
   EXPECT_FALSE(still->has_value());
 
-  ASSERT_TRUE(c->kill());
-  int signal = -1;
-  io::async_wait_child(op, *c,
-                       [&signal](result<exit_status> s) noexcept { signal = s ? s->signal().value_or(-2) : -3; });
+  ASSERT_TRUE((*c)->kill());
+  io::async_wait_child(op, **c,
+                       [&signal](result<exit_status> s) noexcept { *signal = s ? s->signal().value_or(-2) : -3; });
   ASSERT_TRUE(this->r.run());
-  EXPECT_EQ(signal, SIGKILL);
+  EXPECT_EQ(*signal, SIGKILL);
 }
 
 #if RELOCO_HAS_COROUTINES

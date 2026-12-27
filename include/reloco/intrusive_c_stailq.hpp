@@ -198,12 +198,15 @@ public:
   /** @brief STAILQ_INSERT_HEAD: O(1) insertion at the front. */
   RELOCO_UNSAFE("callers pass a node not linked into any list: the sys/queue.h hook has no unlinked state to check")
   void push_front(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
-    T *&next = detail::c_stailq_hook_access<T, Hook>::next(&node);
-    next = first_;
-    if (first_ == nullptr) {
-      last_ptr_ = &next;
+    RELOCO_UNSAFE("this function's contract: callers pass a node not linked into any list: the sys/queue.h hook has no "
+                  "unlinked state to check") {
+      T *&next = detail::c_stailq_hook_access<T, Hook>::next(&node);
+      next = first_;
+      if (first_ == nullptr) {
+        last_ptr_ = &next;
+      }
+      first_ = &node;
     }
-    first_ = &node;
   }
 
   /** @brief STAILQ_INSERT_TAIL: O(1) insertion at the back. */
@@ -236,55 +239,62 @@ public:
   /** @brief STAILQ_INSERT_AFTER: O(1) insertion after a known node. */
   RELOCO_UNSAFE("callers pass pos linked into this list and a node not linked into any list")
   void insert_after(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
-    T *&node_next = detail::c_stailq_hook_access<T, Hook>::next(&node);
-    T *&pos_next = detail::c_stailq_hook_access<T, Hook>::next(&pos);
+    RELOCO_UNSAFE(
+        "this function's contract: callers pass pos linked into this list and a node not linked into any list") {
+      T *&node_next = detail::c_stailq_hook_access<T, Hook>::next(&node);
+      T *&pos_next = detail::c_stailq_hook_access<T, Hook>::next(&pos);
 
-    node_next = pos_next;
-    pos_next = &node;
+      node_next = pos_next;
+      pos_next = &node;
 
-    if (node_next == nullptr) {
-      // If we inserted after the last node, update last_ptr_
-      last_ptr_ = &node_next;
+      if (node_next == nullptr) {
+        // If we inserted after the last node, update last_ptr_
+        last_ptr_ = &node_next;
+      }
     }
   }
 
   /** @brief STAILQ_REMOVE_AFTER: O(1) removal of the node following @p pos. Returns it, or `nullptr` if none. */
   // Returns a caller-owned node, not storage of the list itself.
   RELOCO_UNSAFE("callers pass a node linked into this list") T *remove_after(T &pos) & noexcept {
-    T *&pos_next = detail::c_stailq_hook_access<T, Hook>::next(&pos);
-    T *node = pos_next;
-    if (node != nullptr) {
-      pos_next = detail::c_stailq_hook_access<T, Hook>::next(node);
-      detail::c_stailq_hook_access<T, Hook>::next(node) = nullptr;
-      if (pos_next == nullptr) {
-        last_ptr_ = &pos_next;
+    RELOCO_UNSAFE("this function's contract: callers pass a node linked into this list") {
+      T *&pos_next = detail::c_stailq_hook_access<T, Hook>::next(&pos);
+      T *node = pos_next;
+      if (node != nullptr) {
+        pos_next = detail::c_stailq_hook_access<T, Hook>::next(node);
+        detail::c_stailq_hook_access<T, Hook>::next(node) = nullptr;
+        if (pos_next == nullptr) {
+          last_ptr_ = &pos_next;
+        }
       }
+      return node;
     }
-    return node;
   }
 
   /** @brief STAILQ_REMOVE: O(n) removal of an arbitrary node. */
   RELOCO_UNSAFE("callers pass a node linked into this list") void remove(T &node) & noexcept {
-    if (first_ == &node) {
-      pop_front();
-      return;
-    }
-
-    T *cur = first_;
-    while (cur != nullptr) {
-      T *next = detail::c_stailq_hook_access<T, Hook>::next(cur);
-      if (next == &node) {
-        T *node_next = detail::c_stailq_hook_access<T, Hook>::next(&node);
-        detail::c_stailq_hook_access<T, Hook>::next(cur) = node_next;
-        detail::c_stailq_hook_access<T, Hook>::next(&node) = nullptr;
-
-        if (node_next == nullptr) {
-          // We removed the last element, update last_ptr_ to point to cur's next
-          last_ptr_ = &detail::c_stailq_hook_access<T, Hook>::next(cur);
-        }
+    RELOCO_UNSAFE("this function's contract: callers pass a node linked into this list") {
+      if (first_ == &node) {
+        pop_front();
         return;
       }
-      cur = next;
+
+      T *cur = first_;
+      while (cur != nullptr) {
+        T *next = detail::c_stailq_hook_access<T, Hook>::next(cur);
+        if (next == &node) {
+          T *node_next = detail::c_stailq_hook_access<T, Hook>::next(&node);
+          detail::c_stailq_hook_access<T, Hook>::next(cur) = node_next;
+          detail::c_stailq_hook_access<T, Hook>::next(&node) = nullptr;
+
+          if (node_next == nullptr) {
+            // We removed the last element, update last_ptr_ to point to cur's next
+            last_ptr_ = &detail::c_stailq_hook_access<T, Hook>::next(cur);
+          }
+          return;
+        }
+        cur = next;
+      }
     }
   }
 
@@ -352,8 +362,10 @@ public:
   /** @brief O(1) move of all nodes of @p other (which must be a different list) to just after @p pos. */
   RELOCO_UNSAFE("callers pass pos linked into this list") void splice_after(T &pos, c_stailq &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_stailq: splicing a list into itself");
-    if (!other.empty()) {
-      splice_after(pos, other, *other.back());
+    RELOCO_UNSAFE("this function's contract: callers pass pos linked into this list") {
+      if (!other.empty()) {
+        splice_after(pos, other, *other.back());
+      }
     }
   }
 
@@ -398,12 +410,14 @@ private:
   // detach_range from the head: first_ is this list's own field, so it is not passed in as a slot.
   // Returns a caller-owned node, not storage of the list itself.
   RELOCO_UNSAFE("callers pass a chain of this list's nodes ending at last") T *detach_front(T &last) & noexcept {
-    T *first = first_;
-    first_ = detail::c_stailq_hook_access<T, Hook>::next(&last);
-    if (first_ == nullptr) {
-      last_ptr_ = &first_;
+    RELOCO_UNSAFE("this function's contract: callers pass a chain of this list's nodes ending at last") {
+      T *first = first_;
+      first_ = detail::c_stailq_hook_access<T, Hook>::next(&last);
+      if (first_ == nullptr) {
+        last_ptr_ = &first_;
+      }
+      return first;
     }
-    return first;
   }
 
   // Unlinks the run starting at *slot and ending at @p last; returns its first node. Fixes the tail.

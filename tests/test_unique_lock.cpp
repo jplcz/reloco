@@ -131,7 +131,7 @@ TEST(UniqueLockTest, ReleaseDetachesWithoutUnlocking) {
   RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
     reloco::mutex m;
     reloco::unique_lock<reloco::mutex> lk(m);
-    reloco::mutex *released = lk.release();
+    const reloco::mutex *released = lk.release();
     EXPECT_EQ(released, &m);
     EXPECT_FALSE(lk.owns_lock());
     EXPECT_EQ(lk.mutex(), nullptr);

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/inline_string.hpp>
@@ -92,7 +94,7 @@ TYPED_TEST(StringOps, ReplaceRange) {
   EXPECT_EQ(str(s), "yo");
   // Replacement that aliases the string itself.
   auto a = make<TypeParam>("abcdef");
-  ASSERT_TRUE(a.try_replace_range(1, 1, a.view().substr(3, 3)));
+  ASSERT_TRUE(a.try_replace_range(1, 1, test_alias(a.view().substr(3, 3))));
   EXPECT_EQ(str(a), "adefcdef");
   ASSERT_TRUE(a.try_prepend("<"));
   EXPECT_EQ(str(a), "<adefcdef");
@@ -117,7 +119,7 @@ TYPED_TEST(StringOps, ReplaceAll) {
   auto none = make<TypeParam>("abc");
   ASSERT_TRUE(none.try_replace_all("z", "q"));
   EXPECT_EQ(str(none), "abc");
-  EXPECT_EQ(none.try_replace_all(none.view().substr(0, 1), "z").error(), error::invalid_argument);
+  EXPECT_EQ(none.try_replace_all(test_alias(none.view().substr(0, 1)), "z").error(), error::invalid_argument);
   auto overlap = make<TypeParam>("aaa");
   ASSERT_TRUE(overlap.try_replace_all("aa", "b"));
   EXPECT_EQ(str(overlap), "ba");

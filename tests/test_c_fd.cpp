@@ -2,6 +2,9 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+#include "test_global.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/c_fd.hpp>
@@ -28,8 +31,8 @@ struct fake_state {
 };
 
 fake_state &fake() {
-  static fake_state state;
-  RELOCO_UNSAFE("test code: tests run on one thread, one at a time") { return state; }
+  static const test_global<fake_state> state{};
+  RELOCO_UNSAFE("test code: tests run on one thread, one at a time") { return state.get(); }
 }
 
 struct fake_fd_system {
@@ -86,7 +89,7 @@ TEST(BasicCFd, MovingHandsOverTheClose) {
     ASSERT_TRUE(path);
     auto file = fake_owned::open(*path, fd_open_options::read_only());
     ASSERT_TRUE(file);
-    fake_owned moved = std::move(*file);
+    fake_owned moved = test_moved(file);
     EXPECT_FALSE(*file);
     EXPECT_TRUE(moved);
     EXPECT_TRUE(moved.close());

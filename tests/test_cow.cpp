@@ -2,7 +2,9 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
 #include <cstdint>
+
 #include <gtest/gtest.h>
 #include <reloco/cow.hpp>
 #include <reloco/string.hpp>
@@ -66,15 +68,15 @@ TEST(CowTest, OwnedConstructionMovesValueIn) {
 
 TEST(CowTest, ToMutClonesOnFirstMutationAndLeavesSourceUntouched) {
   string original = make_string("hi");
-  cow<string> c(original);
-  ASSERT_TRUE(c.is_borrowed());
+  const test_cell<cow<string>> c(original);
+  ASSERT_TRUE(c->is_borrowed());
 
-  auto mut_ref = c.to_mut();
+  auto mut_ref = c->to_mut();
   ASSERT_TRUE(mut_ref.has_value());
-  EXPECT_TRUE(c.is_owned());
+  EXPECT_TRUE(c->is_owned());
   ASSERT_TRUE(mut_ref.value().try_push_back('!').has_value());
 
-  EXPECT_EQ(c->size(), 3u);
+  EXPECT_EQ((*c)->size(), 3u);
   EXPECT_EQ(original.size(), 2u); // the original borrowed string is untouched
 }
 

@@ -341,7 +341,8 @@ template <typename T> [[nodiscard]] constexpr type_id_ident type_id_ident_of() n
  * matching Rust's `std::any::TypeId`. See the file-level docs for details.
  */
 // Identity token compared by address, never dereferenced.
-class RELOCO_EXPORT type_id {
+class RELOCO_EXPORT RELOCO_SEND RELOCO_SYNC
+RELOCO_UNSAFE("its pointers name constants that live as long as the program, and are only compared or read") type_id {
 public:
   /** @brief The "no type" sentinel: `operator bool()` is `false`, and it
    * never compares equal to `type_id::of<T>()` for any `T`. */

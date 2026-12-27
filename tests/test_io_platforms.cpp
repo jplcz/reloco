@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/epoll_platform.hpp>
@@ -157,22 +159,22 @@ TYPED_TEST_SUITE(IoPlatformTest, platforms, platform_names);
 TYPED_TEST(IoPlatformTest, ReadableLevelTriggered) {
   auto &r = this->reactor_;
   test_pipe p;
-  int runs = 0;
-  io_events seen;
+  const test_cell<int> runs{0};
+  const test_cell<io_events> seen{};
   typename TestFixture::reactor::watch w;
   w.on_ready([&runs, &seen](io_events ev) noexcept {
-    ++runs;
-    seen = ev;
+    ++*runs;
+    *seen = ev;
   });
   ASSERT_TRUE(w.arm(r, p.rd, readable));
   EXPECT_EQ(ran(r.poll()), 0U);
   p.put();
   EXPECT_EQ(ran(r.poll()), 1U);
-  EXPECT_TRUE(seen.is_readable());
+  EXPECT_TRUE(seen->is_readable());
   EXPECT_EQ(ran(r.poll()), 1U); // not read yet: reported again, once per pass
   EXPECT_EQ(p.drain(), 1U);
   EXPECT_EQ(ran(r.poll()), 0U);
-  EXPECT_EQ(runs, 2);
+  EXPECT_EQ(*runs, 2);
   EXPECT_TRUE(w.cancel());
 }
 
@@ -187,38 +189,38 @@ TYPED_TEST(IoPlatformTest, ReadinessArrivesWhilePolling) {
     bool got = false;
     int rounds = 0;
   };
-  state st{p};
+  const test_cell<state> st{p};
   typename reactor_type::watch w;
   w.on_ready([&st](io_events) noexcept {
-    st.got = true;
-    (void)st.p.drain();
+    st->got = true;
+    (void)st->p.drain();
   });
   ASSERT_TRUE(w.arm(r, p.rd, readable));
   typename reactor_type::poller poller;
   poller.on_poll([&st, &w](const typename reactor_type::poller &self) noexcept {
-    if (++st.rounds == 3) {
-      st.p.put();
+    if (++st->rounds == 3) {
+      st->p.put();
     }
-    if (st.got || st.rounds > 1000) {
+    if (st->got || st->rounds > 1000) {
       (void)self.stop();
       (void)w.cancel();
     }
   });
   poller.start(r);
   ASSERT_TRUE(r.run());
-  EXPECT_TRUE(st.got);
-  EXPECT_LT(st.rounds, 10);
+  EXPECT_TRUE(st->got);
+  EXPECT_LT(st->rounds, 10);
 }
 
 TYPED_TEST(IoPlatformTest, WritableAndInterestChange) {
   auto &r = this->reactor_;
   test_pipe p;
-  io_events seen;
+  const test_cell<io_events> seen{};
   typename TestFixture::reactor::watch w;
-  w.on_ready([&seen](io_events ev) noexcept { seen = ev; });
+  w.on_ready([&seen](io_events ev) noexcept { *seen = ev; });
   ASSERT_TRUE(w.arm(r, p.wr, writable));
   EXPECT_EQ(ran(r.poll()), 1U);
-  EXPECT_TRUE(seen.is_writable());
+  EXPECT_TRUE(seen->is_writable());
   ASSERT_TRUE(w.rearm(io_events::none())); // ask for nothing: quiet
   EXPECT_EQ(ran(r.poll()), 0U);
   (void)w.cancel();
@@ -227,23 +229,23 @@ TYPED_TEST(IoPlatformTest, WritableAndInterestChange) {
 TYPED_TEST(IoPlatformTest, HangupWhenWriterCloses) {
   auto &r = this->reactor_;
   test_pipe p;
-  io_events seen;
+  const test_cell<io_events> seen{};
   typename TestFixture::reactor::watch w;
-  w.on_ready([&seen](io_events ev) noexcept { seen = ev; });
+  w.on_ready([&seen](io_events ev) noexcept { *seen = ev; });
   ASSERT_TRUE(w.arm(r, p.rd, readable));
   p.close_write();
   EXPECT_EQ(ran(r.poll()), 1U);
   // select only says "readable" (the read returns 0); the others also say hangup.
-  EXPECT_TRUE(seen.is_readable() || seen.is_hangup());
+  EXPECT_TRUE(seen->is_readable() || seen->is_hangup());
   (void)w.cancel();
 }
 
 TYPED_TEST(IoPlatformTest, OneshotUntilRearmed) {
   auto &r = this->reactor_;
   test_pipe p;
-  int runs = 0;
+  const test_cell<int> runs{0};
   typename TestFixture::reactor::watch w;
-  w.on_ready([&runs](io_events) noexcept { ++runs; });
+  w.on_ready([&runs](io_events) noexcept { ++*runs; });
   ASSERT_TRUE(w.arm(r, p.rd, readable, trigger::oneshot));
   p.put();
   EXPECT_EQ(ran(r.poll()), 1U);
@@ -251,16 +253,16 @@ TYPED_TEST(IoPlatformTest, OneshotUntilRearmed) {
   EXPECT_EQ(r.outstanding_work(), 0U);
   ASSERT_TRUE(w.rearm(readable));
   EXPECT_EQ(ran(r.poll()), 1U); // still readable: reported after rearm
-  EXPECT_EQ(runs, 2);
+  EXPECT_EQ(*runs, 2);
   (void)w.cancel();
 }
 
 TYPED_TEST(IoPlatformTest, EdgeTriggered) {
   auto &r = this->reactor_;
   test_pipe p;
-  int runs = 0;
+  const test_cell<int> runs{0};
   typename TestFixture::reactor::watch w;
-  w.on_ready([&runs](io_events) noexcept { ++runs; });
+  w.on_ready([&runs](io_events) noexcept { ++*runs; });
   if constexpr (!TestFixture::has_edge) {
     EXPECT_EQ(w.arm(r, p.rd, readable, trigger::edge).error(), reloco::error::unsupported_operation);
     EXPECT_FALSE(w.attached());
@@ -271,7 +273,7 @@ TYPED_TEST(IoPlatformTest, EdgeTriggered) {
     EXPECT_EQ(ran(r.poll()), 0U); // still readable, no new edge
     p.put();
     EXPECT_EQ(ran(r.poll()), 1U);
-    EXPECT_EQ(runs, 2);
+    EXPECT_EQ(*runs, 2);
     (void)w.cancel();
   }
 }
@@ -279,13 +281,13 @@ TYPED_TEST(IoPlatformTest, EdgeTriggered) {
 TYPED_TEST(IoPlatformTest, CancelledWatchIsNotReported) {
   auto &r = this->reactor_;
   test_pipe a, b;
-  int runs_a = 0;
-  int runs_b = 0;
+  const test_cell<int> runs_a{0};
+  const test_cell<int> runs_b{0};
   typename TestFixture::reactor::watch wa, wb;
-  wa.on_ready([&runs_a](io_events) noexcept { ++runs_a; });
+  wa.on_ready([&runs_a](io_events) noexcept { ++*runs_a; });
   // b's callback cancels a, whose readiness was collected in the same wait.
   wb.on_ready([&runs_b, &wa](io_events) noexcept {
-    ++runs_b;
+    ++*runs_b;
     (void)wa.cancel();
   });
   ASSERT_TRUE(wb.arm(r, b.rd, readable));
@@ -293,25 +295,25 @@ TYPED_TEST(IoPlatformTest, CancelledWatchIsNotReported) {
   b.put();
   a.put();
   (void)r.poll();
-  EXPECT_EQ(runs_b, 1);
+  EXPECT_EQ(*runs_b, 1);
   // Order within one wait is the kernel's: a may have run first. Either way, never after its cancel.
-  EXPECT_LE(runs_a, 1);
-  const int before = runs_a;
+  EXPECT_LE(*runs_a, 1);
+  const int before = *runs_a;
   EXPECT_EQ(ran(r.poll()), 1U); // only b, still readable
-  EXPECT_EQ(runs_a, before);
+  EXPECT_EQ(*runs_a, before);
   (void)wb.cancel();
 }
 
 TYPED_TEST(IoPlatformTest, TimersUseTheRealClock) {
   auto &r = this->reactor_;
+  const test_cell<int> runs{0};
   typename TestFixture::reactor::timer t;
-  int runs = 0;
-  t.on_expiry([&runs]() noexcept { ++runs; });
+  t.on_expiry([&runs]() noexcept { ++*runs; });
   const auto start = reloco::instant::now();
   t.start_after(r, duration::from_millis(20));
   EXPECT_EQ(ran(r.run()), 1U);
   EXPECT_GE(reloco::instant::now() - start, duration::from_millis(20));
-  EXPECT_EQ(runs, 1);
+  EXPECT_EQ(*runs, 1);
   // run_for returns at its deadline with nothing to do but a guard.
   typename TestFixture::reactor::work_guard guard(r);
   const auto before = reloco::instant::now();
@@ -325,10 +327,10 @@ TYPED_TEST(IoPlatformTest, PostFromAnotherThreadWakesRun) {
   std::atomic<int> runs{0};
   typename TestFixture::reactor::completion c(r);
   c.on_run([&runs]() noexcept { runs.fetch_add(1, std::memory_order_release); });
+  const test_cell<bool> timed_out{false};
   typename TestFixture::reactor::timer stop_timer; // stops the test from hanging if a wakeup is lost
-  bool timed_out = false;
   stop_timer.on_expiry([&timed_out, &r]() noexcept {
-    timed_out = true;
+    *timed_out = true;
     r.stop();
   });
   stop_timer.start_after(r, duration::from_secs(20));
@@ -354,7 +356,7 @@ TYPED_TEST(IoPlatformTest, PostFromAnotherThreadWakesRun) {
     (void)r.run();
   });
   ASSERT_TRUE(poster_scope.has_value());
-  EXPECT_FALSE(timed_out);
+  EXPECT_FALSE(*timed_out);
   EXPECT_EQ(runs.load(), rounds);
   (void)stop_timer.cancel();
 }
@@ -403,14 +405,14 @@ TEST(IoEpollPlatform, OneWatchPerDescriptor) {
 #endif
 
 TEST(IoPollPlatform, CapacityAndSharedDescriptors) {
+  const test_cell<int> runs{0};
   reloco::io::basic_reactor<reloco::io::basic_poll_platform<2>> r;
   ASSERT_TRUE(r.open());
   test_pipe p;
-  int runs = 0;
   decltype(r)::watch a, b, c;
-  a.on_ready([&runs](io_events) noexcept { ++runs; });
-  b.on_ready([&runs](io_events) noexcept { ++runs; });
-  c.on_ready([&runs](io_events) noexcept { ++runs; });
+  a.on_ready([&runs](io_events) noexcept { ++*runs; });
+  b.on_ready([&runs](io_events) noexcept { ++*runs; });
+  c.on_ready([&runs](io_events) noexcept { ++*runs; });
   ASSERT_TRUE(a.arm(r, p.rd, readable));
   ASSERT_TRUE(b.arm(r, p.rd, readable)); // the same descriptor twice is fine here
   EXPECT_EQ(c.arm(r, p.rd, readable).error(), reloco::error::capacity_exceeded);
@@ -421,7 +423,7 @@ TEST(IoPollPlatform, CapacityAndSharedDescriptors) {
   EXPECT_EQ(ran(r.poll()), 1U);
   ASSERT_TRUE(c.arm(r, p.rd, readable));
   EXPECT_EQ(ran(r.poll()), 2U);
-  EXPECT_EQ(runs, 5);
+  EXPECT_EQ(*runs, 5);
   (void)b.cancel();
   (void)c.cancel();
 }
@@ -441,12 +443,12 @@ TEST(IoDefaultPlatform, ReactorAlias) {
   reloco::io::reactor r;
   ASSERT_TRUE(r.open());
   // Declared before the object whose callback captures it: the callback must not outlive it.
-  int runs = 0;
+  const test_cell<int> runs{0};
   reloco::io::reactor::completion c(r);
-  c.on_run([&runs]() noexcept { ++runs; });
+  c.on_run([&runs]() noexcept { ++*runs; });
   c.post();
   EXPECT_EQ(ran(r.run()), 1U);
-  EXPECT_EQ(runs, 1);
+  EXPECT_EQ(*runs, 1);
 }
 #endif
 

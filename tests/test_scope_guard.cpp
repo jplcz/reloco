@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/scope_guard.hpp>
 
@@ -23,22 +25,22 @@ TEST(ScopeGuardTest, RunsOnScopeExitUnlessCanceled) {
 }
 
 TEST(ScopeGuardTest, DeferMacroRunsAtEndOfScope) {
-  int calls = 0;
+  const test_cell<int> calls{0};
   {
-    RELOCO_DEFER([&] { ++calls; });
-    EXPECT_EQ(calls, 0);
+    RELOCO_DEFER([&] { ++*calls; });
+    EXPECT_EQ(*calls, 0);
   }
-  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(*calls, 1);
 }
 
 TEST(ScopeGuardTest, MoveConstructionTransfersResponsibility) {
-  int calls = 0;
+  const test_cell<int> calls{0};
   {
-    reloco::scope_guard source([&] { ++calls; });
+    reloco::scope_guard source([&] { ++*calls; });
     auto destination = std::move(source);
-    EXPECT_EQ(calls, 0);
+    EXPECT_EQ(*calls, 0);
   }
-  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(*calls, 1);
 }
 
 TEST(ScopeGuardTest, MoveAssignmentTransfersResponsibility) {

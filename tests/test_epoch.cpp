@@ -1,3 +1,5 @@
+#include "test_cell.hpp"
+
 #include "reloco/epoch.hpp" // Your header
 #include <gtest/gtest.h>
 
@@ -61,15 +63,15 @@ TEST(EpochTest, SuccessfulLock) {
 
 TEST(EpochTest, StaleLockPreventionABA) {
   RELOCO_UNSAFE("task is a local that outlives every handle to it, and the test runs on one thread") {
-    RtosTask task(999);
+    const test_cell<RtosTask> task(999);
 
     // Snapshot the handle (Epoch is 1)
-    const reloco::epoch_handle<RtosTask> handle(task);
+    const reloco::epoch_handle<RtosTask> handle(*task);
 
     // Simulate the memory pool recycling the object
     // In a real system, uninit<T> would destroy the old task and placement-new
     // a fresh one, incrementing the epoch.
-    task.bump_epoch(); // Epoch is now 2
+    task->bump_epoch(); // Epoch is now 2
 
     // Attempt to lock the old handle
     const auto guard = handle.lock();

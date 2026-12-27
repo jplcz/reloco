@@ -336,7 +336,9 @@ template <typename Tag> result<void> tls_key_holder<Tag>::ensure(void (*deleter)
                                          std::memory_order_acquire)) {
         RELOCO_UNSAFE("this thread won the empty -> initializing exchange, so it alone writes key_ and "
                       "key_create_failed_ until it publishes ready (release); readers load ready (acquire) first") {
-          auto created = pt_helpers::create_key(key_, deleter);
+          pthread_key_t key = 0;
+          const auto created = pt_helpers::create_key(key, deleter);
+          key_ = key;
           key_create_failed_ = !created.has_value();
         }
         state_.store(ready, std::memory_order_release);
@@ -568,7 +570,8 @@ private:
 template <typename T, typename Tag> T &tls_provider<T, Tag>::slot() noexcept {
   RELOCO_UNSAFE("RELOCO_TLS_MODEL_SINGLE is chosen only for single-threaded targets, so no other thread reaches "
                 "instance_ (not checked: see the per_cpu_provider finding)") {
-    return instance_;
+    T *const at = &instance_;
+    return *at;
   }
 }
 

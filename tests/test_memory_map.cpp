@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_global.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/memory_map.hpp>
@@ -44,8 +46,8 @@ struct fake_state {
 };
 
 fake_state &fake() {
-  static fake_state state;
-  RELOCO_UNSAFE("test code: tests run on one thread, one at a time") { return state; }
+  static const test_global<fake_state> state{};
+  RELOCO_UNSAFE("test code: tests run on one thread, one at a time") { return state.get(); }
 }
 
 struct fake_fd_system {

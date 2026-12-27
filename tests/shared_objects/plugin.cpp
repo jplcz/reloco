@@ -16,9 +16,13 @@
 #include <functional>
 
 #if defined(_WIN32)
-#define SO_PLUGIN_EXPORT extern "C" __declspec(dllexport)
+#define SO_PLUGIN_EXPORT                                                                                               \
+  RELOCO_UNSAFE_ATTR("SO_FN puts the plugin's own name in front, so no other module defines it")                       \
+  extern "C" __declspec(dllexport)
 #else
-#define SO_PLUGIN_EXPORT extern "C" __attribute__((visibility("default")))
+#define SO_PLUGIN_EXPORT                                                                                               \
+  RELOCO_UNSAFE_ATTR("SO_FN puts the plugin's own name in front, so no other module defines it")                       \
+  extern "C" __attribute__((visibility("default")))
 #endif
 
 #define SO_CAT_(a, b) a##b

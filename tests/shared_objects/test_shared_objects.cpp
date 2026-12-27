@@ -9,6 +9,8 @@
 // through another, so a slot, singleton or cookie that split per module
 // fails here instead of silently in production.
 
+#include "../test_cell.hpp"
+
 #include "so_plugin.hpp"
 #include "so_slots.hpp"
 
@@ -145,13 +147,13 @@ TEST(SO_TEST_SUITE, RegisteredTypeIdIsShared) {
 }
 
 TEST(SO_TEST_SUITE, FaultArmedHereFiresInPlugin) {
-  int fires = 0;
+  const test_cell<int> fires{0};
   auto hook = [&fires](int &value) noexcept {
-    ++fires;
+    ++*fires;
     value = 7;
   };
   reloco::fault_injector<so_test::cross_module_fault, int> injector(hook);
   EXPECT_EQ(7, a_fire_fault(1));
   EXPECT_EQ(7, b_fire_fault(2));
-  EXPECT_EQ(2, fires);
+  EXPECT_EQ(2, *fires);
 }

@@ -109,27 +109,30 @@ TEST(PinList, MovesANodeBetweenLists) {
 }
 
 TEST(PinList, AWalkSurvivesUnlinkingAndDestroyingNodes) {
-  item_list l;
-  item a(1);
-  auto b = std::make_unique<item>(2);
-  item c(3);
-  item d(4);
-  l.push_back(a);
-  l.push_back(*b);
-  l.push_back(c);
-  l.push_back(d);
-  std::vector<int> seen;
-  l.for_each([&](item &i) noexcept {
-    seen.push_back(i.value);
-    if (i.value == 1) {
-      b.reset(); // the next node goes
-    }
-    if (i.value == 3) {
-      l.remove(c); // the node being visited leaves
-    }
-  });
-  EXPECT_EQ(seen, (std::vector<int>{1, 3, 4}));
-  EXPECT_EQ(forward(l), (std::vector<int>{1, 4}));
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    item_list l;
+    item a(1);
+    auto b = std::make_unique<item>(2);
+    item c(3);
+    item d(4);
+    l.push_back(a);
+    l.push_back(*b);
+    l.push_back(c);
+    l.push_back(d);
+    std::vector<int> seen;
+    l.for_each([&](item &i) noexcept {
+      seen.push_back(i.value);
+      if (i.value == 1) {
+        b.reset(); // the next node goes
+      }
+      if (i.value == 3) {
+        l.remove(c); // the node being visited leaves
+      }
+    });
+    EXPECT_EQ(seen, (std::vector<int>{1, 3, 4}));
+    EXPECT_EQ(forward(l), (std::vector<int>{1, 4}));
+  }
 }
 
 TEST(PinList, AReverseWalkSurvivesUnlinkingTheNodeBefore) {

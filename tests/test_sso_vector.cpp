@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -69,8 +71,8 @@ TEST(SsoVectorTest, TryCreateFromStaysInlineThenSpills) {
     ASSERT_EQ(big->size(), 6u);
     EXPECT_EQ((*big)[5], 6);
     // Appending a span of its own elements across the inline->heap spill must not read moved-from storage.
-    ASSERT_TRUE(small->try_append(reloco::span<const int>(small->data(), 3)));
-    ASSERT_TRUE(small->try_append(reloco::span<const int>(small->data(), 6)));
+    ASSERT_TRUE(small->try_append(test_alias(reloco::span<const int>(small->data(), 3))));
+    ASSERT_TRUE(small->try_append(test_alias(reloco::span<const int>(small->data(), 6))));
     ASSERT_EQ(small->size(), 12u);
     EXPECT_EQ((*small)[11], 3);
   }

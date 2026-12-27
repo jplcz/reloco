@@ -388,8 +388,10 @@ public:
   RELOCO_UNSAFE("callers pass a node linked into this table")
   [[nodiscard]] iterator iterator_to(T &node RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::intrusive_hash_table::iterator_to: node is not linked");
-    const KeyOf keyOf{};
-    return iterator(buckets_, index_for(keyOf(node)), &node);
+    RELOCO_UNSAFE("this function's contract: callers pass a node linked into this table") {
+      const KeyOf keyOf{};
+      return iterator(buckets_, index_for(keyOf(node)), &node);
+    }
   }
 
   RELOCO_UNSAFE("callers pass a node linked into this table")

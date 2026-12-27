@@ -220,22 +220,28 @@ public:
   /** @brief LIST_INSERT_AFTER: O(1) insertion after a known node. */
   RELOCO_UNSAFE("callers pass pos linked into this list and a node not linked into any list")
   void insert_after(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
-    T *next_node = detail::c_list_hook_access<T, Hook>::next(&pos);
-    detail::c_list_hook_access<T, Hook>::next(&node) = next_node;
-    if (next_node != nullptr) {
-      detail::c_list_hook_access<T, Hook>::prev(next_node) = &detail::c_list_hook_access<T, Hook>::next(&node);
+    RELOCO_UNSAFE(
+        "this function's contract: callers pass pos linked into this list and a node not linked into any list") {
+      T *next_node = detail::c_list_hook_access<T, Hook>::next(&pos);
+      detail::c_list_hook_access<T, Hook>::next(&node) = next_node;
+      if (next_node != nullptr) {
+        detail::c_list_hook_access<T, Hook>::prev(next_node) = &detail::c_list_hook_access<T, Hook>::next(&node);
+      }
+      detail::c_list_hook_access<T, Hook>::next(&pos) = &node;
+      detail::c_list_hook_access<T, Hook>::prev(&node) = &detail::c_list_hook_access<T, Hook>::next(&pos);
     }
-    detail::c_list_hook_access<T, Hook>::next(&pos) = &node;
-    detail::c_list_hook_access<T, Hook>::prev(&node) = &detail::c_list_hook_access<T, Hook>::next(&pos);
   }
 
   /** @brief LIST_INSERT_BEFORE: O(1) insertion before a known node. */
   RELOCO_UNSAFE("callers pass pos linked into this list and a node not linked into any list")
   void insert_before(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
-    detail::c_list_hook_access<T, Hook>::prev(&node) = detail::c_list_hook_access<T, Hook>::prev(&pos);
-    detail::c_list_hook_access<T, Hook>::next(&node) = &pos;
-    *detail::c_list_hook_access<T, Hook>::prev(&pos) = &node;
-    detail::c_list_hook_access<T, Hook>::prev(&pos) = &detail::c_list_hook_access<T, Hook>::next(&node);
+    RELOCO_UNSAFE(
+        "this function's contract: callers pass pos linked into this list and a node not linked into any list") {
+      detail::c_list_hook_access<T, Hook>::prev(&node) = detail::c_list_hook_access<T, Hook>::prev(&pos);
+      detail::c_list_hook_access<T, Hook>::next(&node) = &pos;
+      *detail::c_list_hook_access<T, Hook>::prev(&pos) = &node;
+      detail::c_list_hook_access<T, Hook>::prev(&pos) = &detail::c_list_hook_access<T, Hook>::next(&node);
+    }
   }
 
   /** @brief LIST_REMOVE: O(1) removal of an arbitrary node. */
@@ -383,24 +389,30 @@ private:
 
   RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list")
   void attach_after(T &pos, T &first, T &last) noexcept {
-    T *after = detail::c_list_hook_access<T, Hook>::next(&pos);
-    detail::c_list_hook_access<T, Hook>::next(&last) = after;
-    if (after != nullptr) {
-      detail::c_list_hook_access<T, Hook>::prev(after) = &detail::c_list_hook_access<T, Hook>::next(&last);
+    RELOCO_UNSAFE(
+        "this function's contract: callers pass a detached chain of nodes and, where given, a position in this list") {
+      T *after = detail::c_list_hook_access<T, Hook>::next(&pos);
+      detail::c_list_hook_access<T, Hook>::next(&last) = after;
+      if (after != nullptr) {
+        detail::c_list_hook_access<T, Hook>::prev(after) = &detail::c_list_hook_access<T, Hook>::next(&last);
+      }
+      detail::c_list_hook_access<T, Hook>::next(&pos) = &first;
+      detail::c_list_hook_access<T, Hook>::prev(&first) = &detail::c_list_hook_access<T, Hook>::next(&pos);
     }
-    detail::c_list_hook_access<T, Hook>::next(&pos) = &first;
-    detail::c_list_hook_access<T, Hook>::prev(&first) = &detail::c_list_hook_access<T, Hook>::next(&pos);
   }
 
   RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list")
   void attach_front(T &first RELOCO_LIFETIME_CAPTURE_BY_THIS, T &last) noexcept {
-    T *after = first_;
-    detail::c_list_hook_access<T, Hook>::next(&last) = after;
-    if (after != nullptr) {
-      detail::c_list_hook_access<T, Hook>::prev(after) = &detail::c_list_hook_access<T, Hook>::next(&last);
+    RELOCO_UNSAFE(
+        "this function's contract: callers pass a detached chain of nodes and, where given, a position in this list") {
+      T *after = first_;
+      detail::c_list_hook_access<T, Hook>::next(&last) = after;
+      if (after != nullptr) {
+        detail::c_list_hook_access<T, Hook>::prev(after) = &detail::c_list_hook_access<T, Hook>::next(&last);
+      }
+      first_ = &first;
+      detail::c_list_hook_access<T, Hook>::prev(&first) = &first_;
     }
-    first_ = &first;
-    detail::c_list_hook_access<T, Hook>::prev(&first) = &first_;
   }
 
   RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list")

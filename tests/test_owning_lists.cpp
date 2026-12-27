@@ -2,7 +2,9 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
 #include <cstdint>
+
 #include <gtest/gtest.h>
 #include <iterator>
 #include <reloco/circular_list.hpp>
@@ -67,12 +69,12 @@ using all_lists = ::testing::Types<reloco::tailq<tracked>, reloco::stailq<tracke
 TYPED_TEST_SUITE(OwningListTest, all_lists, ::testing::internal::DefaultNameGenerator);
 
 TYPED_TEST(OwningListTest, StartsEmpty) {
-  TypeParam c;
-  EXPECT_TRUE(c.empty());
-  EXPECT_EQ(c.size(), 0u);
-  EXPECT_EQ(c.begin(), c.end());
-  EXPECT_FALSE(c.try_front().has_value());
-  EXPECT_FALSE(c.try_pop_front().has_value());
+  const test_cell<TypeParam> c{};
+  EXPECT_TRUE(c->empty());
+  EXPECT_EQ(c->size(), 0u);
+  EXPECT_EQ(c->begin(), c->end());
+  EXPECT_FALSE(c->try_front().has_value());
+  EXPECT_FALSE(c->try_pop_front().has_value());
 }
 
 TYPED_TEST(OwningListTest, PushFrontKeepsOrderAndSize) {
@@ -118,10 +120,10 @@ TYPED_TEST(OwningListTest, CursorSplitsAfterAndSplicesBack) {
 
 TYPED_TEST(OwningListTest, ReverseRelinksNodes) {
   auto c = TestFixture::make_123();
-  const tracked *addr = &c.front();
+  const auto addr = reinterpret_cast<std::uintptr_t>(&c.front());
   c.reverse();
   EXPECT_EQ(values(c), (std::vector<int>{3, 2, 1}));
-  EXPECT_EQ(&*std::next(c.begin(), 2), addr); // same node, not a copy
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&*std::next(c.begin(), 2)), addr); // same node, not a copy
   EXPECT_EQ(c.size(), 3u);
 }
 
@@ -145,12 +147,12 @@ TYPED_TEST(OwningListTest, CloneIsDeepAndOrdered) {
 
 TYPED_TEST(OwningListTest, AppendMovesNodes) {
   auto a = TestFixture::make_123();
-  auto b = TestFixture::make_123();
-  ASSERT_TRUE(a.try_append(std::move(b)).has_value());
+  const test_cell<TypeParam> b(TestFixture::make_123());
+  ASSERT_TRUE(a.try_append(test_moved(b)).has_value());
   EXPECT_EQ(values(a), (std::vector<int>{1, 2, 3, 1, 2, 3}));
   EXPECT_EQ(a.size(), 6u);
-  EXPECT_TRUE(b.empty());
-  EXPECT_EQ(b.size(), 0u);
+  EXPECT_TRUE(b->empty());
+  EXPECT_EQ(b->size(), 0u);
 }
 
 TYPED_TEST(OwningListTest, AppendToEmpty) {
@@ -175,16 +177,17 @@ TYPED_TEST(OwningListTest, PrependMovesNodesToFront) {
 
 TYPED_TEST(OwningListTest, SpliceRejectsSelfAndForeignAllocator) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
-    auto a = TestFixture::make_123();
-    EXPECT_EQ(a.try_prepend(a).error(), reloco::error::invalid_argument);
-
     reloco::malloc_allocator<> heap(reloco::default_allocator(), 64 * 1024);
+    auto a = TestFixture::make_123();
+    auto &same = test_pin(a);
+    EXPECT_EQ(a.try_prepend(same).error(), reloco::error::invalid_argument);
+
     auto other = TypeParam::try_allocate(heap.ref());
     ASSERT_TRUE(other.has_value());
     ASSERT_TRUE(other->try_emplace_front(7).has_value());
     ASSERT_TRUE(other->try_emplace_front(8).has_value());
     EXPECT_EQ(a.try_prepend(*other).error(), reloco::error::invalid_argument);
-    EXPECT_EQ(a.try_append(std::move(*other)).error(), reloco::error::invalid_argument);
+    EXPECT_EQ(a.try_append(test_moved(other)).error(), reloco::error::invalid_argument);
     EXPECT_EQ(a.size(), 3u);
     EXPECT_EQ(other->size(), 2u);
   }
@@ -211,9 +214,9 @@ TYPED_TEST(OwningListTest, EmptyTargetAdoptsForeignAllocator) {
 }
 
 TYPED_TEST(OwningListTest, MoveTransfersOwnership) {
-  auto a = TestFixture::make_123();
-  TypeParam b(std::move(a));
-  EXPECT_TRUE(a.empty());
+  const test_cell<TypeParam> a(TestFixture::make_123());
+  TypeParam b(test_moved(a));
+  EXPECT_TRUE(a->empty());
   EXPECT_EQ(values(b), (std::vector<int>{1, 2, 3}));
   EXPECT_TRUE(b.try_emplace_front(0).has_value()); // links still valid after the move
   TypeParam c;
@@ -291,8 +294,8 @@ TYPED_TEST(DoublySplice, RejectsBadArguments) {
     ASSERT_TRUE(other.has_value());
     ASSERT_TRUE(other->try_emplace_front(5).has_value());
     auto cur = a.cursor_front();
-    EXPECT_EQ(cur.try_splice_before(std::move(*other)).error(), reloco::error::invalid_argument);
-    EXPECT_EQ(cur.try_splice_after(std::move(*other)).error(), reloco::error::invalid_argument);
+    EXPECT_EQ(cur.try_splice_before(test_moved(other)).error(), reloco::error::invalid_argument);
+    EXPECT_EQ(cur.try_splice_after(test_moved(other)).error(), reloco::error::invalid_argument);
     cur.move_next();
     cur.move_next();
     ASSERT_TRUE(cur.at_ghost());
@@ -437,11 +440,11 @@ TEST(TailqTest, BothEnds) {
 
 TEST(TailqTest, EraseAndInsertBefore) {
   RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
-    reloco::tailq<tracked> q;
+    const test_cell<reloco::tailq<tracked>> q{};
     for (int i = 1; i <= 4; ++i) {
-      ASSERT_TRUE(q.try_emplace_back(i).has_value());
+      ASSERT_TRUE(q->try_emplace_back(i).has_value());
     }
-    auto c = q.cursor_front();
+    auto c = q->cursor_front();
     c.move_next();
     EXPECT_EQ(c.try_remove_current().value().value, 2);
     EXPECT_EQ(c.current().value().value, 3); // moved to the element that followed
@@ -449,43 +452,43 @@ TEST(TailqTest, EraseAndInsertBefore) {
     EXPECT_EQ(c.try_remove_current().value().value, 4); // the tail
     EXPECT_TRUE(c.at_ghost());
     EXPECT_EQ(c.try_remove_current().error(), reloco::error::out_of_bounds);
-    EXPECT_EQ(q.back().value, 3);
+    EXPECT_EQ(q->back().value, 3);
     ASSERT_TRUE(c.try_insert_before(tracked(9)).has_value()); // before the ghost appends
     c.move_next();
     ASSERT_TRUE(c.try_insert_before(tracked(0)).has_value());
-    EXPECT_EQ(values(q), (std::vector<int>{0, 1, 3, 9}));
-    EXPECT_EQ(q.back().value, 9);
+    EXPECT_EQ(values(*q), (std::vector<int>{0, 1, 3, 9}));
+    EXPECT_EQ(q->back().value, 9);
   }
 }
 
 TEST(ListTest, InsertBeforeEndIsRejected) {
-  reloco::list<tracked> l;
-  ASSERT_TRUE(l.try_emplace_front(1).has_value());
-  auto c = l.cursor_front();
+  const test_cell<reloco::list<tracked>> l{};
+  ASSERT_TRUE(l->try_emplace_front(1).has_value());
+  auto c = l->cursor_front();
   ASSERT_TRUE(c.try_emplace_before(0).has_value());
-  EXPECT_EQ(values(l), (std::vector<int>{0, 1}));
+  EXPECT_EQ(values(*l), (std::vector<int>{0, 1}));
   c.move_next();
   EXPECT_FALSE(c.try_emplace_before(2).has_value()); // the ghost: no tail pointer, so no O(1) append
   c.move_next();
   EXPECT_EQ(c.try_remove_current().value().value, 0);
-  EXPECT_EQ(values(l), (std::vector<int>{1}));
+  EXPECT_EQ(values(*l), (std::vector<int>{1}));
 }
 
 TEST(CircularListTest, BidirectionalIteration) {
   RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
-    reloco::circular_list<tracked> l;
+    const test_cell<reloco::circular_list<tracked>> l{};
     for (int i = 1; i <= 3; ++i) {
-      ASSERT_TRUE(l.try_emplace_back(i).has_value());
+      ASSERT_TRUE(l->try_emplace_back(i).has_value());
     }
-    auto it = l.end();
+    auto it = l->end();
     std::vector<int> backwards;
-    while (it != l.begin()) {
+    while (it != l->begin()) {
       --it;
       backwards.push_back(it->value);
     }
     EXPECT_EQ(backwards, (std::vector<int>{3, 2, 1}));
-    EXPECT_EQ(l.back().value, 3);
-    auto c = l.cursor_front();
+    EXPECT_EQ(l->back().value, 3);
+    auto c = l->cursor_front();
     c.move_prev();
     ASSERT_TRUE(c.at_ghost());
     ASSERT_TRUE(c.try_insert_before(tracked(4)).has_value()); // before the ghost appends
@@ -494,11 +497,11 @@ TEST(CircularListTest, BidirectionalIteration) {
     c.move_prev();
     EXPECT_EQ(c.current().value().value, 2);
     ASSERT_TRUE(c.try_insert_before(tracked(7)).has_value());
-    EXPECT_EQ(values(l), (std::vector<int>{1, 7, 2, 3, 4}));
+    EXPECT_EQ(values(*l), (std::vector<int>{1, 7, 2, 3, 4}));
     c.move_prev();
     EXPECT_EQ(c.try_remove_current().value().value, 7);
     EXPECT_EQ(c.current().value().value, 2);
-    EXPECT_EQ(l.pop_back().value, 4);
+    EXPECT_EQ(l->pop_back().value, 4);
   }
 }
 

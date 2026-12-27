@@ -18,8 +18,10 @@
  * once, and asserting immediately if a caller forgets to route one.
  */
 
+#include "print.hpp"
+
 #include <boost/intrusive/list.hpp>
-#include <iostream>
+#include <iterator>
 #include <reloco/boost_intrusive_adapter.hpp>
 #include <reloco/scope_guard.hpp>
 
@@ -63,7 +65,7 @@ int main() {
   active_queue.push_back(t2);
   active_queue.push_back(t3);
 
-  std::cout << "--- Scheduler Tick Start ---\n";
+  demo::say("--- Scheduler Tick Start ---");
 
   // Reusable routing helpers: `boost_intrusive_adapter.hpp`'s stock
   // Inserter/Disposer factories, since this demo's own routing needs
@@ -72,10 +74,12 @@ int main() {
 
   auto memory_pool_disposer = [](Task *t) {
     // In a real system, this returns the memory to the slab allocator.
-    std::cout << "[SYSTEM] Task " << t->id << " memory reclaimed.\n";
+    RELOCO_UNSAFE("t is the task just unlinked, which outlives the queues") {
+      demo::say("[SYSTEM] Task ", t->id, " memory reclaimed.");
+    }
   };
 
-  RELOCO_DEFER([&]() { std::cout << "This would put blocked tasks back\n"; });
+  RELOCO_DEFER([&]() { demo::say("This would put blocked tasks back"); });
 
   // ========================================================================
   // 3. The Functional Pipeline
@@ -92,10 +96,10 @@ int main() {
 
     // 2. Routing Phase
     if (t.is_blocked) {
-      std::cout << "[ROUTER] Task " << t.id << " is blocked. Moving to Blocked Queue.\n";
+      demo::say("[ROUTER] Task ", t.id, " is blocked. Moving to Blocked Queue.");
       std::move(tx).relink_to(blocked_queue, list_inserter);
     } else {
-      std::cout << "[ROUTER] Task " << t.id << " finished execution.\n";
+      demo::say("[ROUTER] Task ", t.id, " finished execution.");
       std::move(tx).release_to(memory_pool_disposer);
     }
 
@@ -103,15 +107,16 @@ int main() {
     // the assert(&container != m_container) would instantly abort the program!
   });
 
-  std::cout << "\n--- Scheduler Tick Complete ---\n";
+  demo::say();
+  demo::say("--- Scheduler Tick Complete ---");
 
   // Verify Topological State
-  std::cout << "Active Queue size:  " << std::distance(active_queue.begin(), active_queue.end()) << "\n";
-  std::cout << "Blocked Queue size: " << std::distance(blocked_queue.begin(), blocked_queue.end()) << "\n";
+  demo::say("Active Queue size:  ", std::distance(active_queue.begin(), active_queue.end()));
+  demo::say("Blocked Queue size: ", std::distance(blocked_queue.begin(), blocked_queue.end()));
 
   // The remaining task (t2) is still safely in the active queue!
   if (!active_queue.empty()) {
-    std::cout << "Task remaining in active queue: " << active_queue.front().id << "\n";
+    demo::say("Task remaining in active queue: ", active_queue.front().id);
   }
 
   return 0;

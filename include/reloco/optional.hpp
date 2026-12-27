@@ -811,7 +811,7 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") T *unsafe_ptr() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(has_value_, "optional has no value");
-    return std::addressof(value_);
+    RELOCO_UNSAFE("this function's contract: callers ensure a value is present") { return std::addressof(value_); }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") const T *unsafe_ptr() const & noexcept

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/function_ref.hpp"
 #include <gtest/gtest.h>
 
@@ -58,9 +60,9 @@ TEST_F(FunctionRefTest, FreeFunctionPointers) {
 }
 
 TEST_F(FunctionRefTest, LvalueLambdas) {
-  int captured = 10;
+  const test_cell<int> captured{10};
   // Create an lvalue lambda
-  auto lambda = [&captured](int x) { return captured + x; };
+  auto lambda = [&captured](int x) { return *captured + x; };
 
   // Bind function_ref to the lvalue
   function_ref<int(int)> f = lambda;
@@ -68,7 +70,7 @@ TEST_F(FunctionRefTest, LvalueLambdas) {
 
   // Modifying the captured state should be immediately reflected
   // because function_ref is just borrowing the lambda.
-  captured = 20;
+  *captured = 20;
   EXPECT_EQ(f(5), 25);
 }
 

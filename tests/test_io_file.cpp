@@ -4,6 +4,10 @@
 
 // file.hpp, on the platform's default reactor and on io_uring where there is one. Built as C++17 and as C++20.
 
+#include "test_cell.hpp"
+
+#include "scoped_threads.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/coroutine.hpp>
@@ -18,7 +22,6 @@
 #include <chrono>
 #include <cstdio>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -33,8 +36,11 @@ namespace io = reloco::io;
 
 template <typename T> error error_of(const result<T> &v) noexcept { return v ? error{} : v.error(); }
 std::string text(span<const std::byte> v) {
-  const auto s = string_view::from_bytes(v);
-  return std::string(s.begin(), s.end());
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const auto s = string_view::from_bytes(v);
+    return std::string(s.begin(), s.end());
+  }
 }
 reloco::string path_of(const std::string &s) {
   auto p = reloco::string::try_create(string_view(s.data(), s.size()));
@@ -42,11 +48,14 @@ reloco::string path_of(const std::string &s) {
   return std::move(*p);
 }
 std::vector<std::byte> pattern(std::size_t size) {
-  std::vector<std::byte> v(size);
-  for (std::size_t i = 0; i < size; ++i) {
-    v[i] = static_cast<std::byte>((i * 31 + (i >> 9U)) & 0xFFU);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    std::vector<std::byte> v(size);
+    for (std::size_t i = 0; i < size; ++i) {
+      v[i] = static_cast<std::byte>((i * 31 + (i >> 9U)) & 0xFFU);
+    }
+    return v;
   }
-  return v;
 }
 fd_open_options read_write() {
   auto o = fd_open_options::create_truncate();
@@ -62,8 +71,13 @@ protected:
       GTEST_SKIP() << "this system does not let us use the reactor";
     }
   }
-  void TearDown() override { (void)std::remove(name.c_str()); }
-  io::file make() {
+  void TearDown() override {
+    RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test "
+                  "made, within their bounds") {
+      (void)std::remove(name.c_str());
+    }
+  }
+  io::file make() const {
     auto f = io::file::open(path_of(name), read_write());
     EXPECT_TRUE(f);
     return std::move(*f);
@@ -110,103 +124,108 @@ TYPED_TEST(IoFileTest, Blocking) {
 }
 
 TYPED_TEST(IoFileTest, Handlers) {
-  using reactor = TypeParam;
-  auto &r = this->r;
-  io::open_operation<reactor> open(r, this->pool);
-  reloco::optional<io::file> f;
-  io::async_open(open, path_of(this->name), read_write(), [&f](result<io::file> got) noexcept {
-    ASSERT_TRUE(got);
-    f.emplace(std::move(*got));
-  });
-  ASSERT_TRUE(r.run());
-  ASSERT_TRUE(f.has_value());
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    using reactor = TypeParam;
+    auto &r = this->r;
+    const test_cell<reloco::optional<io::file>> f{};
+    io::open_operation<reactor> open(r, this->pool);
+    io::async_open(open, path_of(this->name), read_write(), [&f](result<io::file> got) noexcept {
+      ASSERT_TRUE(got);
+      f->emplace(std::move(*got));
+    });
+    ASSERT_TRUE(r.run());
+    ASSERT_TRUE(f->has_value());
 
-  const auto sent = pattern(3'000'000);
-  io::write_at_operation<reactor> write(r, this->pool);
-  io::sync_operation<reactor> sync(r, this->pool);
-  bool synced = false;
-  io::async_write_at(write, *f, 5, span<const std::byte>(sent.data(), sent.size()),
-                     [&](result<std::size_t> n) noexcept {
-                       ASSERT_TRUE(n);
-                       EXPECT_EQ(*n, sent.size());
-                       io::async_sync_data(sync, *f, [&](result<void> ok) noexcept {
-                         EXPECT_TRUE(ok);
-                         io::async_sync_all(sync, *f, [&](result<void> all) noexcept { synced = all.has_value(); });
-                       });
-                     });
-  ASSERT_TRUE(r.run());
-  EXPECT_TRUE(synced);
+    const auto sent = pattern(3'000'000);
+    const test_cell<bool> synced{false};
+    const test_cell<io::sync_operation<reactor>> sync(r, this->pool);
+    io::write_at_operation<reactor> write(r, this->pool);
+    io::async_write_at(
+        write, **f, 5, span<const std::byte>(sent.data(), sent.size()), [&](result<std::size_t> n) noexcept {
+          ASSERT_TRUE(n);
+          EXPECT_EQ(*n, sent.size());
+          io::async_sync_data(*sync, **f, [&](result<void> ok) noexcept {
+            EXPECT_TRUE(ok);
+            io::async_sync_all(*sync, **f, [&](result<void> all) noexcept { *synced = all.has_value(); });
+          });
+        });
+    ASSERT_TRUE(r.run());
+    EXPECT_TRUE(*synced);
 
-  // Two at once, each from its own offset, and one that finds the end.
-  std::vector<std::byte> first(1'000'000);
-  std::vector<std::byte> rest(3'000'000);
-  io::read_at_operation<reactor> a(r, this->pool);
-  io::read_at_operation<reactor> b(r, this->pool);
-  std::size_t got_a = 0;
-  std::size_t got_b = 0;
-  io::async_read_at(a, *f, 5, span<std::byte>(first.data(), first.size()),
-                    [&](result<std::size_t> n) noexcept { got_a = n ? *n : 0; });
-  io::async_read_at(b, *f, 1'000'005, span<std::byte>(rest.data(), rest.size()),
-                    [&](result<std::size_t> n) noexcept { got_b = n ? *n : 0; });
-  ASSERT_TRUE(r.run());
-  EXPECT_EQ(got_a, first.size());
-  EXPECT_EQ(got_b, 2'000'000U);
-  EXPECT_TRUE(std::equal(first.begin(), first.end(), sent.begin()));
-  EXPECT_TRUE(std::equal(rest.begin(), rest.begin() + 2'000'000, sent.begin() + 1'000'000));
+    // Two at once, each from its own offset, and one that finds the end.
+    std::vector<std::byte> first(1'000'000);
+    std::vector<std::byte> rest(3'000'000);
+    const test_cell<std::size_t> n0{1};
+    const test_cell<error> e{};
+    const test_cell<std::size_t> got_a{0};
+    const test_cell<std::size_t> got_b{0};
+    const test_cell<reloco::optional<io::file>> blind{};
+    typename reactor::cancel_signal stop(r);
+    io::read_at_operation<reactor> a(r, this->pool);
+    io::read_at_operation<reactor> b(r, this->pool);
+    io::async_read_at(a, **f, 5, span<std::byte>(first.data(), first.size()),
+                      [&](result<std::size_t> n) noexcept { *got_a = n ? *n : 0; });
+    io::async_read_at(b, **f, 1'000'005, span<std::byte>(rest.data(), rest.size()),
+                      [&](result<std::size_t> n) noexcept { *got_b = n ? *n : 0; });
+    ASSERT_TRUE(r.run());
+    EXPECT_EQ(*got_a, first.size());
+    EXPECT_EQ(*got_b, 2'000'000U);
+    EXPECT_TRUE(std::equal(first.begin(), first.end(), sent.begin()));
+    EXPECT_TRUE(std::equal(rest.begin(), rest.begin() + 2'000'000, sent.begin() + 1'000'000));
 
-  io::file_size_operation<reactor> size(r, this->pool);
-  io::set_file_size_operation<reactor> set_size(r, this->pool);
-  std::uint64_t bytes = 0;
-  io::async_set_file_size(set_size, *f, 77, [&](result<void> ok) noexcept {
-    EXPECT_TRUE(ok);
-    io::async_file_size(size, *f, [&](result<std::uint64_t> n) noexcept { bytes = n ? *n : 0; });
-  });
-  ASSERT_TRUE(r.run());
-  EXPECT_EQ(bytes, 77U);
+    io::file_size_operation<reactor> size(r, this->pool);
+    const test_cell<std::uint64_t> bytes{0};
+    io::set_file_size_operation<reactor> set_size(r, this->pool);
+    io::async_set_file_size(set_size, **f, 77, [&](result<void> ok) noexcept {
+      EXPECT_TRUE(ok);
+      io::async_file_size(size, **f, [&](result<std::uint64_t> n) noexcept { *bytes = n ? *n : 0; });
+    });
+    ASSERT_TRUE(r.run());
+    EXPECT_EQ(*bytes, 77U);
 
-  // Nothing to read, a file not open for reading, and a signal emitted before.
-  error e{};
-  std::size_t n0 = 1;
-  auto on_end = [&](result<std::size_t> n) noexcept {
-    e = error_of(n);
-    n0 = n ? *n : 1;
-  };
-  io::async_read_at(a, *f, 0, span<std::byte>(), on_end);
-  ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error{});
-  EXPECT_EQ(n0, 0U);
-  auto write_only = fd_open_options{};
-  write_only.write = true;
-  auto blind = io::file::open(path_of(this->name), write_only);
-  ASSERT_TRUE(blind);
-  io::async_read_at(a, *blind, 0, span<std::byte>(first.data(), 8), on_end);
-  ASSERT_TRUE(r.run());
-  EXPECT_NE(e, error{});
-  typename reactor::cancel_signal stop(r);
-  stop.emit();
-  io::async_read_at(a, *f, 0, span<std::byte>(first.data(), 8), on_end, stop);
-  ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error::operation_canceled);
+    // Nothing to read, a file not open for reading, and a signal emitted before.
+    auto on_end = [&](result<std::size_t> n) noexcept {
+      *e = error_of(n);
+      *n0 = n ? *n : 1;
+    };
+    io::async_read_at(a, **f, 0, span<std::byte>(), on_end);
+    ASSERT_TRUE(r.run());
+    EXPECT_EQ(*e, error{});
+    EXPECT_EQ(*n0, 0U);
+    auto write_only = fd_open_options{};
+    write_only.write = true;
+    auto opened = io::file::open(path_of(this->name), write_only);
+    ASSERT_TRUE(opened);
+    blind->emplace(std::move(*opened));
+    io::async_read_at(a, **blind, 0, span<std::byte>(first.data(), 8), on_end);
+    ASSERT_TRUE(r.run());
+    EXPECT_NE(*e, error{});
+    stop.emit();
+    io::async_read_at(a, **f, 0, span<std::byte>(first.data(), 8), on_end, stop);
+    ASSERT_TRUE(r.run());
+    EXPECT_EQ(*e, error::operation_canceled);
 
-  { // destroyed while it runs
-    io::read_at_operation<reactor> dropped(r, this->pool);
-    io::async_read_at(dropped, *f, 0, span<std::byte>(rest.data(), rest.size()),
-                      [](result<std::size_t>) noexcept { ADD_FAILURE(); });
+    { // destroyed while it runs
+      io::read_at_operation<reactor> dropped(r, this->pool);
+      io::async_read_at(dropped, **f, 0, span<std::byte>(rest.data(), rest.size()),
+                        [](result<std::size_t>) noexcept { ADD_FAILURE(); });
+    }
+    ASSERT_TRUE(r.run());
   }
-  ASSERT_TRUE(r.run());
 }
 
 TYPED_TEST(IoFileTest, WholeFiles) {
   using reactor = TypeParam;
   auto &r = this->r;
+  const test_cell<std::vector<std::byte>> got{};
+  const test_cell<error> e{};
   io::read_file_operation<reactor> read(r, this->pool);
-  error e{};
-  std::vector<std::byte> got;
   auto on_end = [&](result<reloco::vector<std::byte>> v) noexcept {
-    e = error_of(v);
-    got.clear();
+    *e = error_of(v);
+    got->clear();
     if (v) {
-      got.assign(v->begin(), v->end());
+      got->assign(v->begin(), v->end());
     }
   };
   for (const std::size_t size : {0U, 1U, 4095U, 4096U, 4097U, 1'000'000U}) {
@@ -219,22 +238,22 @@ TYPED_TEST(IoFileTest, WholeFiles) {
     }
     io::async_read_file(read, path_of(this->name), size, reloco::default_allocator(), on_end);
     ASSERT_TRUE(r.run());
-    EXPECT_EQ(e, error{});
-    EXPECT_TRUE(got == sent) << size;
+    EXPECT_EQ(*e, error{});
+    EXPECT_TRUE(*got == sent) << size;
     if (size != 0) {
       io::async_read_file(read, path_of(this->name), size - 1, reloco::default_allocator(), on_end);
       ASSERT_TRUE(r.run());
-      EXPECT_EQ(e, error::file_too_large);
+      EXPECT_EQ(*e, error::file_too_large);
     }
   }
   io::async_read_file(read, path_of(this->name + ".none"), 10, reloco::default_allocator(), on_end);
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error::not_found);
+  EXPECT_EQ(*e, error::not_found);
 #if defined(__linux__)
   io::async_read_file(read, path_of("/proc/self/maps"), 10'000'000, reloco::default_allocator(), on_end); // says size 0
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(e, error{});
-  EXPECT_FALSE(got.empty());
+  EXPECT_EQ(*e, error{});
+  EXPECT_FALSE(got->empty());
 #endif
 }
 
@@ -277,8 +296,10 @@ reloco::task<void> read_many(const Reactor &r, const io::blocking_pool &pool, co
   for (int i = 0; i < 50; ++i) {
     auto n = co_await io::async_read_at(r, pool, f, at, span<std::byte>(buf.data(), buf.size()));
     const auto expected = pattern(100'000);
-    if (n && *n == 1000 && std::equal(buf.begin(), buf.end(), expected.begin() + static_cast<std::ptrdiff_t>(at))) {
-      ++good;
+    RELOCO_UNSAFE("expected is longer than at plus what buf holds") {
+      if (n && *n == 1000 && std::equal(buf.begin(), buf.end(), expected.begin() + static_cast<std::ptrdiff_t>(at))) {
+        ++good;
+      }
     }
   }
 }
@@ -293,13 +314,11 @@ TYPED_TEST(IoFileTest, ManyThreads) {
   for (std::uint64_t i = 0; i < 20; ++i) {
     ASSERT_TRUE(io::spawn(r, read_many(r, this->pool, f, i * 4000, good)));
   }
-  std::vector<std::thread> threads;
-  for (int i = 0; i < 4; ++i) {
-    threads.emplace_back([&r] { EXPECT_TRUE(r.run()); });
-  }
-  for (auto &t : threads) {
-    t.join();
-  }
+  with_threads([&](scoped_threads &threads) {
+    for (int i = 0; i < 4; ++i) {
+      threads.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+    }
+  });
   EXPECT_EQ(good.load(), 1000);
 }
 #endif

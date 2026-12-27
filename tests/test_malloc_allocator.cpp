@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/heap_allocator.hpp"
 #include "reloco/malloc_allocator.hpp"
 #include "reloco/mutex.hpp"
@@ -74,9 +76,7 @@ protected:
   malloc_allocator<> heap{heap_ref(), default_arena_bytes};
   allocator_ref ref;
 
-  RELOCO_UNSAFE(
-      "the allocator is a member declared before ref, so it outlives the handle; the fixture runs on one thread")
-  MallocAllocatorTest() : ref{heap.ref()} {}
+  MallocAllocatorTest() : ref{test_ref(heap)} {}
 };
 
 TEST_F(MallocAllocatorTest, IsNeitherCopyableNorMovable) {

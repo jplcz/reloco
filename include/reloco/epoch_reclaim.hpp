@@ -215,31 +215,36 @@ private:
 
   RELOCO_UNSAFE("callers pass an epoch_node from alloc_ that no thread can reach any more, except those pinned now")
   void retire(detail::epoch_retired &node RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
-    detail::epoch_retired *expired = nullptr;
-    {
-      const auto s = state_.lock();
-      node.next = nullptr;
-      node.epoch = epoch_.load(std::memory_order_seq_cst);
-      if (s->newest != nullptr) {
-        s->newest->next = &node;
-      } else {
-        s->oldest = &node;
+    RELOCO_UNSAFE("this function's contract: callers pass an epoch_node from alloc_ that no thread can reach any more, "
+                  "except those pinned now") {
+      detail::epoch_retired *expired = nullptr;
+      {
+        const auto s = state_.lock();
+        node.next = nullptr;
+        node.epoch = epoch_.load(std::memory_order_seq_cst);
+        if (s->newest != nullptr) {
+          s->newest->next = &node;
+        } else {
+          s->oldest = &node;
+        }
+        s->newest = &node;
+        ++s->count;
+        if (s->count >= s->collect_at) {
+          expired = take_expired(*s);
+        }
       }
-      s->newest = &node;
-      ++s->count;
-      if (s->count >= s->collect_at) {
-        expired = take_expired(*s);
-      }
+      destroy_all(expired);
     }
-    destroy_all(expired);
   }
 
   RELOCO_UNSAFE("callers own the list from first, and no thread can reach its values")
   void destroy_all(detail::epoch_retired *first) const noexcept {
-    while (first != nullptr) {
-      detail::epoch_retired &node = *first;
-      first = node.next;
-      node.destroy(node, alloc_);
+    RELOCO_UNSAFE("this function's contract: callers own the list from first, and no thread can reach its values") {
+      while (first != nullptr) {
+        detail::epoch_retired &node = *first;
+        first = node.next;
+        node.destroy(node, alloc_);
+      }
     }
   }
 
@@ -449,9 +454,11 @@ private:
 
   RELOCO_UNSAFE("callers pass an epoch_node<T> from alloc that nothing refers to, once")
   static void destroy(detail::epoch_retired &retired, allocator_ref alloc) noexcept {
-    auto *const node = static_cast<node_type *>(&retired);
-    node->~node_type();
-    alloc.deallocate(node, sizeof(node_type));
+    RELOCO_UNSAFE("this function's contract: callers pass an epoch_node<T> from alloc that nothing refers to, once") {
+      auto *const node = static_cast<node_type *>(&retired);
+      node->~node_type();
+      alloc.deallocate(node, sizeof(node_type));
+    }
   }
 
   void replace(node_type *node) const noexcept {

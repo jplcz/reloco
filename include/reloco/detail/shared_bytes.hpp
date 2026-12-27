@@ -24,19 +24,24 @@ static_assert(sizeof(std::atomic<unsigned char>) == 1 && std::atomic<unsigned ch
 
 RELOCO_UNSAFE("callers pass out.size() mapped bytes that are only accessed atomically")
 inline void load_shared_bytes(std::byte *from, span<std::byte> out) noexcept {
-  const auto *cells = reinterpret_cast<const std::atomic<unsigned char> *>(from);
-  for (std::byte &b : out) {
-    b = static_cast<std::byte>(cells->load(std::memory_order_relaxed));
-    ++cells;
+  RELOCO_UNSAFE("this function's contract: callers pass out.size() mapped bytes that are only accessed atomically") {
+    const auto *cells = reinterpret_cast<const std::atomic<unsigned char> *>(from);
+    for (std::byte &b : out) {
+      b = static_cast<std::byte>(cells->load(std::memory_order_relaxed));
+      ++cells;
+    }
   }
 }
 
 RELOCO_UNSAFE("callers pass bytes.size() writable mapped bytes that are only accessed atomically")
 inline void store_shared_bytes(std::byte *to, span<const std::byte> bytes) noexcept {
-  auto *cells = reinterpret_cast<std::atomic<unsigned char> *>(to);
-  for (const std::byte b : bytes) {
-    cells->store(static_cast<unsigned char>(b), std::memory_order_relaxed);
-    ++cells;
+  RELOCO_UNSAFE(
+      "this function's contract: callers pass bytes.size() writable mapped bytes that are only accessed atomically") {
+    auto *cells = reinterpret_cast<std::atomic<unsigned char> *>(to);
+    for (const std::byte b : bytes) {
+      cells->store(static_cast<unsigned char>(b), std::memory_order_relaxed);
+      ++cells;
+    }
   }
 }
 

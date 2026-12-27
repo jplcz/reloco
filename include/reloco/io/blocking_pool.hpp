@@ -123,18 +123,19 @@ public:
 
   /**
    * @brief Starts @p threads more threads; the only allocation. If one cannot be started, that error; the ones already
-   * running stay. Not while another thread calls `start` or `stop`.
+   * running stay.
    */
-  [[nodiscard]] result<void> start(std::size_t threads, allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] result<void> start(std::size_t threads, allocator_ref alloc = default_allocator()) const noexcept {
+    const auto running = threads_.lock();
     for (std::size_t i = 0; i < threads; ++i) {
-      if (auto room = threads_.try_reserve(threads_.size() + 1U); !room) {
+      if (auto room = running->try_reserve(running->size() + 1U); !room) {
         return reloco::unexpected(room.error());
       }
       result<thread> started = spawn_server(alloc);
       if (!started) {
         return reloco::unexpected(started.error());
       }
-      auto kept = threads_.try_push_back(std::move(*started));
+      auto kept = running->try_push_back(std::move(*started));
       RELOCO_ASSERT(kept.has_value(), "io: no room for a thread after reserving it");
     }
     return {};
@@ -168,21 +169,22 @@ public:
   }
 
   /** @brief Takes no more work, runs what is queued, then ends the threads and waits for them. Work started later ends
-   * with `invalid_state`. Not from work of the pool. */
-  void stop() noexcept {
+   * with `invalid_state`. Not from work of the pool. If several threads call it, only the first is sure to wait. */
+  void stop() const noexcept {
     {
       const auto g = state_.lock();
       g->stopping = true;
       work_.notify_all(g);
     }
-    for (thread &t : threads_) {
+    // Joined without the lock: what still runs may ask for thread_count().
+    vector<thread> ending = std::exchange(*threads_.lock(), vector<thread>());
+    for (thread &t : ending) {
       (void)t.join();
     }
-    threads_.clear();
   }
 
   /** @brief Threads started with `start`. */
-  [[nodiscard]] std::size_t thread_count() const noexcept { return threads_.size(); }
+  [[nodiscard]] std::size_t thread_count() const noexcept { return threads_.lock()->size(); }
 
   // ---- for operations ----
 
@@ -273,7 +275,7 @@ private:
   guarded_mutex<queue_state> state_{};
   condvar work_{};
   condvar ran_{};
-  vector<thread> threads_{};
+  guarded_mutex<vector<thread>> threads_{};
 };
 
 /**
@@ -402,8 +404,8 @@ private:
 namespace reloco {
 
 template <>
-struct RELOCO_UNSAFE("the queue and the jobs' links are changed only under the pool's lock; start and stop, which "
-                     "change the list of threads, are not const") is_sync<io::blocking_pool> : std::true_type {};
+struct RELOCO_UNSAFE("the queue, the jobs' links and the list of threads are changed only under the pool's locks")
+    is_sync<io::blocking_pool> : std::true_type {};
 
 template <typename Platform, typename T>
 struct RELOCO_UNSAFE("the work and the handler are Send (start requires it) and run one after the other, ordered by "

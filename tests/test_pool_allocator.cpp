@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/heap_allocator.hpp"
 #include "reloco/mutex.hpp"
 #include "reloco/pool_allocator.hpp"
@@ -25,9 +27,7 @@ protected:
   pool_allocator<> pool{block_size, block_align, heap_ref(), slab_bytes};
   allocator_ref ref;
 
-  RELOCO_UNSAFE(
-      "the allocator is a member declared before ref, so it outlives the handle; the fixture runs on one thread")
-  PoolAllocatorTest() : ref{pool.ref()} {}
+  PoolAllocatorTest() : ref{test_ref(pool)} {}
 };
 
 TEST_F(PoolAllocatorTest, IsNeitherCopyableNorMovable) {

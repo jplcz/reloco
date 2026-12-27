@@ -159,8 +159,11 @@ public:
 
   RELOCO_UNSAFE("callers pass a node not linked into any list: the sys/queue.h hook has no unlinked state to check")
   void push_front(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
-    detail::c_slist_hook_access<T, Hook>::next(&node) = first_;
-    first_ = &node;
+    RELOCO_UNSAFE("this function's contract: callers pass a node not linked into any list: the sys/queue.h hook has no "
+                  "unlinked state to check") {
+      detail::c_slist_hook_access<T, Hook>::next(&node) = first_;
+      first_ = &node;
+    }
   }
 
   // Returns a caller-owned node, not storage of the list itself.
@@ -178,35 +181,42 @@ public:
 
   RELOCO_UNSAFE("callers pass pos linked into this list and a node not linked into any list")
   void insert_after(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
-    detail::c_slist_hook_access<T, Hook>::next(&node) = detail::c_slist_hook_access<T, Hook>::next(&pos);
-    detail::c_slist_hook_access<T, Hook>::next(&pos) = &node;
+    RELOCO_UNSAFE(
+        "this function's contract: callers pass pos linked into this list and a node not linked into any list") {
+      detail::c_slist_hook_access<T, Hook>::next(&node) = detail::c_slist_hook_access<T, Hook>::next(&pos);
+      detail::c_slist_hook_access<T, Hook>::next(&pos) = &node;
+    }
   }
 
   // Returns a caller-owned node, not storage of the list itself.
   RELOCO_UNSAFE("callers pass a node linked into this list") T *remove_after(T &pos) & noexcept {
-    T *node = detail::c_slist_hook_access<T, Hook>::next(&pos);
-    if (node != nullptr) {
-      detail::c_slist_hook_access<T, Hook>::next(&pos) = detail::c_slist_hook_access<T, Hook>::next(node);
-      detail::c_slist_hook_access<T, Hook>::next(node) = nullptr;
+    RELOCO_UNSAFE("this function's contract: callers pass a node linked into this list") {
+      T *node = detail::c_slist_hook_access<T, Hook>::next(&pos);
+      if (node != nullptr) {
+        detail::c_slist_hook_access<T, Hook>::next(&pos) = detail::c_slist_hook_access<T, Hook>::next(node);
+        detail::c_slist_hook_access<T, Hook>::next(node) = nullptr;
+      }
+      return node;
     }
-    return node;
   }
 
   RELOCO_UNSAFE("callers pass a node linked into this list") void remove(T &node) & noexcept {
-    if (first_ == &node) {
-      pop_front();
-      return;
-    }
-
-    T *cur = first_;
-    while (cur != nullptr) {
-      T *next = detail::c_slist_hook_access<T, Hook>::next(cur);
-      if (next == &node) {
-        detail::c_slist_hook_access<T, Hook>::next(cur) = detail::c_slist_hook_access<T, Hook>::next(&node);
-        detail::c_slist_hook_access<T, Hook>::next(&node) = nullptr;
+    RELOCO_UNSAFE("this function's contract: callers pass a node linked into this list") {
+      if (first_ == &node) {
+        pop_front();
         return;
       }
-      cur = next;
+
+      T *cur = first_;
+      while (cur != nullptr) {
+        T *next = detail::c_slist_hook_access<T, Hook>::next(cur);
+        if (next == &node) {
+          detail::c_slist_hook_access<T, Hook>::next(cur) = detail::c_slist_hook_access<T, Hook>::next(&node);
+          detail::c_slist_hook_access<T, Hook>::next(&node) = nullptr;
+          return;
+        }
+        cur = next;
+      }
     }
   }
 
@@ -258,8 +268,10 @@ public:
   /** @brief O(n) move of all nodes of @p other to just after @p pos; `n` is the length of @p other (tail unknown). */
   RELOCO_UNSAFE("callers pass pos linked into this list") void slow_splice_after(T &pos, c_slist &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_slist: splicing a list into itself");
-    if (!other.empty()) {
-      splice_after(pos, other, *other.slow_last());
+    RELOCO_UNSAFE("this function's contract: callers pass pos linked into this list") {
+      if (!other.empty()) {
+        splice_after(pos, other, *other.slow_last());
+      }
     }
   }
 

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_global.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/mpmc_queue.hpp>
@@ -38,7 +40,7 @@ struct tracked {
 };
 
 // Constant-initialized: zeroed cells are an empty queue.
-reloco::inline_mpmc_queue<int, 4> static_queue;
+const test_global<reloco::inline_mpmc_queue<int, 4>> static_queue{};
 
 } // namespace
 
@@ -101,8 +103,8 @@ TEST_F(MpmcQueueTest, WrapsAroundManyTimes) {
 
 TEST_F(MpmcQueueTest, StaticQueueIsUsableWithoutConstruction) {
   RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
-    ASSERT_TRUE(static_queue.try_push(7));
-    auto v = static_queue.try_pop();
+    ASSERT_TRUE(static_queue.get().try_push(7));
+    auto v = static_queue.get().try_pop();
     ASSERT_TRUE(v);
     EXPECT_EQ(*v, 7);
   }

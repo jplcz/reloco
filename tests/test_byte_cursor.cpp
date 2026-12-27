@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
@@ -247,8 +249,8 @@ TEST(ByteWriterTest, ReserveAndPatchLengthPrefix) {
   ASSERT_TRUE(w.try_patch<byte_order::big>(prefix, static_cast<std::uint16_t>(w.position() - 2)).has_value());
   EXPECT_EQ(w.position(), 5U);
 
-  reloco::byte_reader r(w.written());
-  auto body = r.try_split(r.try_read_be<std::uint16_t>().value()).value();
+  const test_cell<reloco::byte_reader> r(w.written());
+  auto body = r->try_split(r->try_read_be<std::uint16_t>().value()).value();
   EXPECT_EQ(body.size(), 3U);
 
   EXPECT_FALSE((w.try_patch<byte_order::big>(4, std::uint16_t{1})).has_value());

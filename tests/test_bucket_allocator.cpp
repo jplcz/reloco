@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/bucket_allocator.hpp"
 #include "reloco/detail/sanitizer.hpp"
 #include "reloco/heap_allocator.hpp"
@@ -27,9 +29,7 @@ protected:
   bucket_allocator<null_mutex, 16, 32, 64, 128> pool{alignment, heap_ref(), slab_bytes};
   allocator_ref ref;
 
-  RELOCO_UNSAFE(
-      "the allocator is a member declared before ref, so it outlives the handle; the fixture runs on one thread")
-  BucketAllocatorTest() : ref{pool.ref()} {}
+  BucketAllocatorTest() : ref{test_ref(pool)} {}
 };
 
 TEST_F(BucketAllocatorTest, IsNeitherCopyableNorMovable) {

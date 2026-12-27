@@ -4,8 +4,11 @@
 
 // net/socket.hpp: the blocking sockets, the same on every system.
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
+#include <reloco/lifetime.hpp>
 #include <reloco/net/socket.hpp>
 
 #if RELOCO_HAS_SOCKETS
@@ -28,7 +31,7 @@ template <typename T> T must(reloco::result<T> r) {
   EXPECT_TRUE(r) << (r ? "" : reloco::error_name(r.error()));
   return std::move(*r);
 }
-string_view text_of(span<const std::byte> b) { return string_view::from_bytes(b); }
+string_view text_of(span<const std::byte> b RELOCO_LIFETIMEBOUND) { return string_view::from_bytes(b); }
 
 void talk(const net::socket_address &at) {
   const auto l = must(net::tcp_listener::bind(at));
@@ -106,42 +109,46 @@ TEST(NetSocket, Datagrams) {
 }
 
 TEST(NetSocket, ManyDatagrams) {
-  for (const net::socket_address &any :
-       {net::socket_address(net::ipv4_address::loopback(), 0), net::socket_address(net::ipv6_address::loopback(), 0)}) {
-    auto maybe = net::udp_socket::bind(any);
-    if (!maybe && any.is_ipv6()) {
-      continue; // no IPv6 here
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    for (const net::socket_address &any : {net::socket_address(net::ipv4_address::loopback(), 0),
+                                           net::socket_address(net::ipv6_address::loopback(), 0)}) {
+      auto maybe = net::udp_socket::bind(any);
+      if (!maybe && any.is_ipv6()) {
+        continue; // no IPv6 here
+      }
+      const auto a = must(std::move(maybe));
+      const auto b = must(net::udp_socket::bind(any));
+      const auto to = must(b.local_address());
+      const test_cell<reloco::array<reloco::array<std::byte, 1>, 40>> text{};
+      std::vector<net::outgoing_datagram> out;
+      for (std::size_t i = 0; i < text->size(); ++i) {
+        (*text)[i][0] = static_cast<std::byte>(i);
+        out.push_back({(*text)[i].as_span(), to});
+      }
+      EXPECT_EQ(must(a.send_many({out.data(), out.size()})), 40U);
+      EXPECT_EQ(must(a.send_many({})), 0U);
+      reloco::array<reloco::array<std::byte, 4>, 50> room{};
+      std::vector<net::incoming_datagram> in(room.size());
+      std::size_t next = 0;
+      for (auto &one : room) {
+        in[next++].buffer = one.as_span();
+      }
+      EXPECT_EQ(must(b.receive_many({})), 0U);
+      EXPECT_EQ(must(b.receive_many({in.data(), 3})), 3U);
+      std::size_t n = 3;
+      while (n < 40) { // loopback delivers at once, but nothing promises it
+        n += must(b.receive_many({in.data() + n, in.size() - n}));
+      }
+      EXPECT_EQ(n, 40U);
+      for (std::size_t i = 0; i < n; ++i) {
+        ASSERT_EQ(in[i].size, 1U);
+        EXPECT_EQ(in[i].bytes()[0], static_cast<std::byte>(i));
+        EXPECT_EQ(in[i].sender, must(a.local_address()));
+      }
+      EXPECT_TRUE(b.set_nonblocking(true));
+      EXPECT_EQ(b.receive_many({in.data(), in.size()}).error(), error::try_again);
     }
-    const auto a = must(std::move(maybe));
-    const auto b = must(net::udp_socket::bind(any));
-    const auto to = must(b.local_address());
-    reloco::array<reloco::array<std::byte, 1>, 40> text{};
-    std::vector<net::outgoing_datagram> out;
-    for (std::size_t i = 0; i < text.size(); ++i) {
-      text[i][0] = static_cast<std::byte>(i);
-      out.push_back({text[i].as_span(), to});
-    }
-    EXPECT_EQ(must(a.send_many({out.data(), out.size()})), 40U);
-    EXPECT_EQ(must(a.send_many({})), 0U);
-    reloco::array<reloco::array<std::byte, 4>, 50> room{};
-    std::vector<net::incoming_datagram> in(room.size());
-    for (std::size_t i = 0; i < room.size(); ++i) {
-      in[i].buffer = room[i].as_span();
-    }
-    EXPECT_EQ(must(b.receive_many({})), 0U);
-    EXPECT_EQ(must(b.receive_many({in.data(), 3})), 3U);
-    std::size_t n = 3;
-    while (n < 40) { // loopback delivers at once, but nothing promises it
-      n += must(b.receive_many({in.data() + n, in.size() - n}));
-    }
-    EXPECT_EQ(n, 40U);
-    for (std::size_t i = 0; i < n; ++i) {
-      ASSERT_EQ(in[i].size, 1U);
-      EXPECT_EQ(in[i].bytes()[0], static_cast<std::byte>(i));
-      EXPECT_EQ(in[i].sender, must(a.local_address()));
-    }
-    EXPECT_TRUE(b.set_nonblocking(true));
-    EXPECT_EQ(b.receive_many({in.data(), in.size()}).error(), error::try_again);
   }
 }
 
@@ -156,29 +163,32 @@ TEST(NetSocket, SendManyTellsTheFirstError) {
 }
 
 TEST(NetSocket, Multicast) {
-  const net::ipv4_address group(239, 255, 77, 7);
-  const auto loopback = net::ipv4_address::loopback();
-  const auto a = must(net::udp_socket::bind_shared(net::socket_address(net::ipv4_address::any(), 0)));
-  const net::socket_address port(net::ipv4_address::any(), must(a.local_address()).port());
-  const auto b = must(net::udp_socket::bind_shared(port)); // both listen at one port
-  EXPECT_EQ(net::udp_socket::bind(port).error(), error::address_in_use);
-  ASSERT_TRUE(a.join_group(group, loopback));
-  ASSERT_TRUE(b.join_group(group, loopback));
-  const auto sender = must(net::udp_socket::bind(net::socket_address(loopback, 0)));
-  EXPECT_TRUE(sender.set_multicast_interface(loopback));
-  EXPECT_TRUE(sender.set_multicast_loop(true));
-  EXPECT_TRUE(sender.set_multicast_hops(0)); // not beyond this machine
-  EXPECT_TRUE(sender.set_broadcast(true));
-  const net::socket_address to(group, port.port());
-  EXPECT_EQ(must(sender.send_to(string_view("all").as_bytes(), to)), 3U);
-  reloco::array<std::byte, 8> buf{};
-  for (const auto *s : {&a, &b}) {
-    EXPECT_TRUE(s->set_read_timeout(reloco::duration::from_secs(5)));
-    EXPECT_EQ(must(s->receive_from(buf)).size, 3U);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const net::ipv4_address group(239, 255, 77, 7);
+    const auto loopback = net::ipv4_address::loopback();
+    const auto a = must(net::udp_socket::bind_shared(net::socket_address(net::ipv4_address::any(), 0)));
+    const net::socket_address port(net::ipv4_address::any(), must(a.local_address()).port());
+    const auto b = must(net::udp_socket::bind_shared(port)); // both listen at one port
+    EXPECT_EQ(net::udp_socket::bind(port).error(), error::address_in_use);
+    ASSERT_TRUE(a.join_group(group, loopback));
+    ASSERT_TRUE(b.join_group(group, loopback));
+    const auto sender = must(net::udp_socket::bind(net::socket_address(loopback, 0)));
+    EXPECT_TRUE(sender.set_multicast_interface(loopback));
+    EXPECT_TRUE(sender.set_multicast_loop(true));
+    EXPECT_TRUE(sender.set_multicast_hops(0)); // not beyond this machine
+    EXPECT_TRUE(sender.set_broadcast(true));
+    const net::socket_address to(group, port.port());
+    EXPECT_EQ(must(sender.send_to(string_view("all").as_bytes(), to)), 3U);
+    reloco::array<std::byte, 8> buf{};
+    for (const auto *s : {&a, &b}) {
+      EXPECT_TRUE(s->set_read_timeout(reloco::duration::from_secs(5)));
+      EXPECT_EQ(must(s->receive_from(buf)).size, 3U);
+    }
+    EXPECT_TRUE(a.leave_group(group, loopback));
+    EXPECT_FALSE(a.leave_group(group, loopback)); // not a member any more
+    EXPECT_FALSE(a.join_group(loopback));         // not a group
   }
-  EXPECT_TRUE(a.leave_group(group, loopback));
-  EXPECT_FALSE(a.leave_group(group, loopback)); // not a member any more
-  EXPECT_FALSE(a.join_group(loopback));         // not a group
 }
 
 TEST(NetSocket, MulticastIpv6) {

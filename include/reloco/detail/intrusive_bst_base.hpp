@@ -291,7 +291,9 @@ public:
   RELOCO_UNSAFE("callers pass a node linked into this tree")
   [[nodiscard]] iterator iterator_to(T &node RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::detail::intrusive_bst_base::iterator_to: node is not linked");
-    return iterator(&node, root_);
+    RELOCO_UNSAFE("this function's contract: callers pass a node linked into this tree") {
+      return iterator(&node, root_);
+    }
   }
 
   RELOCO_UNSAFE("callers pass a node linked into this tree")
@@ -318,11 +320,13 @@ public:
   RELOCO_UNSAFE("callers pass an iterator of this tree")
   iterator erase(iterator pos RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos != end(), "reloco::detail::intrusive_bst_base::erase: called with end() iterator");
-    T &node = *pos;
-    iterator next = pos;
-    ++next;
-    derived().unlink(node);
-    return iterator(next.node(), root_);
+    RELOCO_UNSAFE("this function's contract: callers pass an iterator of this tree") {
+      T &node = *pos;
+      iterator next = pos;
+      ++next;
+      derived().unlink(node);
+      return iterator(next.node(), root_);
+    }
   }
   iterator erase(iterator pos) && = delete;
 
@@ -340,12 +344,14 @@ public:
   RELOCO_UNSAFE("callers pass a range of this tree")
   iterator erase(iterator first RELOCO_LIFETIME_CAPTURE_BY_THIS,
                  iterator last RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
-    while (first != last) {
-      T &node = *first;
-      ++first;
-      derived().unlink(node);
+    RELOCO_UNSAFE("this function's contract: callers pass a range of this tree") {
+      while (first != last) {
+        T &node = *first;
+        ++first;
+        derived().unlink(node);
+      }
+      return iterator(last.node(), root_);
     }
-    return iterator(last.node(), root_);
   }
   iterator erase(iterator first, iterator last) && = delete;
 
@@ -553,12 +559,14 @@ public:
   iterator erase_and_dispose(iterator pos RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
                              Disposer disposer) & noexcept {
     RELOCO_ASSERT(pos != end(), "reloco::detail::intrusive_bst_base::erase_and_dispose: called with end() iterator");
-    T &node = *pos;
-    iterator next = pos;
-    ++next;
-    derived().unlink(node);
-    disposer(node);
-    return iterator(next.node(), root_);
+    RELOCO_UNSAFE("this function's contract: callers pass an iterator of this tree") {
+      T &node = *pos;
+      iterator next = pos;
+      ++next;
+      derived().unlink(node);
+      disposer(node);
+      return iterator(next.node(), root_);
+    }
   }
   template <typename Disposer> iterator erase_and_dispose(iterator pos, Disposer disposer) && = delete;
 
@@ -574,13 +582,15 @@ public:
   RELOCO_UNSAFE("callers pass a range of this tree")
   iterator erase_and_dispose(iterator first RELOCO_LIFETIME_CAPTURE_BY_THIS, iterator last RELOCO_LIFETIMEBOUND,
                              Disposer disposer) & noexcept {
-    while (first != last) {
-      T &node = *first;
-      ++first;
-      derived().unlink(node);
-      disposer(node);
+    RELOCO_UNSAFE("this function's contract: callers pass a range of this tree") {
+      while (first != last) {
+        T &node = *first;
+        ++first;
+        derived().unlink(node);
+        disposer(node);
+      }
+      return iterator(last.node(), root_);
     }
-    return iterator(last.node(), root_);
   }
   template <typename Disposer> iterator erase_and_dispose(iterator first, iterator last, Disposer disposer) && = delete;
 
@@ -596,8 +606,10 @@ public:
   void remove_and_dispose(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS, Disposer disposer) & noexcept {
     RELOCO_ASSERT(hook_of(node).is_linked(),
                   "reloco::detail::intrusive_bst_base::remove_and_dispose: node is not linked");
-    derived().unlink(node);
-    disposer(node);
+    RELOCO_UNSAFE("this function's contract: callers pass a node linked into this tree") {
+      derived().unlink(node);
+      disposer(node);
+    }
   }
   template <typename Disposer> void remove_and_dispose(T &&node, Disposer disposer) & noexcept = delete;
 
@@ -690,23 +702,25 @@ public:
   RELOCO_UNSAFE("callers pass a range of source")
   size_type splice(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY_THIS_AND(source),
                    iterator last) & noexcept {
-    RELOCO_ASSERT(&source != static_cast<Derived *>(this),
-                  "reloco::detail::intrusive_bst_base::splice: source is the same tree as the splice target");
-    const KeyOf keyOf{};
-    size_type moved = 0;
-    while (first != last) {
-      T &node = *first;
-      ++first;
-      if (find_ptr(keyOf(node)) != nullptr)
-        continue; // conflict: retain node in source, untouched
-      source.derived().unlink(node);
-      [[maybe_unused]] result<void> inserted = derived().try_insert(node);
-      RELOCO_ASSERT(inserted.has_value(),
-                    "reloco::detail::intrusive_bst_base::splice: spurious try_insert failure after a successful "
-                    "find_ptr-based conflict check");
-      ++moved;
+    RELOCO_UNSAFE("this function's contract: callers pass a range of source") {
+      RELOCO_ASSERT(static_cast<const intrusive_bst_base *>(&source) != this,
+                    "reloco::detail::intrusive_bst_base::splice: source is the same tree as the splice target");
+      const KeyOf keyOf{};
+      size_type moved = 0;
+      while (first != last) {
+        T &node = *first;
+        ++first;
+        if (find_ptr(keyOf(node)) != nullptr)
+          continue; // conflict: retain node in source, untouched
+        source.derived().unlink(node);
+        [[maybe_unused]] result<void> inserted = derived().try_insert(node);
+        RELOCO_ASSERT(inserted.has_value(),
+                      "reloco::detail::intrusive_bst_base::splice: spurious try_insert failure after a successful "
+                      "find_ptr-based conflict check");
+        ++moved;
+      }
+      return moved;
     }
-    return moved;
   }
   size_type splice(Derived &source, iterator first, iterator last) && = delete;
 
@@ -734,7 +748,7 @@ public:
   size_type splice_replace(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY_THIS_AND(source), iterator last,
                            Disposer disposer) & noexcept {
     RELOCO_UNSAFE("callers pass a range of source") {
-      RELOCO_ASSERT(&source != static_cast<Derived *>(this),
+      RELOCO_ASSERT(static_cast<const intrusive_bst_base *>(&source) != this,
                     "reloco::detail::intrusive_bst_base::splice_replace: source is the same tree as the splice target");
       const KeyOf keyOf{};
       size_type moved = 0;
@@ -777,25 +791,27 @@ public:
   RELOCO_UNSAFE("callers pass a range of source")
   size_type splice_discard(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY_THIS_AND(source), iterator last,
                            Disposer disposer) & noexcept {
-    RELOCO_ASSERT(&source != static_cast<Derived *>(this),
-                  "reloco::detail::intrusive_bst_base::splice_discard: source is the same tree as the splice target");
-    const KeyOf keyOf{};
-    size_type moved = 0;
-    while (first != last) {
-      T &node = *first;
-      ++first;
-      if (find_ptr(keyOf(node)) != nullptr) {
+    RELOCO_UNSAFE("this function's contract: callers pass a range of source") {
+      RELOCO_ASSERT(static_cast<const intrusive_bst_base *>(&source) != this,
+                    "reloco::detail::intrusive_bst_base::splice_discard: source is the same tree as the splice target");
+      const KeyOf keyOf{};
+      size_type moved = 0;
+      while (first != last) {
+        T &node = *first;
+        ++first;
+        if (find_ptr(keyOf(node)) != nullptr) {
+          source.derived().unlink(node);
+          disposer(node);
+          continue;
+        }
         source.derived().unlink(node);
-        disposer(node);
-        continue;
+        [[maybe_unused]] result<void> inserted = derived().try_insert(node);
+        RELOCO_ASSERT(inserted.has_value(), "reloco::detail::intrusive_bst_base::splice_discard: spurious "
+                                            "try_insert failure after a successful find_ptr-based conflict check");
+        ++moved;
       }
-      source.derived().unlink(node);
-      [[maybe_unused]] result<void> inserted = derived().try_insert(node);
-      RELOCO_ASSERT(inserted.has_value(), "reloco::detail::intrusive_bst_base::splice_discard: spurious "
-                                          "try_insert failure after a successful find_ptr-based conflict check");
-      ++moved;
+      return moved;
     }
-    return moved;
   }
   template <typename Disposer>
   size_type splice_discard(Derived &source, iterator first, iterator last, Disposer disposer) && = delete;

@@ -173,7 +173,12 @@ struct intrusive_ref_counted_tag {};
 template <typename T> struct intrusive_ptr_traits {
   static void add_ref(const T &obj) noexcept { obj.intrusive_add_ref(); }
   RELOCO_UNSAFE("callers give up a reference to obj that they own: the object may be destroyed here")
-  static void release(const T &obj) noexcept { obj.intrusive_release(); }
+  static void release(const T &obj) noexcept {
+    RELOCO_UNSAFE("this function's contract: callers give up a reference to obj that they own: the object may be "
+                  "destroyed here") {
+      obj.intrusive_release();
+    }
+  }
   static std::size_t use_count(const T &obj) noexcept { return obj.intrusive_use_count(); }
   static constexpr bool thread_safe = detail::intrusive_member_atomic<T>::value;
 };

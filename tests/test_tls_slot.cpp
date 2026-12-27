@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_global.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/scope.hpp>
 #include <reloco/thread.hpp>
@@ -149,11 +151,11 @@ reloco::result<tracked> make_reentrant() noexcept {
 
 TEST(TlsSlotTest, AccessFromInsideTheInitialiserIsBusy) {
   RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
-    static reloco::tls_slot<tracked> slot;
-    reentrant_slot = &slot;
-    ASSERT_TRUE(slot.try_with(&make_reentrant, [](const tracked &) { return 0; }).has_value());
+    static const test_global<reloco::tls_slot<tracked>> slot{};
+    reentrant_slot = &slot.get();
+    ASSERT_TRUE(slot.get().try_with(&make_reentrant, [](const tracked &) { return 0; }).has_value());
     EXPECT_EQ(reentrant_error, reloco::error::busy);
-    slot.destroy();
+    slot.get().destroy();
   }
 }
 

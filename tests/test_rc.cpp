@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
@@ -391,10 +393,10 @@ TEST(RcExtrasTest, CyclicAllocationFailure) {
 }
 
 TEST(RcExtrasTest, IntoInnerTakesTheLastOne) {
-  auto a = reloco::try_create_combined_rc<int>(8).value();
-  auto b = a;
-  EXPECT_EQ(std::move(a).into_inner().error(), reloco::error::invalid_state);
-  EXPECT_FALSE(a);
+  const test_cell a(reloco::try_create_combined_rc<int>(8).value());
+  auto b = *a;
+  EXPECT_EQ(test_moved(a).into_inner().error(), reloco::error::invalid_state);
+  EXPECT_FALSE(*a);
   const auto last = std::move(b).into_inner();
   ASSERT_TRUE(last);
   EXPECT_EQ(*last, 8);

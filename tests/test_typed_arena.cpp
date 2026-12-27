@@ -4,14 +4,15 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/lifetime.hpp>
 #include <reloco/typed_arena.hpp>
 
 #include <vector>
 
 namespace {
 
-struct base {
-  explicit base(std::vector<int> &log, int id) noexcept : log_(log), id_(id) {}
+struct RELOCO_POINTER base {
+  explicit base(std::vector<int> &log RELOCO_LIFETIMEBOUND, int id) noexcept : log_(log), id_(id) {}
   virtual ~base() { log_.push_back(id_); }
   base(const base &) = delete;
   base &operator=(const base &) = delete;
@@ -25,7 +26,7 @@ private:
   int id_;
 };
 
-struct derived final : base {
+struct RELOCO_POINTER derived final : base {
   using base::base;
   [[nodiscard]] int kind() const noexcept override { return 1; }
 };

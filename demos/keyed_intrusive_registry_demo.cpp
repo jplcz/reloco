@@ -48,13 +48,14 @@
  * itself already provides for the lookup/insert.
  */
 
+#include "print.hpp"
+
 #include <reloco/keyed_intrusive_registry.hpp>
 #include <reloco/mutex.hpp>
 #include <reloco/scope.hpp>
 #include <reloco/spin_lock.hpp>
 
 #include <array>
-#include <cstdio>
 #include <cstdlib>
 #include <vector>
 
@@ -80,13 +81,21 @@ using thread_registry = reloco::keyed_intrusive_registry<std::size_t, std::size_
 // illegal -- see the file-level doc comment.
 using cpu_registry = reloco::keyed_intrusive_registry<std::size_t, std::size_t, cpu_owner_tag, reloco::spin_lock>;
 
-void handle_requests(std::size_t worker_id, thread_registry &threads, cpu_registry &cpus) {
+// Both registries lock their tables, but the values they hand out are used outside the lock.
+struct RELOCO_SEND RELOCO_UNSAFE("each worker uses only its own keys and none erases one, so no two threads reach the "
+                                 "same value, and the tables change only under their locks") shared_registries {
+  thread_registry &threads;
+  cpu_registry &cpus;
+};
+
+void handle_requests(std::size_t worker_id, const shared_registries &shared) {
+  auto &[threads, cpus] = shared;
   std::size_t cpu_id = worker_id; // this worker's pinned simulated CPU, see file docs.
 
   for (std::size_t request = 0; request < kRequestsPerWorker; ++request) {
     auto thread_count = threads.get_or_create(worker_id, reloco::default_allocator(), std::size_t{0});
     if (!thread_count) {
-      std::fprintf(stderr, "worker %zu: thread_registry::get_or_create failed\n", worker_id);
+      demo::complain("worker ", worker_id, ": thread_registry::get_or_create failed");
       return;
     }
     thread_count.value() += 1;
@@ -96,7 +105,7 @@ void handle_requests(std::size_t worker_id, thread_registry &threads, cpu_regist
     // context ever using cpu_id, exactly like the file docs describe.
     auto cpu_count = cpus.get_or_create(cpu_id, reloco::default_allocator(), std::size_t{0});
     if (!cpu_count) {
-      std::fprintf(stderr, "worker %zu: cpu_registry::get_or_create failed\n", worker_id);
+      demo::complain("worker ", worker_id, ": cpu_registry::get_or_create failed");
       return;
     }
     cpu_count.value() += 1;
@@ -112,26 +121,25 @@ int main() {
   std::array<cpu_registry::node *, 16> cpu_buckets{};
   cpu_registry cpus(reloco::span<cpu_registry::node *>(cpu_buckets.data(), cpu_buckets.size()));
 
+  const shared_registries shared{threads, cpus};
   auto scope_result = reloco::scope([&](reloco::thread_scope &s) {
     std::vector<reloco::scoped_join_handle<void>> handles;
 
     for (std::size_t worker_id = 0; worker_id < kNumWorkers; ++worker_id) {
-      auto spawn_result =
-          s.spawn([worker_id, &threads, &cpus]() noexcept { handle_requests(worker_id, threads, cpus); });
+      auto spawn_result = s.spawn([worker_id, shared]() noexcept { handle_requests(worker_id, shared); });
 
       if (!spawn_result) {
-        std::fprintf(stderr, "failed to spawn worker %zu\n", worker_id);
+        demo::complain("failed to spawn worker ", worker_id);
         return;
       }
       handles.push_back(std::move(*spawn_result));
     }
 
-    for (auto &handle : handles)
-      std::move(handle).join();
+    handles.clear(); // a dropped handle joins its thread
   });
 
   if (!scope_result) {
-    std::fprintf(stderr, "scope() failed\n");
+    demo::complain("scope() failed");
     return EXIT_FAILURE;
   }
 
@@ -142,14 +150,14 @@ int main() {
     auto thread_count = threads.try_find(worker_id);
     auto cpu_count = cpus.try_find(worker_id);
     if (!thread_count || !cpu_count) {
-      std::fprintf(stderr, "missing stats for worker/cpu %zu\n", worker_id);
+      demo::complain("missing stats for worker/cpu ", worker_id);
       return EXIT_FAILURE;
     }
-    std::printf("thread %zu handled %zu requests, cpu %zu serviced %zu requests (expected %zu each)\n", worker_id,
-                thread_count.value(), worker_id, cpu_count.value(), kRequestsPerWorker);
+    demo::say("thread ", worker_id, " handled ", thread_count.value(), " requests, cpu ", worker_id, " serviced ",
+              cpu_count.value(), " requests (expected ", kRequestsPerWorker, " each)");
   }
 
-  std::printf("thread_registry size = %zu, cpu_registry size = %zu (expected %zu each)\n", threads.size(), cpus.size(),
-              kNumWorkers);
+  demo::say("thread_registry size = ", threads.size(), ", cpu_registry size = ", cpus.size(), " (expected ",
+            kNumWorkers, " each)");
   return EXIT_SUCCESS;
 }

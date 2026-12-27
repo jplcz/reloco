@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
@@ -133,14 +135,14 @@ TEST(VectorTest, TryAppendAndAssignFromOwnStorage) {
   ASSERT_TRUE(v);
   ASSERT_TRUE(v->try_push_back(7));
   ASSERT_TRUE(v->try_push_back(8));
-  ASSERT_TRUE(v->try_append(reloco::span<const int>(v->data(), v->size())));
+  ASSERT_TRUE(v->try_append(test_alias(reloco::span<const int>(v->data(), v->size()))));
   ASSERT_EQ(v->size(), 4u);
   EXPECT_EQ((*v)[2], 7);
   EXPECT_EQ((*v)[3], 8);
 
   RELOCO_UNSAFE("data() + 1 and 2 elements lie inside the 4 live elements; try_assign copies from its own storage "
                 "safely (the case under test)") {
-    ASSERT_TRUE(v->try_assign(reloco::span<const int>(v->data() + 1, 2)));
+    ASSERT_TRUE(v->try_assign(test_alias(reloco::span<const int>(v->data() + 1, 2))));
   }
 
   ASSERT_EQ(v->size(), 2u);
@@ -430,7 +432,7 @@ TEST(VectorTest, MoveConstructionTransfersOwnership) {
   ASSERT_TRUE(v->try_push_back(1));
   ASSERT_TRUE(v->try_push_back(2));
 
-  vector<int> moved(std::move(*v));
+  vector<int> moved(test_moved(v));
   EXPECT_EQ(moved.size(), 2u);
   EXPECT_TRUE(v->empty());      // NOLINT(bugprone-use-after-move)
   EXPECT_EQ(v->capacity(), 0u); // NOLINT(bugprone-use-after-move)
@@ -856,12 +858,12 @@ TEST(VectorRustTest, ResizeWithShrinkToAndAppend) {
   ASSERT_TRUE(v.try_shrink_to(8));
   EXPECT_GE(v.capacity(), 8u);
   EXPECT_LT(v.capacity(), 32u);
-  auto w = reloco::vector<int>::try_create().value();
-  ASSERT_TRUE(w.try_append(reloco::span<const int>({7, 8})));
-  ASSERT_TRUE(v.try_append(std::move(w)));
+  const test_cell w(reloco::vector<int>::try_create().value());
+  ASSERT_TRUE(w->try_append(reloco::span<const int>({7, 8})));
+  ASSERT_TRUE(v.try_append(test_moved(w)));
   EXPECT_EQ(v.size(), 5u);
   EXPECT_EQ(v[4], 8);
-  EXPECT_TRUE(w.empty());
+  EXPECT_TRUE(w->empty());
   ASSERT_TRUE(v.try_resize_with(1, []() noexcept { return 0; }));
   EXPECT_EQ(v.size(), 1u);
 }

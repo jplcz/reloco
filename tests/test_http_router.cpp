@@ -17,15 +17,18 @@ using reloco::string_view;
 
 /** "no", or the values that the names stood for. */
 std::string match(const char *pattern, const char *path) {
-  http::path_params params;
-  if (!http::match_path(pattern, path, params)) {
-    return "no";
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    http::path_params params;
+    if (!http::match_path(pattern, path, params)) {
+      return "no";
+    }
+    std::string out;
+    for (const http::path_param &p : params.all()) {
+      out += std::string(p.name.begin(), p.name.end()) + "=" + std::string(p.value.begin(), p.value.end()) + ";";
+    }
+    return out;
   }
-  std::string out;
-  for (const http::path_param &p : params.all()) {
-    out += std::string(p.name.begin(), p.name.end()) + "=" + std::string(p.value.begin(), p.value.end()) + ";";
-  }
-  return out;
 }
 
 TEST(HttpRouterTest, Matches) {

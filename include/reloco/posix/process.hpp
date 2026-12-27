@@ -543,11 +543,13 @@ private:
 
   RELOCO_UNSAFE("callers ensure no thread changes the environment while they use it")
   [[nodiscard]] static char **current_environment() noexcept {
+    RELOCO_UNSAFE("this function's contract: callers ensure no thread changes the environment while they use it") {
 #if defined(__APPLE__)
     return *::_NSGetEnviron();
 #else
     return ::environ;
 #endif
+    }
   }
 
   // The child's end is always 3 or higher: were it 0, 1 or 2, setting up another standard descriptor could replace it.

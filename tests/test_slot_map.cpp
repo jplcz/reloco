@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/slot_map.hpp>
 #include <reloco/unique_ptr.hpp>
@@ -74,25 +76,25 @@ TEST(SlotMapTest, RemovedKeyStaysStaleAfterSlotReuse) {
 
 TEST(SlotMapTest, RemovalKeepsOtherKeysValidAndValuesDense) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
-    reloco::slot_map<int> map;
+    const test_cell<reloco::slot_map<int>> map{};
     std::vector<reloco::slot_key> keys;
     for (int i = 0; i < 6; ++i)
-      keys.push_back(insert(map, i * 10));
-    EXPECT_TRUE(map.erase(keys[1]));
-    EXPECT_TRUE(map.erase(keys[4]));
-    EXPECT_EQ(4u, map.size());
+      keys.push_back(insert(*map, i * 10));
+    EXPECT_TRUE(map->erase(keys[1]));
+    EXPECT_TRUE(map->erase(keys[4]));
+    EXPECT_EQ(4u, map->size());
     for (int i : {0, 2, 3, 5})
-      EXPECT_EQ(i * 10, get(map, keys[static_cast<std::size_t>(i)]));
+      EXPECT_EQ(i * 10, get(*map, keys[static_cast<std::size_t>(i)]));
 
     std::multiset<int> seen;
-    for (const int v : map)
+    for (const int v : *map)
       seen.insert(v);
     EXPECT_EQ((std::multiset<int>{0, 20, 30, 50}), seen);
 
     // key_at maps every dense position back to a key that finds the same value.
-    const auto values = map.values();
-    for (std::size_t p = 0; p < map.size(); ++p)
-      EXPECT_EQ(values[p], get(map, map.key_at(p)));
+    const auto values = map->values();
+    for (std::size_t p = 0; p < map->size(); ++p)
+      EXPECT_EQ(values[p], get(*map, map->key_at(p)));
   }
 }
 

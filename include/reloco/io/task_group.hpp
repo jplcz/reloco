@@ -50,7 +50,7 @@ namespace detail {
 class first_error {
 public:
   /** @brief @return Whether @p e is the first. */
-  bool offer(error e) noexcept {
+  bool offer(error e) const noexcept {
     if (claimed_.exchange(true, std::memory_order_acq_rel)) {
       return false;
     }
@@ -66,8 +66,9 @@ public:
   }
 
 private:
-  std::atomic<bool> claimed_{false};
-  error value_{};
+  mutable std::atomic<bool> claimed_{false};
+  RELOCO_UNSAFE("written by the one that wins claimed_, and read by take() after every task has arrived")
+  mutable error value_{};
 };
 
 } // namespace detail
@@ -134,12 +135,12 @@ public:
    */
   template <typename T, bool Local>
   [[nodiscard]] result<void> spawn(reloco::task<T, Local> t RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)
-                                       RELOCO_MAY_MIGRATE_IF(handlers_cross_threads<Reactor>)) noexcept {
+                                       RELOCO_MAY_MIGRATE_IF(handlers_cross_threads<Reactor>)) const noexcept {
     pending_.fetch_add(1, std::memory_order_relaxed);
     result<void> started{};
     RELOCO_UNSAFE("the group outlives its tasks (its destructor asserts it), and reactor_ is the constructor's "
                   "lifetimebound reactor") {
-      const detail::pinned_self<task_group> self(this);
+      const detail::pinned_self<const task_group> self(this);
       started = io::spawn(*reactor_, std::move(t), [self](result<T> r) noexcept { self->arrive(r); });
     }
     if (!started) {
@@ -169,12 +170,12 @@ public:
 private:
   friend class group_join_awaiter<Reactor>;
 
-  void fail(error e) noexcept {
+  void fail(error e) const noexcept {
     (void)failure_.offer(e);
     (void)stop_.emit();
   }
 
-  template <typename T> void arrive(const result<T> &r) noexcept {
+  template <typename T> void arrive(const result<T> &r) const noexcept {
     if (!r && !(r.error() == error::operation_canceled && stopping_.load(std::memory_order_acquire))) {
       fail(r.error());
     }
@@ -186,7 +187,7 @@ private:
   }
 
   value_ptr<const Reactor> reactor_;
-  std::atomic<std::size_t> pending_{1}; // running tasks, plus one until join()
+  mutable std::atomic<std::size_t> pending_{1}; // running tasks, plus one until join()
   mutable std::atomic<bool> stopping_{false};
   std::coroutine_handle<> joiner_{};
   detail::first_error failure_{};

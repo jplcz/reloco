@@ -237,7 +237,7 @@ TEST(SpanSliceOps, CopyAndSwapSpans) {
     EXPECT_EQ(a[0], 7);
     EXPECT_EQ(sb[2], 3);
     sa.copy_from(reloco::span<const int>(b));
-    EXPECT_EQ(vec(reloco::span<int>(a)), (ints{1, 2, 3}));
+    EXPECT_EQ(vec(sa), (ints{1, 2, 3}));
 
     int shorter[] = {1, 2};
     EXPECT_EQ(sa.try_copy_from(reloco::span<const int>(shorter)).error(), reloco::error::invalid_argument);
@@ -253,9 +253,9 @@ TEST(SpanSliceOps, CopyWithin) {
     int data[] = {1, 2, 3, 4, 5};
     reloco::span<int> s(data);
     s.copy_within(0, 3, 2); // overlapping, moving right
-    EXPECT_EQ(vec(reloco::span<int>(data)), (ints{1, 2, 1, 2, 3}));
+    EXPECT_EQ(vec(s), (ints{1, 2, 1, 2, 3}));
     s.copy_within(2, 3, 0); // overlapping, moving left
-    EXPECT_EQ(vec(reloco::span<int>(data)), (ints{1, 2, 3, 2, 3}));
+    EXPECT_EQ(vec(s), (ints{1, 2, 3, 2, 3}));
     EXPECT_EQ(s.try_copy_within(3, 3, 0).error(), reloco::error::out_of_bounds);
     EXPECT_EQ(s.try_copy_within(0, 3, 3).error(), reloco::error::out_of_bounds);
     EXPECT_TRUE(s.try_copy_within(0, 0, 5).has_value());
@@ -268,7 +268,7 @@ TEST(SpanSliceOps, PartitionForEachFold) {
     reloco::span<int> s(data);
     auto even = [](int v) { return v % 2 == 0; };
     EXPECT_EQ(s.stable_partition(even), 3u);
-    EXPECT_EQ(vec(reloco::span<int>(data)), (ints{2, 4, 6, 1, 3, 5}));
+    EXPECT_EQ(vec(s), (ints{2, 4, 6, 1, 3, 5}));
     EXPECT_EQ(s.partition([](int v) { return v > 3; }), 3u);
     EXPECT_TRUE(s.first(3).all([](int v) { return v > 3; }));
 

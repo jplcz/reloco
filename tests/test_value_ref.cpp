@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/cell.hpp>
@@ -52,27 +54,27 @@ static_assert(!reloco::is_sync_v<reloco::value_ref<const reloco::cell<int>>>);
 
 TEST(ValueRef, PreservesMutableReferencedObjectIdentity) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
-    int value = 42;
-    reloco::value_ref<int> ref(value);
+    const test_cell<int> value{42};
+    reloco::value_ref<int> ref(*value);
 
-    EXPECT_EQ(ref.get(), &value);
-    EXPECT_EQ(ref.pointer().get(), &value);
+    EXPECT_EQ(ref.get(), &*value);
+    EXPECT_EQ(ref.pointer().get(), &*value);
     EXPECT_EQ(*ref, 42);
 
     *ref = 7;
-    EXPECT_EQ(value, 7);
+    EXPECT_EQ(*value, 7);
   }
 }
 
 TEST(ValueRef, ProvidesMutableMemberAccess) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
-    derived_value value{{11}};
-    reloco::value_ref<base_value> ref(value);
+    const test_cell<derived_value> value([] { return derived_value{{11}}; });
+    reloco::value_ref<base_value> ref(*value);
 
-    EXPECT_EQ(ref.get(), static_cast<base_value *>(&value));
+    EXPECT_EQ(ref.get(), static_cast<base_value *>(&*value));
     EXPECT_EQ(ref->value, 11);
     ref->value = 13;
-    EXPECT_EQ(value.value, 13);
+    EXPECT_EQ(value->value, 13);
   }
 }
 
@@ -104,15 +106,15 @@ TEST(ValuePtr, SupportsNullableBorrowedPointers) {
     EXPECT_FALSE(ptr);
     EXPECT_EQ(ptr.get(), nullptr);
 
-    int value = 42;
-    ptr = reloco::value_ptr<int>(&value);
+    const test_cell<int> value{42};
+    ptr = reloco::value_ptr<int>(&*value);
 
     ASSERT_TRUE(ptr);
-    EXPECT_EQ(ptr.get(), &value);
+    EXPECT_EQ(ptr.get(), &*value);
     EXPECT_EQ(*ptr, 42);
 
     *ptr = 7;
-    EXPECT_EQ(value, 7);
+    EXPECT_EQ(*value, 7);
   }
 }
 

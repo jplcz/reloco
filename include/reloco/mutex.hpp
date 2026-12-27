@@ -218,7 +218,7 @@ public:
   [[nodiscard]] RELOCO_API bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true);
 
   // Native handle of the OS primitive, for interop with platform APIs.
-  [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
+  [[nodiscard]] native_handle_type native_handle() const & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
   mutable pthread_mutex_t handle_ = {};
@@ -247,7 +247,7 @@ public:
   [[nodiscard]] RELOCO_API bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true);
 
   // Native handle of the OS primitive, for interop with platform APIs.
-  [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
+  [[nodiscard]] native_handle_type native_handle() const & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
   mutable pthread_mutex_t handle_ = {};
@@ -280,7 +280,7 @@ public:
   [[nodiscard]] RELOCO_API bool try_lock_shared() const & noexcept RELOCO_TRY_ACQUIRE_SHARED(true);
 
   // Native handle of the OS primitive, for interop with platform APIs.
-  [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
+  [[nodiscard]] native_handle_type native_handle() const & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
   mutable pthread_rwlock_t handle_ = PTHREAD_RWLOCK_INITIALIZER;
@@ -445,7 +445,7 @@ public:
 
   [[nodiscard]] bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
 
-  [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
+  [[nodiscard]] native_handle_type native_handle() const & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
   mutable std::mutex handle_;
@@ -469,7 +469,7 @@ public:
 
   [[nodiscard]] bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
 
-  [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
+  [[nodiscard]] native_handle_type native_handle() const & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
   mutable std::recursive_mutex handle_;
@@ -503,7 +503,7 @@ public:
     return handle_.try_lock_shared();
   }
 
-  [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
+  [[nodiscard]] native_handle_type native_handle() const & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
   mutable std::shared_mutex handle_;

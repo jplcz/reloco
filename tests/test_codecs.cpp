@@ -5,6 +5,8 @@
 // Checksums (adler32, xxh32), text encodings (base64, hex) and decompressors (inflate, lz4), against published
 // vectors and streams made by zlib/Python and liblz4. tests/test_codec_interop.cpp compares with the libraries live.
 
+#include "test_global.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/adler32.hpp>
@@ -306,7 +308,7 @@ TEST_F(InflateTest, ShortOutput) {
 
 class Lz4Test : public ::testing::Test {
 protected:
-  static inline reloco::lz4_compress_state state{};
+  static inline const test_global<reloco::lz4_compress_state> state{};
   std::vector<std::byte> out = std::vector<std::byte>(4096);
 };
 
@@ -403,7 +405,7 @@ TEST_F(Lz4Test, CompressRoundTrips) {
             t % 3 == 0 ? static_cast<char>(rng()) : std::string("abcab")[rng() % (1U + static_cast<unsigned>(t) % 5U)];
       }
       std::vector<std::byte> packed(reloco::lz4_compress_bound(data.size()));
-      auto n = reloco::lz4_compress_block(bytes_of(data), writable(packed), state);
+      auto n = reloco::lz4_compress_block(bytes_of(data), writable(packed), state.get());
       ASSERT_TRUE(n);
       std::vector<std::byte> back(data.size());
       const reloco::span<const std::byte> block(packed.data(), n.value());
@@ -416,7 +418,7 @@ TEST_F(Lz4Test, CompressRoundTrips) {
       options.block_checksum = t % 2 == 0;
       options.content_size = t % 3 != 0;
       std::vector<std::byte> frame(reloco::lz4_compress_frame_bound(data.size(), options));
-      auto f = reloco::lz4_compress_frame(bytes_of(data), writable(frame), state, options);
+      auto f = reloco::lz4_compress_frame(bytes_of(data), writable(frame), state.get(), options);
       ASSERT_TRUE(f);
       const reloco::span<const std::byte> whole(frame.data(), f.value());
       auto g = reloco::lz4_decompress_frame(whole, writable(back));
@@ -431,11 +433,12 @@ TEST_F(Lz4Test, CompressionShrinksRedundantData) {
   RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
     const std::string data(10000, 'z');
     std::vector<std::byte> packed(reloco::lz4_compress_bound(data.size()));
-    auto n = reloco::lz4_compress_block(bytes_of(data), writable(packed), state);
+    auto n = reloco::lz4_compress_block(bytes_of(data), writable(packed), state.get());
     ASSERT_TRUE(n);
     EXPECT_LT(n.value(), 100U);
     std::vector<std::byte> tiny(4);
-    EXPECT_EQ(reloco::lz4_compress_block(bytes_of(data), writable(tiny), state).error(), error::capacity_exceeded);
+    EXPECT_EQ(reloco::lz4_compress_block(bytes_of(data), writable(tiny), state.get()).error(),
+              error::capacity_exceeded);
   }
 }
 

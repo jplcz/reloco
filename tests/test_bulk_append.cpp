@@ -4,6 +4,8 @@
 
 // Bulk appends copy in one pass and, when a copy fails part way, leave the container as it was.
 
+#include "test_global.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/span.hpp>
@@ -15,8 +17,11 @@ namespace {
 // A value whose copy fails for a negative number; `live` counts the values that exist.
 struct flaky {
   static int &live() noexcept {
-    static int n = 0;
-    return n;
+    RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test "
+                  "made, within their bounds") {
+      static const test_global<int> n{0};
+      return n.get();
+    }
   }
   int v = 0;
   flaky() noexcept { ++live(); }

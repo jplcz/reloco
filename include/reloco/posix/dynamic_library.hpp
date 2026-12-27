@@ -83,15 +83,19 @@ public:
       return reloco::unexpected(error::invalid_argument);
     }
     const int flags = (options.lazy ? RTLD_LAZY : RTLD_NOW) | (options.global ? RTLD_GLOBAL : RTLD_LOCAL);
-    void *const handle = ::dlopen(path.unsafe_c_str(), flags);
-    if (handle == nullptr) {
-      const char *const text = ::dlerror();
-      if (why && text != nullptr) {
-        (void)why->try_assign(string_view(text, std::strlen(text)));
+    RELOCO_UNSAFE(
+        "path is a C string (checked above), and the caller trusts the library; dlerror's text is null or a C "
+        "string, copied before the next dl call; the new object is the handle's one owner") {
+      void *const handle = ::dlopen(path.unsafe_c_str(), flags);
+      if (handle == nullptr) {
+        const char *const text = ::dlerror();
+        if (why && text != nullptr) {
+          (void)why->try_assign(string_view(text, std::strlen(text)));
+        }
+        return reloco::unexpected(error::not_found);
       }
-      return reloco::unexpected(error::not_found);
+      return dynamic_library(handle);
     }
-    return dynamic_library(handle);
   }
 
   dynamic_library(dynamic_library &&other) noexcept : handle_(std::exchange(other.handle_, nullptr)) {}
@@ -110,15 +114,19 @@ public:
   template <typename Signature>
   RELOCO_UNSAFE("callers know that name is a function of type Signature, and safe to call with any arguments")
   [[nodiscard]] result<library_symbol<Signature>> symbol(const string &name) const & noexcept RELOCO_LIFETIMEBOUND {
-    static_assert(std::is_function_v<Signature>, "dynamic_library::symbol takes a function type: use object for data");
-    const auto address = find(name);
-    if (!address) {
-      return reloco::unexpected(address.error());
+    RELOCO_UNSAFE("this function's contract: callers know that name is a function of type Signature, and safe to call "
+                  "with any arguments") {
+      static_assert(std::is_function_v<Signature>,
+                    "dynamic_library::symbol takes a function type: use object for data");
+      const auto address = find(name);
+      if (!address) {
+        return reloco::unexpected(address.error());
+      }
+      Signature *function = nullptr;
+      static_assert(sizeof(function) == sizeof(void *));
+      std::memcpy(&function, &*address, sizeof(function)); // POSIX: a function's address fits a void *
+      return library_symbol<Signature>(function, *this);
     }
-    Signature *function = nullptr;
-    static_assert(sizeof(function) == sizeof(void *));
-    std::memcpy(&function, &*address, sizeof(function)); // POSIX: a function's address fits a void *
-    return library_symbol<Signature>(function, *this);
   }
   template <typename Signature> result<library_symbol<Signature>> symbol(const string &name) const && = delete;
 
@@ -126,12 +134,15 @@ public:
   template <typename T>
   RELOCO_UNSAFE("callers know that name is a T, which nothing changes while the reference is used")
   [[nodiscard]] result<const T &> object(const string &name) const & noexcept RELOCO_LIFETIMEBOUND {
-    static_assert(std::is_object_v<T>, "dynamic_library::object takes an object type: use symbol for functions");
-    const auto address = find(name);
-    if (!address) {
-      return reloco::unexpected(address.error());
+    RELOCO_UNSAFE(
+        "this function's contract: callers know that name is a T, which nothing changes while the reference is used") {
+      static_assert(std::is_object_v<T>, "dynamic_library::object takes an object type: use symbol for functions");
+      const auto address = find(name);
+      if (!address) {
+        return reloco::unexpected(address.error());
+      }
+      return *static_cast<const T *>(*address);
     }
-    return *static_cast<const T *>(*address);
   }
   template <typename T> result<const T &> object(const string &name) const && = delete;
 

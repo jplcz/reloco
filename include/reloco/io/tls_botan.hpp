@@ -152,12 +152,10 @@ public:
   void tls_session_established(const Botan::TLS::Session_Summary &session) override {
     tls13 = session.version() == Botan::TLS::Protocol_Version::TLS_V13;
   }
-  void
-  tls_verify_cert_chain(const std::vector<Botan::X509_Certificate> &chain RELOCO_LIFETIME_CAPTURE_BY_THIS,
-                        const std::vector<std::optional<Botan::OCSP::Response>> &ocsp RELOCO_LIFETIME_CAPTURE_BY_THIS,
-                        const std::vector<Botan::Certificate_Store *> &trusted RELOCO_LIFETIME_CAPTURE_BY_THIS,
-                        Botan::Usage_Type usage, std::string_view host RELOCO_LIFETIME_CAPTURE_BY_THIS,
-                        const Botan::TLS::Policy &rules RELOCO_LIFETIME_CAPTURE_BY_THIS) override {
+  void tls_verify_cert_chain(const std::vector<Botan::X509_Certificate> &chain,
+                             const std::vector<std::optional<Botan::OCSP::Response>> &ocsp,
+                             const std::vector<Botan::Certificate_Store *> &trusted, Botan::Usage_Type usage,
+                             std::string_view host, const Botan::TLS::Policy &rules) override {
     distrusted = true; // unless the next line returns
     Botan::TLS::Callbacks::tls_verify_cert_chain(chain, ocsp, trusted, usage, host, rules);
     distrusted = false;

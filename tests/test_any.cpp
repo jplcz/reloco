@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/any.hpp>
@@ -154,7 +156,7 @@ TEST(AnyTest, MoveConstructionTransfersOwnershipAndEmptiesSource) {
                 "test made") {
     auto a = reloco::any::try_create(big_value(7));
     ASSERT_TRUE(a);
-    reloco::any moved(std::move(*a));
+    reloco::any moved(test_moved(a));
     EXPECT_TRUE(moved);
     EXPECT_EQ(moved.get<big_value>().data[0], 7);
     EXPECT_FALSE(*a);
@@ -168,7 +170,7 @@ TEST(AnyTest, MoveAssignmentDestroysPreviousAndTransfersOwnership) {
     auto second = reloco::any::try_create(big_value(2));
     ASSERT_TRUE(first);
     ASSERT_TRUE(second);
-    *first = std::move(*second);
+    *first = test_moved(second);
     EXPECT_EQ(first->get<big_value>().data[0], 2);
     EXPECT_FALSE(*second);
   }

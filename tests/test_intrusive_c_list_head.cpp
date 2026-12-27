@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/intrusive_c_list_head.hpp"
 #include <gtest/gtest.h>
 #include <vector>
@@ -117,27 +119,27 @@ TEST(CLinuxListTest, Iteration) {
 TEST(CLinuxListTest, RemoveArbitraryNode) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
     test_linux_list list;
-    test_node n1(1);
-    test_node n2(2);
+    const test_cell<test_node> n1(1);
+    const test_cell<test_node> n2(2);
     test_node n3(3);
 
-    list.push_back(n1);
-    list.push_back(n2);
+    list.push_back(*n1);
+    list.push_back(*n2);
     list.push_back(n3);
 
     // Remove middle
-    list.remove(n2);
-    EXPECT_EQ(list.front(), &n1);
+    list.remove(*n2);
+    EXPECT_EQ(list.front(), &*n1);
     EXPECT_EQ(list.back(), &n3);
 
     // Ensure n1 connects directly to n3
     auto it = list.begin();
-    EXPECT_EQ(&*it, &n1);
+    EXPECT_EQ(&*it, &*n1);
     ++it;
     EXPECT_EQ(&*it, &n3);
 
     // Remove head
-    list.remove(n1);
+    list.remove(*n1);
     EXPECT_EQ(list.front(), &n3);
     EXPECT_EQ(list.back(), &n3);
   }
@@ -185,44 +187,44 @@ TEST(CListHeadTest, SpliceRangesAndWholeLists) {
   RELOCO_UNSAFE("test code: pointers point at live objects the test made; unsafe APIs are called under their "
                 "documented contracts, on objects the test owns") {
     using values = std::vector<int>;
-    test_linux_list dst;
+    const test_cell<test_linux_list> dst{};
     test_linux_list src;
-    test_node d1(1), d2(2), s1(10), s2(20), s3(30), s4(40);
-    dst.push_back(d1);
-    dst.push_back(d2);
-    for (test_node *n : {&s1, &s2, &s3, &s4}) {
+    const test_cell<test_node> d1(1), d2(2), s1(10), s2(20), s3(30), s4(40);
+    dst->push_back(*d1);
+    dst->push_back(*d2);
+    for (test_node *n : {&*s1, &*s2, &*s3, &*s4}) {
       src.push_back(*n);
     }
 
-    dst.splice_after(d1, src, s2, s3);
-    EXPECT_EQ(splice_values(dst), (values{1, 20, 30, 2}));
+    dst->splice_after(*d1, src, *s2, *s3);
+    EXPECT_EQ(splice_values(*dst), (values{1, 20, 30, 2}));
     EXPECT_EQ(splice_values(src), (values{10, 40}));
 
-    dst.splice_before(d1, src, s1, s1);
-    dst.splice_back(src, s4, s4);
+    dst->splice_before(*d1, src, *s1, *s1);
+    dst->splice_back(src, *s4, *s4);
     EXPECT_TRUE(src.empty());
-    EXPECT_EQ(splice_values(dst), (values{10, 1, 20, 30, 2, 40}));
-    EXPECT_EQ(dst.back(), &s4);
+    EXPECT_EQ(splice_values(*dst), (values{10, 1, 20, 30, 2, 40}));
+    EXPECT_EQ(dst->back(), &*s4);
 
     // Move a range within the same list.
-    dst.splice_front(dst, s3, d2);
-    EXPECT_EQ(splice_values(dst), (values{30, 2, 10, 1, 20, 40}));
+    dst->splice_front(*dst, *s3, *d2);
+    EXPECT_EQ(splice_values(*dst), (values{30, 2, 10, 1, 20, 40}));
 
-    test_node o1(100), o2(200);
-    src.push_back(o1);
-    src.push_back(o2);
-    dst.splice_before(s4, src);
+    const test_cell<test_node> o1(100), o2(200);
+    src.push_back(*o1);
+    src.push_back(*o2);
+    dst->splice_before(*s4, src);
     EXPECT_TRUE(src.empty());
-    EXPECT_EQ(splice_values(dst), (values{30, 2, 10, 1, 20, 100, 200, 40}));
+    EXPECT_EQ(splice_values(*dst), (values{30, 2, 10, 1, 20, 100, 200, 40}));
     test_node a1(300), a2(400), a3(500);
     src.push_back(a1);
-    dst.splice_after(o1, src);
+    dst->splice_after(*o1, src);
     src.push_back(a2);
-    dst.splice_front(src);
+    dst->splice_front(src);
     src.push_back(a3);
-    dst.splice_back(src);
+    dst->splice_back(src);
     EXPECT_TRUE(src.empty());
-    EXPECT_EQ(splice_values(dst), (values{400, 30, 2, 10, 1, 20, 100, 300, 200, 40, 500}));
+    EXPECT_EQ(splice_values(*dst), (values{400, 30, 2, 10, 1, 20, 100, 300, 200, 40, 500}));
   }
 }
 

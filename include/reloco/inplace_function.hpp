@@ -193,10 +193,11 @@ public:
    * @brief Unsafe tier: Bypasses the empty check for hot paths.
    */
   RELOCO_UNSAFE("callers ensure it is not empty")
-  RELOCO_UNSAFE("callers ensure it is not empty")
   R unsafe_invoke(Args... args) noexcept {
     RELOCO_DEBUG_ASSERT(vptr_ != nullptr, "inplace_function: unsafe_invoke while empty");
-    return vptr_->invoke(storage_, std::forward<Args>(args)...);
+    RELOCO_UNSAFE("the caller ensures it is not empty, so vptr_ is the table of the callable in storage_") {
+      return vptr_->invoke(storage_, std::forward<Args>(args)...);
+    }
   }
 
   RELOCO_REINITIALIZES void reset() noexcept {

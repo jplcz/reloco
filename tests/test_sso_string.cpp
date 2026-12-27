@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
@@ -236,7 +238,7 @@ TEST(SsoStringTest, MoveConstructionFromInlineCopiesBuffer) {
   auto s = sso_string::try_create(string_view("move-me"));
   ASSERT_TRUE(s);
   ASSERT_TRUE(s->is_inline());
-  sso_string moved(std::move(*s));
+  sso_string moved(test_moved(s));
   EXPECT_TRUE(moved.is_inline());
   EXPECT_EQ(moved.view(), "move-me");
   EXPECT_TRUE(s->empty());
@@ -247,10 +249,10 @@ TEST(SsoStringTest, MoveConstructionFromHeapStealsPointer) {
   auto s = sso_string::try_create(string_view(kLongText));
   ASSERT_TRUE(s);
   ASSERT_FALSE(s->is_inline());
-  const auto *original_data = s->data();
-  sso_string moved(std::move(*s));
+  const auto original_data = reinterpret_cast<std::uintptr_t>(s->data());
+  sso_string moved(test_moved(s));
   EXPECT_FALSE(moved.is_inline());
-  EXPECT_EQ(moved.data(), original_data);
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(moved.data()), original_data);
   EXPECT_EQ(moved.view(), kLongText);
   EXPECT_TRUE(s->empty());
   EXPECT_TRUE(s->is_inline());
@@ -261,7 +263,7 @@ TEST(SsoStringTest, MoveAssignmentReleasesPreviousStorage) {
   auto b = sso_string::try_create(string_view("second"));
   ASSERT_TRUE(a);
   ASSERT_TRUE(b);
-  *a = std::move(*b);
+  *a = test_moved(b);
   EXPECT_EQ(a->view(), "second");
   EXPECT_TRUE(b->empty());
 }
@@ -301,17 +303,17 @@ TEST(SsoStringTest, SelfAppendWithoutGrowthIsSafe) {
   auto s = sso_string::try_create(string_view("ab"));
   ASSERT_TRUE(s);
   ASSERT_TRUE(s->try_reserve(16));
-  ASSERT_TRUE(s->try_append(s->view()));
+  ASSERT_TRUE(s->try_append(test_alias(s->view())));
   EXPECT_EQ(s->view(), "abab");
 }
 
 TEST(SsoStringTest, SelfAppendForcingGrowthIsSafe) {
   auto s = sso_string::try_create(string_view("xy"));
   ASSERT_TRUE(s);
-  ASSERT_TRUE(s->try_append(s->view()));
+  ASSERT_TRUE(s->try_append(test_alias(s->view())));
   EXPECT_EQ(s->view(), "xyxy");
-  ASSERT_TRUE(s->try_append(s->view()));
-  ASSERT_TRUE(s->try_append(s->view()));
+  ASSERT_TRUE(s->try_append(test_alias(s->view())));
+  ASSERT_TRUE(s->try_append(test_alias(s->view())));
   EXPECT_FALSE(s->is_inline());
   EXPECT_EQ(s->size(), 16u);
 }
@@ -319,21 +321,21 @@ TEST(SsoStringTest, SelfAppendForcingGrowthIsSafe) {
 TEST(SsoStringTest, SelfAssignWithOverlappingSubstringIsSafe) {
   auto s = sso_string::try_create(string_view("abcdef"));
   ASSERT_TRUE(s);
-  ASSERT_TRUE(s->try_assign(s->view().substr(2)));
+  ASSERT_TRUE(s->try_assign(test_alias(s->view().substr(2))));
   EXPECT_EQ(s->view(), "cdef");
 }
 
 TEST(SsoStringTest, SelfInsertOfWholeStringIsSafe) {
   auto s = sso_string::try_create(string_view("abcdef"));
   ASSERT_TRUE(s);
-  ASSERT_TRUE(s->try_insert(2, s->view()));
+  ASSERT_TRUE(s->try_insert(2, test_alias(s->view())));
   EXPECT_EQ(s->view(), "ababcdefcdef");
 }
 
 TEST(SsoStringTest, SelfInsertOfOverlappingSubstringIsSafe) {
   auto s = sso_string::try_create(string_view("hello world"));
   ASSERT_TRUE(s);
-  ASSERT_TRUE(s->try_insert(0, s->view().substr(6)));
+  ASSERT_TRUE(s->try_insert(0, test_alias(s->view().substr(6))));
   EXPECT_EQ(s->view(), "worldhello world");
 }
 

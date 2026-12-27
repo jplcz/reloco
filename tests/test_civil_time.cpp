@@ -18,7 +18,12 @@ using reloco::error;
 using reloco::result;
 using reloco::string_view;
 
-std::string str(string_view s) { return std::string(s.begin(), s.end()); }
+std::string str(string_view s) {
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    return std::string(s.begin(), s.end());
+  }
+}
 
 /** The value of @p r, which has one. */
 template <typename T> T get(result<T> r) {

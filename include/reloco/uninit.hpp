@@ -59,7 +59,9 @@ public:
    */
   RELOCO_UNSAFE("callers ensure the memory holds an initialized T")
   [[nodiscard]] T *assume_init() & noexcept RELOCO_LIFETIMEBOUND {
-    return std::launder(reinterpret_cast<T *>(&m_storage));
+    RELOCO_UNSAFE("this function's contract: callers ensure the memory holds an initialized T") {
+      return std::launder(reinterpret_cast<T *>(&m_storage));
+    }
   }
 
   /**
@@ -68,7 +70,11 @@ public:
    * @post The memory is uninitialized ('consumed').
    */
   RELOCO_UNSAFE("callers ensure the slot is initialized")
-  void destroy() & noexcept { std::launder(reinterpret_cast<T *>(&m_storage))->~T(); }
+  void destroy() & noexcept {
+    RELOCO_UNSAFE("this function's contract: callers ensure the slot is initialized") {
+      std::launder(reinterpret_cast<T *>(&m_storage))->~T();
+    }
+  }
 
   /**
    * @brief Safe read-only access to the initialized memory.
@@ -76,7 +82,9 @@ public:
    */
   RELOCO_UNSAFE("callers ensure the slot is initialized")
   [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
-    return *std::launder(reinterpret_cast<const T *>(&m_storage));
+    RELOCO_UNSAFE("this function's contract: callers ensure the slot is initialized") {
+      return *std::launder(reinterpret_cast<const T *>(&m_storage));
+    }
   }
 
   RELOCO_UNSAFE("callers ensure the slot is initialized") [[nodiscard]] const T &get() const && = delete;
@@ -87,7 +95,9 @@ public:
    */
   RELOCO_UNSAFE("callers ensure the slot is initialized")
   [[nodiscard]] T &get_mut() & noexcept RELOCO_LIFETIMEBOUND {
-    return *std::launder(reinterpret_cast<T *>(&m_storage));
+    RELOCO_UNSAFE("this function's contract: callers ensure the slot is initialized") {
+      return *std::launder(reinterpret_cast<T *>(&m_storage));
+    }
   }
 
   /**

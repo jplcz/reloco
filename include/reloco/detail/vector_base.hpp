@@ -1644,7 +1644,10 @@ public:
           "the alignment asked for), and inline and outline buffers are declared or asserted with it")
           T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(this->data_ != nullptr, "vector data is null");
-    return static_cast<T *>(this->data_);
+    RELOCO_UNSAFE(
+        "this function's contract: callers ensure it is not empty and do not keep the pointer past the next change") {
+      return static_cast<T *>(this->data_);
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
@@ -2092,7 +2095,9 @@ public:
       tail -= this->cap_;
 
     if constexpr (!std::is_trivially_destructible_v<T>) {
-      (static_cast<T *>(this->data_) + tail)->~T();
+      RELOCO_UNSAFE("the deque is not empty, checked above: the element at tail is live, and no longer counted after") {
+        (static_cast<T *>(this->data_) + tail)->~T();
+      }
     }
 
     --this->len_;

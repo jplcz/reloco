@@ -730,20 +730,23 @@ TEST(IteratorTest, FindMapTryCollectAndExtend) {
 }
 
 TEST(IteratorRustTest, PositionPartitionReduceMinMaxBy) {
-  std::vector<int> v{3, 1, 4, 1, 5};
-  EXPECT_EQ(reloco::iter(v).position([](const int &x) { return x == 4; }), optional<std::size_t>(2));
-  EXPECT_FALSE(reloco::iter(v).position([](const int &x) { return x == 9; }).has_value());
-  auto parts = reloco::iter(v).cloned().partition<reloco::vector<int>>([](const int &x) { return x % 2 == 1; });
-  ASSERT_TRUE(parts);
-  EXPECT_EQ(parts->first.size(), 4u);
-  EXPECT_EQ(parts->second.size(), 1u);
-  EXPECT_EQ(*reloco::iter(v).reduce([](int a, int b) { return a + b; }), 14);
-  std::vector<int> none;
-  EXPECT_FALSE(reloco::iter(none).reduce([](int a, int b) { return a + b; }).has_value());
-  const auto less = [](const int &a, const int &b) { return a < b; };
-  EXPECT_EQ(reloco::iter(v).max_by(less)->get(), 5);
-  auto first_min = reloco::iter(v).min_by(less);
-  EXPECT_EQ(&first_min->get(), &v[1]); // ties keep the first
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    std::vector<int> v{3, 1, 4, 1, 5};
+    EXPECT_EQ(reloco::iter(v).position([](const int &x) { return x == 4; }), optional<std::size_t>(2));
+    EXPECT_FALSE(reloco::iter(v).position([](const int &x) { return x == 9; }).has_value());
+    auto parts = reloco::iter(v).cloned().partition<reloco::vector<int>>([](const int &x) { return x % 2 == 1; });
+    ASSERT_TRUE(parts);
+    EXPECT_EQ(parts->first.size(), 4u);
+    EXPECT_EQ(parts->second.size(), 1u);
+    EXPECT_EQ(*reloco::iter(v).reduce([](int a, int b) { return a + b; }), 14);
+    std::vector<int> none;
+    EXPECT_FALSE(reloco::iter(none).reduce([](int a, int b) { return a + b; }).has_value());
+    const auto less = [](const int &a, const int &b) { return a < b; };
+    EXPECT_EQ(reloco::iter(v).max_by(less)->get(), 5);
+    auto first_min = reloco::iter(v).min_by(less);
+    EXPECT_EQ(&first_min->get(), &v[1]); // ties keep the first
+  }
 }
 
 TEST(IteratorRustTest, ScanInspectByRefTryRfold) {

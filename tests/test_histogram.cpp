@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "scoped_threads.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/histogram.hpp>
 
@@ -41,57 +43,66 @@ TEST(HistogramTest, SmallValuesAreExact) {
 
 // The buckets cover every value once, in order, and are as narrow as promised.
 TEST(HistogramTest, BucketsHaveNoGaps) {
-  const auto h = std::make_unique<histogram<3>>();
-  std::vector<std::uint64_t> edges{0, 1, 2, 3, 4, 5, 6, 7, most};
-  for (unsigned b = 1; b < 64; ++b) {
-    for (std::uint64_t i = 0; i < 8; ++i) {
-      const std::uint64_t base = std::uint64_t{1} << b;
-      edges.push_back(b < 3 ? base : base + i * (base >> 3U));
-      edges.push_back(edges.back() - 1);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const auto h = std::make_unique<histogram<3>>();
+    std::vector<std::uint64_t> edges{0, 1, 2, 3, 4, 5, 6, 7, most};
+    for (unsigned b = 1; b < 64; ++b) {
+      for (std::uint64_t i = 0; i < 8; ++i) {
+        const std::uint64_t base = std::uint64_t{1} << b;
+        edges.push_back(b < 3 ? base : base + i * (base >> 3U));
+        edges.push_back(edges.back() - 1);
+      }
     }
+    for (const std::uint64_t v : edges) {
+      h->record(v);
+    }
+    std::uint64_t next = 0;
+    std::uint64_t last = 0;
+    h->for_each_bucket([&](histogram<3>::bucket b) noexcept {
+      EXPECT_EQ(b.low, next);
+      EXPECT_LE(b.high - b.low, b.low / 8);
+      next = b.high + 1;
+      last = b.high;
+    });
+    EXPECT_EQ(last, most);
   }
-  for (const std::uint64_t v : edges) {
-    h->record(v);
-  }
-  std::uint64_t next = 0;
-  std::uint64_t last = 0;
-  h->for_each_bucket([&](histogram<3>::bucket b) noexcept {
-    EXPECT_EQ(b.low, next);
-    EXPECT_LE(b.high - b.low, b.low / 8);
-    next = b.high + 1;
-    last = b.high;
-  });
-  EXPECT_EQ(last, most);
 }
 
 TEST(HistogramTest, QuantilesAreCloseAndNeverLow) {
-  const auto h = std::make_unique<histogram<>>();
-  std::mt19937_64 random(7);
-  std::vector<std::uint64_t> values(10000);
-  for (auto &v : values) {
-    v = random() >> (random() % 64);
-    h->record(v);
-  }
-  std::sort(values.begin(), values.end());
-  for (const std::uint32_t q : {0U, 1U, 250U, 500U, 900U, 990U, 999U, 1000U}) {
-    const std::size_t rank = q == 0 ? 0 : (values.size() * q + 999) / 1000 - 1;
-    const std::uint64_t exact = values[rank];
-    const std::uint64_t got = *h->quantile(q, 1000);
-    EXPECT_GE(got, exact) << q;
-    EXPECT_LE(got - exact, exact / 32) << q;
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const auto h = std::make_unique<histogram<>>();
+    std::mt19937_64 random(7);
+    std::vector<std::uint64_t> values(10000);
+    for (auto &v : values) {
+      v = random() >> (random() % 64);
+      h->record(v);
+    }
+    std::sort(values.begin(), values.end());
+    for (const std::uint32_t q : {0U, 1U, 250U, 500U, 900U, 990U, 999U, 1000U}) {
+      const std::size_t rank = q == 0 ? 0 : (values.size() * q + 999) / 1000 - 1;
+      const std::uint64_t exact = values[rank];
+      const std::uint64_t got = *h->quantile(q, 1000);
+      EXPECT_GE(got, exact) << q;
+      EXPECT_LE(got - exact, exact / 32) << q;
+    }
   }
 }
 
 TEST(HistogramTest, LargeValuesAndTimes) {
-  const histogram<4, 12, std::uint32_t> h;
-  static_assert(histogram<4, 12>::bucket_count == 9U * 16U && histogram<>::bucket_count == 1920U);
-  h.record(5000);
-  EXPECT_EQ(*h.quantile(1, 1), 4095U);
-  const auto t = std::make_unique<histogram<>>();
-  t->record(duration::from_micros(1));
-  EXPECT_LE(*t->quantile(1, 1) - 1000U, 1000U / 32U);
-  t->record(duration::max());
-  EXPECT_EQ(*t->quantile(1, 1), most);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const histogram<4, 12, std::uint32_t> h;
+    static_assert(histogram<4, 12>::bucket_count == 9U * 16U && histogram<>::bucket_count == 1920U);
+    h.record(5000);
+    EXPECT_EQ(*h.quantile(1, 1), 4095U);
+    const auto t = std::make_unique<histogram<>>();
+    t->record(duration::from_micros(1));
+    EXPECT_LE(*t->quantile(1, 1) - 1000U, 1000U / 32U);
+    t->record(duration::max());
+    EXPECT_EQ(*t->quantile(1, 1), most);
+  }
 }
 
 TEST(HistogramTest, MergeDrainClear) {
@@ -110,24 +121,25 @@ TEST(HistogramTest, MergeDrainClear) {
 }
 
 TEST(HistogramTest, ThreadsLoseNothing) {
-  const auto h = std::make_unique<histogram<>>();
-  const auto total = std::make_unique<histogram<>>();
-  std::vector<std::thread> threads;
-  for (std::uint64_t t = 0; t < 4; ++t) {
-    threads.emplace_back([&h, t] {
-      for (std::uint64_t i = 0; i < 20000; ++i) {
-        h->record(i * (t + 1));
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const auto h = std::make_unique<histogram<>>();
+    const auto total = std::make_unique<histogram<>>();
+    with_threads([&](scoped_threads &threads) {
+      for (std::uint64_t t = 0; t < 4; ++t) {
+        threads.spawn([&h, t]() noexcept {
+          for (std::uint64_t i = 0; i < 20000; ++i) {
+            h->record(i * (t + 1));
+          }
+        });
+      }
+      for (int i = 0; i < 20; ++i) {
+        h->drain_into(*total);
       }
     });
-  }
-  for (int i = 0; i < 20; ++i) {
     h->drain_into(*total);
+    EXPECT_EQ(total->count(), 80000U);
   }
-  for (auto &t : threads) {
-    t.join();
-  }
-  h->drain_into(*total);
-  EXPECT_EQ(total->count(), 80000U);
 }
 
 } // namespace

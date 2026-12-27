@@ -4,6 +4,8 @@
 
 // file_watch.hpp, on the platform's default reactor. Built as C++17 and as C++20.
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/file_watch.hpp>
@@ -33,10 +35,13 @@ using events = io::file_events;
 template <typename T> error error_of(const result<T> &v) noexcept { return v ? error{} : v.error(); }
 
 reloco::string text_of(const fs::path &p) {
-  const auto s = p.u8string(); // char8_t from C++20 on
-  auto t = reloco::string::try_create(reloco::string_view(reinterpret_cast<const char *>(s.data()), s.size()));
-  EXPECT_TRUE(t);
-  return std::move(*t);
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const auto s = p.u8string(); // char8_t from C++20 on
+    auto t = reloco::string::try_create(reloco::string_view(reinterpret_cast<const char *>(s.data()), s.size()));
+    EXPECT_TRUE(t);
+    return std::move(*t);
+  }
 }
 
 struct seen {
@@ -67,30 +72,33 @@ protected:
 
   /** Every change until none has come for a while. */
   std::vector<seen> collect() {
-    std::vector<seen> all;
-    for (;;) {
-      reactor::cancel_signal quiet(r);
+    const test_cell<std::vector<seen>> all{};
+    const test_cell<bool> more{true};
+    while (*more) {
+      const reactor::cancel_signal quiet(r);
       reactor::timer t;
       t.on_expiry([&quiet](const reactor::timer &) noexcept { (void)quiet.emit(); });
       t.start_after(r, duration::from_millis(150));
-      bool more = false;
-      w.async_next(
-          [&](result<io::file_change> c) noexcept {
-            if (c) {
-              all.push_back({static_cast<int>(c->watch), c->kinds, std::string(c->name.data(), c->name.size())});
-              more = true;
-            } else {
-              EXPECT_EQ(c.error(), error::operation_canceled);
-            }
-          },
-          quiet);
+      *more = false;
+      RELOCO_UNSAFE("the loop below runs until the wait has ended, so its handler never outlives them") {
+        w.async_next(
+            [&found = test_pin(all), &more_came = test_pin(more)](result<io::file_change> c) noexcept {
+              if (c) {
+                RELOCO_UNSAFE("the bytes of the name itself") {
+                  found->push_back({static_cast<int>(c->watch), c->kinds, std::string(c->name.data(), c->name.size())});
+                }
+                *more_came = true;
+              } else {
+                EXPECT_EQ(c.error(), error::operation_canceled);
+              }
+            },
+            test_pin(quiet));
+      }
       while (w.busy()) {
         EXPECT_TRUE(r.run_one());
       }
-      if (!more) {
-        return all;
-      }
     }
+    return *all;
   }
   static bool has(const std::vector<seen> &all, events kind, std::string_view name) {
     for (const seen &s : all) {
@@ -184,12 +192,14 @@ TEST_F(IoFileWatchTest, SeveralWatchesAndRemove) {
 }
 
 TEST_F(IoFileWatchTest, ManyChangesArriveInOrder) {
-  ASSERT_TRUE(w.add(text_of(dir), events::created()));
-  constexpr int count = 60; // more than one read takes
-  for (int i = 0; i < count; ++i) {
-    write(dir / ("a-file-with-a-rather-long-name-" + std::to_string(100 + i)), "");
-  }
-  const std::vector<seen> all = collect();
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    ASSERT_TRUE(w.add(text_of(dir), events::created()));
+    constexpr int count = 60; // more than one read takes
+    for (int i = 0; i < count; ++i) {
+      write(dir / ("a-file-with-a-rather-long-name-" + std::to_string(100 + i)), "");
+    }
+    const std::vector<seen> all = collect();
 #if defined(__linux__)
   ASSERT_EQ(all.size(), static_cast<std::size_t>(count));
   for (int i = 0; i < count; ++i) {
@@ -198,6 +208,7 @@ TEST_F(IoFileWatchTest, ManyChangesArriveInOrder) {
 #else
   EXPECT_FALSE(all.empty()); // Windows may say overflow, a kqueue says it once
 #endif
+  }
 }
 
 #if !defined(_WIN32)

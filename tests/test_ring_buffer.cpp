@@ -1,4 +1,6 @@
+#include "test_cell.hpp"
 #include <array>
+
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/ring_buffer.hpp>
@@ -300,14 +302,14 @@ TEST_F(RingBufferCodecTest, FrameExtractionWaitAndProcess) {
   ASSERT_TRUE(stream.try_write_object(pkt));
   ASSERT_TRUE(stream.try_write(span<const char>("12345", 5)));
 
-  int processed = 0;
-  auto process_cb = [&](const TestHeader &, span<const char>, span<const char>) { processed++; };
+  const test_cell<int> processed{0};
+  auto process_cb = [&](const TestHeader &, span<const char>, span<const char>) { ++*processed; };
 
   // Consume should return false (wait) because frame isn't fully downloaded
   auto res = stream.try_consume_frame<TestHeader>(val, process_cb);
   ASSERT_TRUE(res.has_value());
   EXPECT_FALSE(*res);
-  EXPECT_EQ(processed, 0);
+  EXPECT_EQ(*processed, 0);
 
   // Write the rest
   ASSERT_TRUE(stream.try_write(span<const char>("67890", 5)));
@@ -316,7 +318,7 @@ TEST_F(RingBufferCodecTest, FrameExtractionWaitAndProcess) {
   res = stream.try_consume_frame<TestHeader>(val, process_cb);
   ASSERT_TRUE(res.has_value());
   EXPECT_TRUE(*res);
-  EXPECT_EQ(processed, 1);
+  EXPECT_EQ(*processed, 1);
   EXPECT_EQ(stream.size(), 0);
 }
 
@@ -619,28 +621,28 @@ TEST(RingBufferTest, ReadSlicesWithLimit) {
 }
 
 TEST(RingBufferTest, IteratorSupport) {
-  inline_ring_buffer<int, 10> stream;
+  const test_cell<inline_ring_buffer<int, 10>> stream{};
 
   // Force a wrap around: write 8, consume 5, write 4
-  ASSERT_TRUE(stream.try_write(span<const int>({1, 2, 3, 4, 5, 100, 200, 300})));
-  stream.consume(5);                                                    // Remaining: 100, 200, 300
-  ASSERT_TRUE(stream.try_write(span<const int>({400, 500, 600, 700}))); // Wraps!
+  ASSERT_TRUE(stream->try_write(span<const int>({1, 2, 3, 4, 5, 100, 200, 300})));
+  stream->consume(5);                                                    // Remaining: 100, 200, 300
+  ASSERT_TRUE(stream->try_write(span<const int>({400, 500, 600, 700}))); // Wraps!
 
   // Range-based for loop
   int sum = 0;
-  for (const int val : stream) {
+  for (const int val : *stream) {
     sum += val;
   }
   EXPECT_EQ(sum, 100 + 200 + 300 + 400 + 500 + 600 + 700);
 
   // STL Algorithms (std::find works transparently across the wrap boundary!)
-  auto it = std::find(stream.begin(), stream.end(), 500);
-  ASSERT_NE(it, stream.end());
+  auto it = std::find(stream->begin(), stream->end(), 500);
+  ASSERT_NE(it, stream->end());
   EXPECT_EQ(*it, 500);
 
   // STL Mutation (std::fill)
-  std::fill(stream.begin(), stream.end(), 42);
-  for (int val : stream) {
+  std::fill(stream->begin(), stream->end(), 42);
+  for (int val : *stream) {
     EXPECT_EQ(val, 42);
   }
 }
@@ -713,21 +715,21 @@ TEST(RingBufferTest, ConsumeUntil) {
 }
 
 TEST(RingBufferTest, BackInserterIsLossy) {
-  inline_ring_buffer<int, 3> stream; // Capacity is 3
+  const test_cell<inline_ring_buffer<int, 3>> stream{}; // Capacity is 3
   std::vector<int> data = {1, 2, 3, 4, 5};
 
   // Push 5 elements into a 3-element buffer using STL
-  std::copy(data.begin(), data.end(), std::back_inserter(stream));
+  std::copy(data.begin(), data.end(), std::back_inserter(*stream));
 
   // The buffer should cap at size 3
-  EXPECT_EQ(stream.size(), 3);
+  EXPECT_EQ(stream->size(), 3);
 
   // It should have overwritten '1' and '2', leaving '3', '4', '5'
-  auto it = stream.begin();
+  auto it = stream->begin();
   EXPECT_EQ(*it++, 3);
   EXPECT_EQ(*it++, 4);
   EXPECT_EQ(*it++, 5);
-  EXPECT_EQ(it, stream.end());
+  EXPECT_EQ(it, stream->end());
 }
 
 TEST(RingBufferTest, LengthPrefixedFraming) {

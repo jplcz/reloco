@@ -15,7 +15,12 @@ using reloco::path_component_kind;
 using reloco::path_view;
 using reloco::string_view;
 
-std::string text(string_view v) { return std::string(v.begin(), v.end()); }
+std::string text(string_view v) {
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    return std::string(v.begin(), v.end());
+  }
+}
 std::string text(const reloco::result<path_buf> &p) { return p ? text(p->view().text()) : "error"; }
 template <typename T> std::string text(const reloco::optional<T> &v) {
   if constexpr (std::is_same_v<T, path_view>) {
@@ -43,39 +48,42 @@ std::string backward(string_view p) {
 
 // What Rust's Path::components gives for each.
 TEST(PathTest, ComponentsFromBothEnds) {
-  const struct {
-    const char *path;
-    const char *parts;
-  } cases[] = {
-      {"", ""},
-      {"/", "[/]"},
-      {"//", "[/]"},
-      {".", "[.]"},
-      {"./", "[.]"},
-      {"./.", "[.]"},
-      {"/.", "[/]"},
-      {"/./a", "[/][a]"},
-      {"a", "[a]"},
-      {"a/", "[a]"},
-      {"a//b", "[a][b]"},
-      {"a/./b", "[a][b]"},
-      {"a/b/.", "[a][b]"},
-      {"./a", "[.][a]"},
-      {"..", "[..]"},
-      {"../a", "[..][a]"},
-      {"a/..", "[a][..]"},
-      {"/a/b", "[/][a][b]"},
-      {"//a", "[/][a]"},
-      {".a", "[.a]"},
-      {"a/.b", "[a][.b]"},
-      {"a/b.", "[a][b.]"},
-      {"...", "[...]"},
-      {"././a/./", "[.][a]"},
-      {"/..", "[/][..]"},
-  };
-  for (const auto &c : cases) {
-    EXPECT_EQ(forward(c.path), c.parts) << c.path;
-    EXPECT_EQ(backward(c.path), c.parts) << c.path;
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const struct {
+      const char *path;
+      const char *parts;
+    } cases[] = {
+        {"", ""},
+        {"/", "[/]"},
+        {"//", "[/]"},
+        {".", "[.]"},
+        {"./", "[.]"},
+        {"./.", "[.]"},
+        {"/.", "[/]"},
+        {"/./a", "[/][a]"},
+        {"a", "[a]"},
+        {"a/", "[a]"},
+        {"a//b", "[a][b]"},
+        {"a/./b", "[a][b]"},
+        {"a/b/.", "[a][b]"},
+        {"./a", "[.][a]"},
+        {"..", "[..]"},
+        {"../a", "[..][a]"},
+        {"a/..", "[a][..]"},
+        {"/a/b", "[/][a][b]"},
+        {"//a", "[/][a]"},
+        {".a", "[.a]"},
+        {"a/.b", "[a][.b]"},
+        {"a/b.", "[a][b.]"},
+        {"...", "[...]"},
+        {"././a/./", "[.][a]"},
+        {"/..", "[/][..]"},
+    };
+    for (const auto &c : cases) {
+      EXPECT_EQ(forward(c.path), c.parts) << c.path;
+      EXPECT_EQ(backward(c.path), c.parts) << c.path;
+    }
   }
 }
 
@@ -91,29 +99,32 @@ TEST(PathTest, EndsMeetInTheMiddle) {
 }
 
 TEST(PathTest, ParentAndNames) {
-  const struct {
-    const char *path, *parent, *name, *stem, *extension;
-  } cases[] = {
-      {"/usr/lib/libc.so.6", "/usr/lib", "libc.so.6", "libc.so", "6"},
-      {"a", "", "a", "a", "none"},
-      {"a.txt/", "", "a.txt", "a", "txt"},
-      {"/a", "/", "a", "a", "none"},
-      {"/", "none", "none", "none", "none"},
-      {"", "none", "none", "none", "none"},
-      {".", "", "none", "none", "none"},
-      {"a/..", "a", "none", "none", "none"},
-      {"a/./b", "a", "b", "b", "none"},
-      {".profile", "", ".profile", ".profile", "none"},
-      {"a/.x.y", "a", ".x.y", ".x", "y"},
-      {"a.", "", "a.", "a", ""},
-      {"./a", ".", "a", "a", "none"},
-  };
-  for (const auto &c : cases) {
-    const path_view p(c.path);
-    EXPECT_EQ(text(p.parent()), c.parent) << c.path;
-    EXPECT_EQ(text(p.file_name()), c.name) << c.path;
-    EXPECT_EQ(text(p.file_stem()), c.stem) << c.path;
-    EXPECT_EQ(text(p.extension()), c.extension) << c.path;
+  RELOCO_UNSAFE("test code: raw pointers, C functions and unchecked accessors are used on live objects the test made, "
+                "within their bounds") {
+    const struct {
+      const char *path, *parent, *name, *stem, *extension;
+    } cases[] = {
+        {"/usr/lib/libc.so.6", "/usr/lib", "libc.so.6", "libc.so", "6"},
+        {"a", "", "a", "a", "none"},
+        {"a.txt/", "", "a.txt", "a", "txt"},
+        {"/a", "/", "a", "a", "none"},
+        {"/", "none", "none", "none", "none"},
+        {"", "none", "none", "none", "none"},
+        {".", "", "none", "none", "none"},
+        {"a/..", "a", "none", "none", "none"},
+        {"a/./b", "a", "b", "b", "none"},
+        {".profile", "", ".profile", ".profile", "none"},
+        {"a/.x.y", "a", ".x.y", ".x", "y"},
+        {"a.", "", "a.", "a", ""},
+        {"./a", ".", "a", "a", "none"},
+    };
+    for (const auto &c : cases) {
+      const path_view p(c.path);
+      EXPECT_EQ(text(p.parent()), c.parent) << c.path;
+      EXPECT_EQ(text(p.file_name()), c.name) << c.path;
+      EXPECT_EQ(text(p.file_stem()), c.stem) << c.path;
+      EXPECT_EQ(text(p.extension()), c.extension) << c.path;
+    }
   }
 }
 

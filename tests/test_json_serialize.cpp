@@ -288,7 +288,8 @@ reloco::result<void> to_json(json &out, const tagged &v) noexcept {
   out = std::move(j.value());
   return {};
 }
-reloco::result<void> from_json(const json &j, tagged &v, reloco::allocator_ref a) noexcept {
+reloco::result<void> from_json(const json &j, tagged &v,
+                               reloco::allocator_ref a RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept {
   auto s = j.get<reloco::string_view>();
   if (!s) {
     return reloco::unexpected(s.error());
@@ -405,12 +406,12 @@ TEST_F(JsonSerializeTest, EmptyByteSequenceRoundTrips) {
   }
   EXPECT_NE(text.find(R"("mac":"")"), std::string::npos);
 
+  reloco::array<std::byte, 256> buf{};
   cfg::iface back;
   (void)back.mac.try_push_back(std::byte{1});
   ASSERT_TRUE(reloco::read_json(text, back));
   EXPECT_TRUE(back.mac.empty());
 
-  reloco::array<std::byte, 256> buf{};
   auto n = reloco::write_cbor(i, buf.as_span());
   ASSERT_TRUE(n);
   (void)back.mac.try_push_back(std::byte{1});
@@ -542,13 +543,13 @@ TEST_F(JsonSerializeTest, IntrusiveHooksAdapterMapsAndJsonMembers) {
   ASSERT_TRUE(j);
   EXPECT_EQ(dump(j.value()), want);
 
+  const auto cbor = to_cbor(e);
   for (int path = 0; path < 3; ++path) {
     cfg::everything back;
     if (path == 0) {
       // `point` has only hooks, so streaming it goes through a temporary json from the read's allocator.
       ASSERT_TRUE(reloco::read_json(reloco::string_view(want.data(), want.size()), back));
     } else if (path == 1) {
-      const auto cbor = to_cbor(e);
       ASSERT_TRUE(reloco::read_cbor(view(cbor), back));
     } else {
       ASSERT_TRUE(j.value().get_to(back));
@@ -658,12 +659,12 @@ TEST_F(JsonSerializeTest, NestedTypesAndTheDepthLimit) {
 }
 
 TEST_F(JsonSerializeTest, TypeErrors) {
+  std::vector<std::byte> extra = to_cbor(sample());
   cfg::iface i;
   EXPECT_EQ(reloco::read_json("[]", i).error(), error::invalid_argument);
   EXPECT_EQ(reloco::read_json(R"({"mtu":"big"})", i).error(), error::invalid_argument);
   EXPECT_EQ(reloco::read_json(R"({"mtu":1.5})", i).error(), error::out_of_range);
   EXPECT_EQ(reloco::read_json(R"({"name":"x"} trailing)", i).error(), error::bad_message);
-  std::vector<std::byte> extra = to_cbor(sample());
   extra.push_back(std::byte{0});
   EXPECT_EQ(reloco::read_cbor(view(extra), i).error(), error::bad_message);
   // A value with no enum name cannot be written.

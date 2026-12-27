@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/inline_vec_deque.hpp>
 
@@ -121,19 +123,19 @@ TEST(InlineVecDequeTest, MoveConstructAndAssign) {
 }
 
 TEST(InlineVecDequeTest, TryToVecDequeClonesAndMoves) {
-  inline_vec_deque<int, 4> d;
-  ASSERT_TRUE(d.try_push_back(1).has_value());
-  ASSERT_TRUE(d.try_push_back(2).has_value());
-  ASSERT_TRUE(d.try_push_back(3).has_value());
+  const test_cell<inline_vec_deque<int, 4>> d{};
+  ASSERT_TRUE(d->try_push_back(1).has_value());
+  ASSERT_TRUE(d->try_push_back(2).has_value());
+  ASSERT_TRUE(d->try_push_back(3).has_value());
 
-  auto cloned_res = d.try_to_vec_deque();
+  auto cloned_res = d->try_to_vec_deque();
   ASSERT_TRUE(cloned_res.has_value());
   EXPECT_EQ(cloned_res->size(), 3);
-  EXPECT_EQ(d.size(), 3); // untouched
+  EXPECT_EQ(d->size(), 3); // untouched
 
-  auto moved_res = std::move(d).try_to_vec_deque();
+  auto moved_res = test_moved(d).try_to_vec_deque();
   ASSERT_TRUE(moved_res.has_value());
   EXPECT_EQ(moved_res->size(), 3);
   EXPECT_EQ((*moved_res)[0], 1);
-  EXPECT_TRUE(d.empty()); // consumed
+  EXPECT_TRUE(d->empty()); // consumed
 }

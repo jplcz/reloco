@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/cell.hpp>
@@ -62,13 +64,13 @@ TEST(OptionalRefTest, EmptyByDefaultAndFromNullopt) {
 }
 
 TEST(OptionalRefTest, ReadsAndWritesThroughTheReference) {
-  std::string text = "abc";
-  const optional_ref<std::string> r = text;
+  const test_cell<std::string> text{"abc"};
+  const optional_ref<std::string> r = *text;
   ASSERT_TRUE(r.has_value());
   EXPECT_EQ(r->size(), 3U);
   r->append("d");
   r->replace(0, 1, "X");
-  EXPECT_EQ(text, "Xbcd");
+  EXPECT_EQ(*text, "Xbcd");
   EXPECT_EQ(r.value(), "Xbcd");
   EXPECT_TRUE(r != nullopt);
 }

@@ -20,10 +20,15 @@
 
 namespace reloco::io::detail {
 
-/** @brief Per-watch state for table platforms: where the watch sits. */
-struct fd_slot {
+/** @brief Per-watch state for table platforms: where the watch sits. The table reaches it until the watch leaves. */
+struct RELOCO_PIN_LINK fd_slot {
   static constexpr std::size_t none = ~std::size_t{0};
   std::size_t index{none};
+
+  fd_slot() noexcept = default;
+  fd_slot(const fd_slot &) = delete;
+  fd_slot &operator=(const fd_slot &) = delete;
+  ~fd_slot() { RELOCO_ASSERT(index == none, "io: a watch destroyed while the table still has it"); }
 };
 
 template <std::size_t Capacity> class fd_table {

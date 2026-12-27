@@ -27,10 +27,11 @@
  * `clear_current()` for us.
  */
 
+#include "print.hpp"
+
 #include <reloco/scope.hpp>
 #include <reloco/tls_slot_vector.hpp>
 
-#include <cstdio>
 #include <cstdlib>
 #include <vector>
 
@@ -58,7 +59,7 @@ void handle_requests(std::size_t worker_id) {
   for (std::size_t request = 0; request < kRequestsPerWorker; ++request) {
     auto counter = worker_tls::get_or_create<std::size_t, request_counter_tag>();
     if (!counter) {
-      std::fprintf(stderr, "worker %zu: get_or_create failed\n", worker_id);
+      demo::complain("worker ", worker_id, ": get_or_create failed");
       return;
     }
     counter.value() += 1;
@@ -66,17 +67,17 @@ void handle_requests(std::size_t worker_id) {
 
   auto counter = worker_tls::try_find<std::size_t, request_counter_tag>();
   if (!counter) {
-    std::fprintf(stderr, "worker %zu: try_find failed\n", worker_id);
+    demo::complain("worker ", worker_id, ": try_find failed");
     return;
   }
-  std::printf("worker %zu handled %zu requests (own TLS counter, expected %zu)\n", worker_id, counter.value(),
-              kRequestsPerWorker);
+  demo::say("worker ", worker_id, " handled ", counter.value(), " requests (own TLS counter, expected ",
+            kRequestsPerWorker, ")");
 
   // Normally left implicit (the thread_local guard above runs this at
   // thread exit regardless); called out explicitly here just so the demo
   // output shows it happening.
   worker_tls::clear_current();
-  std::printf("worker %zu: TLS state cleared\n", worker_id);
+  demo::say("worker ", worker_id, ": TLS state cleared");
 }
 
 } // namespace
@@ -89,18 +90,17 @@ int main() {
       auto spawn_result = s.spawn([worker_id]() noexcept { handle_requests(worker_id); });
 
       if (!spawn_result) {
-        std::fprintf(stderr, "failed to spawn worker %zu\n", worker_id);
+        demo::complain("failed to spawn worker ", worker_id);
         return;
       }
       handles.push_back(std::move(*spawn_result));
     }
 
-    for (auto &handle : handles)
-      std::move(handle).join();
+    handles.clear(); // a dropped handle joins its thread
   });
 
   if (!scope_result) {
-    std::fprintf(stderr, "scope() failed\n");
+    demo::complain("scope() failed");
     return EXIT_FAILURE;
   }
 

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "../test_cell.hpp"
+
 #include "audit.hpp"
 
 #include <gtest/gtest.h>
@@ -83,9 +85,9 @@ TEST(KernelAlgoTest, ZipTransform) {
 
 TEST(KernelAlgoTest, ReductionsMatchScalarReference) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
-    std::mt19937 rng(2);
+    const test_cell<std::mt19937> rng(std::uint_fast32_t{2});
     for (int iter = 0; iter < 300; ++iter) {
-      auto v = random_vector(rng, 1 + rng() % 40);
+      auto v = random_vector(*rng, 1 + (*rng)() % 40);
       std::int64_t sum = 0;
       std::size_t amin = 0, amax = 0;
       for (std::size_t i = 0; i < v.size(); ++i) {
@@ -143,9 +145,9 @@ TEST(KernelAlgoTest, ReduceWithCustomOp) {
 
 TEST(KernelAlgoTest, ScansMatchScalarReference) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
-    std::mt19937 rng(3);
+    const test_cell<std::mt19937> rng(std::uint_fast32_t{3});
     for (int iter = 0; iter < 200; ++iter) {
-      auto v = random_vector(rng, rng() % 30);
+      auto v = random_vector(*rng, (*rng)() % 30);
       std::vector<std::int64_t> inc(v.size()), exc(v.size()), ref_inc(v.size()), ref_exc(v.size());
       std::int64_t run = 5;
       std::int64_t run_inc = 0;
@@ -182,11 +184,11 @@ TEST(KernelAlgoTest, ScanErrors) {
 // short outputs, which must produce the same error) and random values.
 TEST(KernelAlgoAuditTest, ElementwiseAndScansMatchReference) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
-    std::mt19937 rng(11);
+    const test_cell<std::mt19937> rng(std::uint_fast32_t{11});
     for (int iter = 0; iter < 400; ++iter) {
-      auto in = random_vector(rng, rng() % 20);
-      auto in2 = random_vector(rng, rng() % 3 == 0 ? rng() % 20 : in.size());
-      const std::size_t out_n = rng() % 3 == 0 ? rng() % 20 : in.size() + rng() % 3;
+      auto in = random_vector(*rng, (*rng)() % 20);
+      auto in2 = random_vector(*rng, (*rng)() % 3 == 0 ? (*rng)() % 20 : in.size());
+      const std::size_t out_n = (*rng)() % 3 == 0 ? (*rng)() % 20 : in.size() + (*rng)() % 3;
       const std::vector<int> init(out_n, 9);
       span<const int> a(in);
       span<const int> b(in2);
@@ -230,10 +232,10 @@ TEST(KernelAlgoAuditTest, ElementwiseAndScansMatchReference) {
 
 TEST(KernelAlgoAuditTest, ReductionsMatchReference) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
-    std::mt19937 rng(12);
+    const test_cell<std::mt19937> rng(std::uint_fast32_t{12});
     for (int iter = 0; iter < 400; ++iter) {
-      auto v = random_vector(rng, rng() % 20);
-      auto w = random_vector(rng, rng() % 3 == 0 ? rng() % 20 : v.size());
+      auto v = random_vector(*rng, (*rng)() % 20);
+      auto w = random_vector(*rng, (*rng)() % 3 == 0 ? (*rng)() % 20 : v.size());
       std::vector<std::int8_t> bytes(v.size());
       for (std::size_t i = 0; i < v.size(); ++i)
         bytes[i] = static_cast<std::int8_t>(v[i]);

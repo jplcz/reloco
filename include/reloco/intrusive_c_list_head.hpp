@@ -27,8 +27,10 @@ struct c_list_head_node {
 /** @brief Accesses a Linux-style list-head hook in an object. */
 template <typename T, auto Hook> struct c_linux_hook_access {
   RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static c_list_head_node *get(T *node) noexcept {
+    RELOCO_UNSAFE("this function's contract: callers pass a live node") {
 
-    return reinterpret_cast<c_list_head_node *>(&(node->*Hook));
+      return reinterpret_cast<c_list_head_node *>(&(node->*Hook));
+    }
   }
 
   RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static const c_list_head_node *get(const T *node) noexcept {
@@ -412,16 +414,20 @@ public:
   /** @brief O(1) move of all nodes of @p other (which must be a different list) to just after @p pos. */
   RELOCO_UNSAFE("callers pass pos linked into this list") void splice_after(T &pos, c_list_head &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_list_head: splicing a list into itself");
-    if (!other.empty()) {
-      splice_after(pos, other, *other.front(), *other.back());
+    RELOCO_UNSAFE("this function's contract: callers pass pos linked into this list") {
+      if (!other.empty()) {
+        splice_after(pos, other, *other.front(), *other.back());
+      }
     }
   }
 
   /** @brief O(1) move of all nodes of @p other (which must be a different list) to just before @p pos. */
   RELOCO_UNSAFE("callers pass pos linked into this list") void splice_before(T &pos, c_list_head &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_list_head: splicing a list into itself");
-    if (!other.empty()) {
-      splice_before(pos, other, *other.front(), *other.back());
+    RELOCO_UNSAFE("this function's contract: callers pass pos linked into this list") {
+      if (!other.empty()) {
+        splice_before(pos, other, *other.front(), *other.back());
+      }
     }
   }
 

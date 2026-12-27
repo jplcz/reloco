@@ -4,6 +4,8 @@
 
 // interval.hpp, on the manual platform's clock. Built as C++17 and as C++20.
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/coroutine.hpp>
@@ -62,25 +64,25 @@ protected:
 };
 
 TEST_F(IoIntervalTest, CallsItsHandlerUntilStopped) {
-  io::interval<reactor> every(r, ms(10));
+  const test_cell<io::interval<reactor>> every(r, ms(10));
   const instant began = r.now();
-  std::vector<std::uint64_t> at;
-  every.on_tick([&](io::interval_tick t) noexcept {
+  const test_cell<std::vector<std::uint64_t>> at{};
+  every->on_tick([&](io::interval_tick t) noexcept {
     EXPECT_EQ(t.due, r.now());
-    at.push_back((r.now() - began).as_millis());
-    if (at.size() == 4) {
-      every.stop();
+    at->push_back((r.now() - began).as_millis());
+    if (at->size() == 4) {
+      every->stop();
     }
   });
-  every.start();
+  every->start();
   ASSERT_TRUE(r.run());
-  EXPECT_EQ(at, (std::vector<std::uint64_t>{0, 10, 20, 30}));
+  EXPECT_EQ(*at, (std::vector<std::uint64_t>{0, 10, 20, 30}));
 
-  at.clear();
-  every.reset(); // the next one a whole period from now
-  every.start();
+  at->clear();
+  every->reset(); // the next one a whole period from now
+  every->start();
   ASSERT_TRUE(r.run_until(r.now() + ms(9)));
-  EXPECT_TRUE(at.empty());
+  EXPECT_TRUE(at->empty());
 }
 
 TEST_F(IoIntervalTest, StopsWhenDestroyed) {

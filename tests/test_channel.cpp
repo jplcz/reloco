@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <atomic>
 #include <gtest/gtest.h>
 #include <reloco/channel.hpp>
@@ -113,7 +115,7 @@ TEST(ChannelTest, RecvTimeoutReturnsValueWhenSentBeforeTimeoutElapses) {
   ASSERT_TRUE(ends);
   auto [tx1, rx] = std::move(*ends);
 
-  auto handle = reloco::spawn([tx = std::move(tx1)]() mutable noexcept {
+  auto handle = reloco::spawn([tx = test_take(tx1)]() mutable noexcept {
     reloco::this_thread::sleep_for(reloco::duration::from_millis(10));
     static_cast<void>(tx.try_send(99));
   });
@@ -130,7 +132,7 @@ TEST(ChannelTest, TrySendFailsWithInvalidStateAfterReceiverDropped) {
   ASSERT_TRUE(ends);
   auto [tx, rx] = std::move(*ends);
   {
-    auto dropped = std::move(rx);
+    auto dropped = test_take(rx);
   }
 
   auto sent = tx.try_send(1);
@@ -188,7 +190,7 @@ TEST(ChannelTest, WorksAcrossSpawnedThreads) {
   ASSERT_TRUE(ends);
   auto [tx1, rx] = std::move(*ends);
 
-  auto handle = reloco::spawn([tx = std::move(tx1)]() mutable noexcept {
+  auto handle = reloco::spawn([tx = test_take(tx1)]() mutable noexcept {
     for (int i = 0; i < 5; ++i)
       static_cast<void>(tx.try_send(i));
   });
@@ -221,7 +223,7 @@ TEST(ChannelTest, RangeForConsumesEveryValueUntilSendersDrop) {
   ASSERT_TRUE(ends);
   auto [tx1, rx] = std::move(*ends);
 
-  auto handle = reloco::spawn([tx = std::move(tx1)]() mutable noexcept {
+  auto handle = reloco::spawn([tx = test_take(tx1)]() mutable noexcept {
     for (int i = 0; i < 5; ++i)
       static_cast<void>(tx.try_send(i));
     // tx (and every clone) drops here, ending the range-for below.
@@ -295,7 +297,7 @@ TEST(SyncChannelTest, SendBlocksUntilRoomFreesUp) {
 
   ASSERT_TRUE(tx1.send(1)); // Fills the only slot without blocking.
 
-  auto handle = reloco::spawn([tx = std::move(tx1)]() mutable noexcept {
+  auto handle = reloco::spawn([tx = test_take(tx1)]() mutable noexcept {
     static_cast<void>(tx.send(2)); // Must block until the slot below is drained.
   });
   ASSERT_TRUE(handle);
@@ -318,7 +320,7 @@ TEST(SyncChannelTest, SendFailsWithInvalidStateAfterReceiverDropped) {
   ASSERT_TRUE(ends);
   auto [tx, rx] = std::move(*ends);
   {
-    auto dropped = std::move(rx);
+    auto dropped = test_take(rx);
   }
 
   auto sent = tx.send(1);
@@ -336,14 +338,14 @@ TEST(SyncChannelTest, SendUnblocksWithInvalidStateWhenReceiverDroppedWhileWaitin
 
   reloco::result<void> send_result = reloco::unexpected(reloco::error::not_initialized);
   auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    auto handle = s.spawn([tx = std::move(tx1), &send_result]() mutable noexcept {
+    auto handle = s.spawn([tx = test_take(tx1), &send_result]() mutable noexcept {
       send_result = tx.send(2); // Blocks for room that will never come.
     });
     ASSERT_TRUE(handle);
 
     reloco::this_thread::sleep_for(reloco::duration::from_millis(20));
     {
-      auto dropped = std::move(rx);
+      auto dropped = test_take(rx);
     } // Wakes the blocked send() above with invalid_state.
 
     std::move(*handle).join();
@@ -361,7 +363,7 @@ TEST(SyncChannelTest, RendezvousSendBlocksUntilConsumed) {
 
   std::atomic<bool> send_returned{false};
   auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    auto handle = s.spawn([tx = std::move(tx1), &send_returned]() mutable noexcept {
+    auto handle = s.spawn([tx = test_take(tx1), &send_returned]() mutable noexcept {
       static_cast<void>(tx.send(7));
       send_returned.store(true, std::memory_order_release);
     });
@@ -396,7 +398,7 @@ TEST(SyncChannelTest, RendezvousTrySendSucceedsOnlyWhenReceiverIsWaiting) {
   int received_value = 0;
   bool received_ok = false;
   auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    auto handle = s.spawn([rx = std::move(rx1), &received_value, &received_ok]() mutable noexcept {
+    auto handle = s.spawn([rx = test_take(rx1), &received_value, &received_ok]() mutable noexcept {
       auto value = rx.recv();
       received_ok = static_cast<bool>(value);
       if (value)

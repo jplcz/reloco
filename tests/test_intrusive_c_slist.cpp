@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/intrusive_c_slist.hpp>
 
@@ -107,26 +109,26 @@ TEST(CSlistTest, InsertAfterAndRemoveAfter) {
   RELOCO_UNSAFE("test code: pointers point at live objects the test made; unsafe APIs are called under their "
                 "documented contracts, on objects the test owns") {
     test_list list;
-    test_node n1(1);
+    const test_cell<test_node> n1(1);
     test_node n2(2);
-    test_node n3(3);
+    const test_cell<test_node> n3(3);
 
-    list.push_front(n1); // List: n1
+    list.push_front(*n1); // List: n1
 
-    list.insert_after(n1, n3); // List: n1 -> n3
-    EXPECT_EQ(list.front(), &n1);
-    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&n1)), &n3);
+    list.insert_after(*n1, *n3); // List: n1 -> n3
+    EXPECT_EQ(list.front(), &*n1);
+    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&*n1)), &*n3);
 
-    list.insert_after(n1, n2); // List: n1 -> n2 -> n3
-    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&n1)), &n2);
-    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&n2)), &n3);
+    list.insert_after(*n1, n2); // List: n1 -> n2 -> n3
+    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&*n1)), &n2);
+    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&n2)), &*n3);
 
-    test_node *removed = list.remove_after(n1); // Removes n2. List: n1 -> n3
+    test_node *removed = list.remove_after(*n1); // Removes n2. List: n1 -> n3
     EXPECT_EQ(removed, &n2);
     EXPECT_EQ(removed->link.next, nullptr); // Hook should be zeroed
-    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&n1)), &n3);
+    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&*n1)), &*n3);
 
-    removed = list.remove_after(n3); // Nothing after n3
+    removed = list.remove_after(*n3); // Nothing after n3
     EXPECT_EQ(removed, nullptr);
   }
 }
@@ -134,34 +136,34 @@ TEST(CSlistTest, InsertAfterAndRemoveAfter) {
 TEST(CSlistTest, RemoveArbitraryNode) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
     test_list list;
-    test_node n1(1);
-    test_node n2(2);
-    test_node n3(3);
-    test_node n4(4);
+    const test_cell<test_node> n1(1);
+    const test_cell<test_node> n2(2);
+    const test_cell<test_node> n3(3);
+    const test_cell<test_node> n4(4);
 
-    list.push_front(n4);
-    list.push_front(n3);
-    list.push_front(n2);
-    list.push_front(n1);
+    list.push_front(*n4);
+    list.push_front(*n3);
+    list.push_front(*n2);
+    list.push_front(*n1);
     // List: n1 -> n2 -> n3 -> n4
 
     // Remove middle (n3)
-    list.remove(n3);
-    EXPECT_EQ(n3.link.next, nullptr); // Hook zeroed
-    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&n2)), &n4);
+    list.remove(*n3);
+    EXPECT_EQ(n3->link.next, nullptr); // Hook zeroed
+    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&*n2)), &*n4);
 
     // Remove head (n1)
-    list.remove(n1);
-    EXPECT_EQ(n1.link.next, nullptr);
-    EXPECT_EQ(list.front(), &n2);
+    list.remove(*n1);
+    EXPECT_EQ(n1->link.next, nullptr);
+    EXPECT_EQ(list.front(), &*n2);
 
     // Remove tail (n4)
-    list.remove(n4);
-    EXPECT_EQ(n4.link.next, nullptr);
-    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&n2)), nullptr);
+    list.remove(*n4);
+    EXPECT_EQ(n4->link.next, nullptr);
+    EXPECT_EQ((reloco::detail::c_slist_hook_access<test_node, &test_node::link>::next(&*n2)), nullptr);
 
     // Remove last item (n2)
-    list.remove(n2);
+    list.remove(*n2);
     EXPECT_TRUE(list.empty());
   }
 }
@@ -218,18 +220,18 @@ TEST(CSlistTest, SpliceRanges) {
     using values = std::vector<int>;
     test_list dst;
     test_list src;
-    test_node d1(1), d2(2), s1(10), s2(20), s3(30), s4(40);
-    dst.push_front(d2);
-    dst.push_front(d1);
-    for (test_node *n : {&s4, &s3, &s2, &s1}) {
+    const test_cell<test_node> d1(1), d2(2), s1(10), s2(20), s3(30), s4(40);
+    dst.push_front(*d2);
+    dst.push_front(*d1);
+    for (test_node *n : {&*s4, &*s3, &*s2, &*s1}) {
       src.push_front(*n);
     }
 
-    dst.splice_after(d1, src, s1, s3); // nodes after s1 up to s3
+    dst.splice_after(*d1, src, *s1, *s3); // nodes after s1 up to s3
     EXPECT_EQ(splice_values(dst), (values{1, 20, 30, 2}));
     EXPECT_EQ(splice_values(src), (values{10, 40}));
 
-    dst.splice_after(d2, src, s4); // from the head of src up to s4
+    dst.splice_after(*d2, src, *s4); // from the head of src up to s4
     EXPECT_TRUE(src.empty());
     EXPECT_EQ(splice_values(dst), (values{1, 20, 30, 2, 10, 40}));
   }
@@ -240,21 +242,21 @@ TEST(CSlistTest, SlowSpliceWholeLists) {
     using values = std::vector<int>;
     test_list dst;
     test_list src;
-    test_node d1(1), s1(10), s2(20), o1(100), o2(200);
-    dst.push_front(d1);
-    src.push_front(s2);
-    src.push_front(s1);
+    const test_cell<test_node> d1(1), s1(10), s2(20), o1(100), o2(200);
+    dst.push_front(*d1);
+    src.push_front(*s2);
+    src.push_front(*s1);
 
     dst.slow_splice_back(src);
     EXPECT_TRUE(src.empty());
     EXPECT_EQ(splice_values(dst), (values{1, 10, 20}));
 
-    src.push_front(o1);
+    src.push_front(*o1);
     dst.slow_splice_front(src);
     EXPECT_EQ(splice_values(dst), (values{100, 1, 10, 20}));
 
-    src.push_front(o2);
-    dst.slow_splice_after(d1, src);
+    src.push_front(*o2);
+    dst.slow_splice_after(*d1, src);
     EXPECT_EQ(splice_values(dst), (values{100, 1, 200, 10, 20}));
   }
 }

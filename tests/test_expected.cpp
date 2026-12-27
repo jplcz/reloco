@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/error.hpp>
 #include <reloco/array.hpp>
@@ -409,24 +411,24 @@ static_assert(!std::is_constructible_v<reloco::result<const int &>, int &&>);
 static_assert(!std::is_constructible_v<reloco::result<int>, reloco::result<int &> &&>);
 
 TEST(ExpectedRefTest, AssignOrReturnBindsTheReference) {
-  reloco::array<int, 3> values{{1, 2, 3}};
-  reloco::result<int &> r = expected_ref_test::third_of(values.as_span());
+  const test_cell<reloco::array<int, 3>> values([] { return reloco::array<int, 3>{{1, 2, 3}}; });
+  reloco::result<int &> r = expected_ref_test::third_of(values->as_span());
   ASSERT_TRUE(r.has_value());
-  EXPECT_EQ(&r.value(), &values[2]);
+  EXPECT_EQ(&r.value(), &(*values)[2]);
   reloco::array<int, 2> short_values{{1, 2}};
   EXPECT_FALSE(expected_ref_test::third_of(short_values.as_span()).has_value());
 }
 
 TEST(ExpectedRefTest, RefersToTheValue) {
-  reloco::array<int, 3> values{{1, 2, 3}};
-  reloco::result<int &> r = expected_ref_test::find(values.as_span(), 2);
+  const test_cell<reloco::array<int, 3>> values([] { return reloco::array<int, 3>{{1, 2, 3}}; });
+  reloco::result<int &> r = expected_ref_test::find(values->as_span(), 2);
   ASSERT_TRUE(r.has_value());
-  EXPECT_EQ(&r.value(), &values[2]);
+  EXPECT_EQ(&r.value(), &(*values)[2]);
   *r = 30;
-  EXPECT_EQ(values[2], 30);
+  EXPECT_EQ((*values)[2], 30);
   // The reference outlives the result: reading through a temporary is fine.
-  EXPECT_EQ(expected_ref_test::find(values.as_span(), 0).value(), 1);
-  EXPECT_EQ(*expected_ref_test::find(values.as_span(), 1), 2);
+  EXPECT_EQ(expected_ref_test::find(values->as_span(), 0).value(), 1);
+  EXPECT_EQ(*expected_ref_test::find(values->as_span(), 1), 2);
 }
 
 TEST(ExpectedRefTest, CarriesTheError) {
@@ -457,16 +459,16 @@ TEST(ExpectedRefTest, WidensToConstAndBase) {
 }
 
 TEST(ExpectedRefTest, CopiesAndMaps) {
-  reloco::array<int, 2> values{{4, 5}};
-  const reloco::result<int &> r = values[0];
+  const test_cell<reloco::array<int, 2>> values([] { return reloco::array<int, 2>{{4, 5}}; });
+  const reloco::result<int &> r = (*values)[0];
   const reloco::result<int> copy = r.cloned();
-  values[0] = 40;
+  (*values)[0] = 40;
   EXPECT_EQ(copy.value(), 4);
   EXPECT_EQ(r.map([](int &v) { return v + 1; }).value(), 41);
-  EXPECT_EQ(&r.ok().value(), &values[0]);
+  EXPECT_EQ(&r.ok().value(), &(*values)[0]);
 #if defined(__GNUC__) || defined(__clang__)
-  EXPECT_EQ(expected_ref_test::second_of(values.as_span()).value(), 5);
-  EXPECT_FALSE(expected_ref_test::second_of(values.as_span().first(1)).has_value());
+  EXPECT_EQ(expected_ref_test::second_of(values->as_span()).value(), 5);
+  EXPECT_FALSE(expected_ref_test::second_of(values->as_span().first(1)).has_value());
 #endif
 }
 

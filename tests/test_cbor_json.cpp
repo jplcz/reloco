@@ -5,6 +5,8 @@
 // Streaming CBOR and JSON readers/writers and the json value, built without RELOCO_ENABLE_FLOAT
 // (test_json_float.cpp covers the float path in its own executable).
 
+#include "test_cell.hpp"
+
 #include "reloco/lifetime.hpp"
 #include <cstddef>
 #include <gtest/gtest.h>
@@ -619,7 +621,7 @@ TEST_F(JsonValueTest, BuildAndModify) {
   EXPECT_EQ(values, 2U);
 
   // Moving a child over its own parent.
-  j = std::move(j.try_at("list").value());
+  j = test_take(j.try_at("list").value());
   EXPECT_EQ(str(j.dump().value().view()), "[1,{}]");
   j.clear();
   EXPECT_TRUE(j.is_array());

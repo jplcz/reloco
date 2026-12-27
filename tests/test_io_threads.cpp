@@ -2,7 +2,11 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include "reloco/lifetime.hpp"
+#include "scoped_threads.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/io/epoll_platform.hpp>
@@ -93,10 +97,11 @@ protected:
 
   /** Starts `thread_count` threads in run(), kept alive by a work guard until stop_threads(). */
   void start_threads() {
+    const reloco::shared_ptr<reactor> shared = shared_;
     guard.emplace(r);
     for (int i = 0; i < thread_count; ++i) {
       // Each thread shares ownership of the reactor (Rust's Arc): it borrows nothing from the fixture.
-      threads.emplace_back([shared = shared_]() noexcept {
+      threads.emplace_back([shared]() noexcept {
         auto n = deref(shared).run();
         EXPECT_TRUE(n.has_value());
       });
@@ -237,13 +242,13 @@ TYPED_TEST(IoThreadsTest, PostsFromManyThreadsAllRunOnce) {
 TYPED_TEST(IoThreadsTest, OneObjectNeverRunsConcurrently) {
   using reactor_type = typename TestFixture::reactor;
   this->start_threads();
-  overlap_detector d;
+  const test_cell<overlap_detector> d{};
   std::atomic<int> runs{0};
   typename reactor_type::completion c(this->r);
   c.on_run([&d, &runs]() noexcept {
-    d.enter();
+    d->enter();
     std::this_thread::yield();
-    d.leave();
+    d->leave();
     runs.fetch_add(1);
   });
   auto posters_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
@@ -264,13 +269,13 @@ TYPED_TEST(IoThreadsTest, OneObjectNeverRunsConcurrently) {
   // A level-triggered watch on a readable pipe is reported over and over, by whichever thread is free.
   test_pipe p;
   p.put();
-  overlap_detector wd;
+  const test_cell<overlap_detector> wd{};
   std::atomic<int> watch_runs{0};
   typename reactor_type::watch w;
   w.on_ready([&wd, &watch_runs](io_events) noexcept {
-    wd.enter();
+    wd->enter();
     std::this_thread::yield();
-    wd.leave();
+    wd->leave();
     watch_runs.fetch_add(1);
   });
   ASSERT_TRUE(w.arm(this->r, p.rd, io_events::readable()));
@@ -278,8 +283,8 @@ TYPED_TEST(IoThreadsTest, OneObjectNeverRunsConcurrently) {
   (void)w.cancel();
   this->stop_threads();
   EXPECT_GT(runs.load(), 0);
-  EXPECT_EQ(d.overlaps.load(), 0);
-  EXPECT_EQ(wd.overlaps.load(), 0);
+  EXPECT_EQ(d->overlaps.load(), 0);
+  EXPECT_EQ(wd->overlaps.load(), 0);
 }
 
 TYPED_TEST(IoThreadsTest, StrandSerializesItsObjects) {
@@ -288,26 +293,26 @@ TYPED_TEST(IoThreadsTest, StrandSerializesItsObjects) {
     using reactor_type = typename TestFixture::reactor;
     this->start_threads();
     typename reactor_type::strand s(this->r);
-    overlap_detector d;
+    const test_cell<overlap_detector> d{};
     std::atomic<int> runs{0};
     constexpr int n = 8;
     std::vector<std::unique_ptr<typename reactor_type::completion>> cs;
     for (int i = 0; i < n; ++i) {
       cs.push_back(std::make_unique<typename reactor_type::completion>(this->r, s));
       cs.back()->on_run([&d, &runs]() noexcept {
-        d.enter();
+        d->enter();
         std::this_thread::yield();
-        d.leave();
+        d->leave();
         runs.fetch_add(1);
       });
     }
     // A timer on the strand too.
+    std::atomic<int> ticks{0};
     typename reactor_type::timer t;
     t.set_strand(s);
-    std::atomic<int> ticks{0};
     t.on_expiry([&d, &ticks]() noexcept {
-      d.enter();
-      d.leave();
+      d->enter();
+      d->leave();
       ticks.fetch_add(1);
     });
     t.start_periodic(this->r, duration::from_micros(200));
@@ -336,7 +341,7 @@ TYPED_TEST(IoThreadsTest, StrandSerializesItsObjects) {
     this->stop_threads();
     EXPECT_GE(runs.load(), n);
     EXPECT_EQ(runs.load(), posted.load());
-    EXPECT_EQ(d.overlaps.load(), 0);
+    EXPECT_EQ(d->overlaps.load(), 0);
   }
 }
 
@@ -494,8 +499,7 @@ TYPED_TEST(IoThreadsTest, CancelSignalFromAnotherThread) {
       slots.back()->on_cancel([&runs]() noexcept { runs.fetch_add(1); });
       slots.back()->connect(sig);
     }
-    std::thread emitter([&sig] { EXPECT_TRUE(sig.emit()); });
-    emitter.join();
+    with_threads([&sig](scoped_threads &emitter) { emitter.spawn([&sig]() noexcept { EXPECT_TRUE(sig.emit()); }); });
     EXPECT_TRUE(this->eventually([&runs] { return runs.load() == n; }));
     // Destroying slots while others may still be running is safe.
     slots.clear();
@@ -556,8 +560,10 @@ TYPED_TEST(IoThreadsTest, ClosedStrandRunsNothingMore) {
       (void)next.post();
       after.fetch_add(closed.load() ? 1 : 0);
     };
-    a.on_run([&b, step]() noexcept { step(b); });
-    b.on_run([&a, step]() noexcept { step(a); });
+    RELOCO_UNSAFE("the strand is closed before either is destroyed, so neither runs after that") {
+      a.on_run([&other = test_pin(b), step]() noexcept { step(other); });
+      b.on_run([&other = test_pin(a), step]() noexcept { step(other); });
+    }
     (void)a.post();
     const int before = runs.load();
     EXPECT_TRUE(this->eventually([&] { return runs.load() > before + 2; }));

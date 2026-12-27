@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
@@ -148,7 +150,7 @@ TEST(FlatHashSetTest, MoveConstruction) {
   ASSERT_TRUE(set.try_insert(1));
   ASSERT_TRUE(set.try_insert(2));
 
-  auto moved = std::move(set);
+  auto moved = test_take(set);
   EXPECT_EQ(moved.size(), 2);
   EXPECT_TRUE(moved.contains(1));
   EXPECT_TRUE(moved.contains(2));

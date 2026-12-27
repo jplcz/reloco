@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
@@ -129,7 +131,7 @@ TEST(UniquePtrTest, NullptrConstructedIsNull) {
 TEST(UniquePtrTest, MoveConstructionTransfersOwnershipAndNullsSource) {
   auto ptr = reloco::unique_ptr<plain_widget>::try_create(1);
   ASSERT_TRUE(ptr);
-  reloco::unique_ptr<plain_widget> moved(std::move(*ptr));
+  reloco::unique_ptr<plain_widget> moved(test_moved(ptr));
   EXPECT_TRUE(moved);
   EXPECT_EQ(moved->value, 1);
   EXPECT_FALSE(*ptr);
@@ -140,7 +142,7 @@ TEST(UniquePtrTest, MoveAssignmentResetsPreviousOwnerAndTransfersOwnership) {
   auto second = reloco::unique_ptr<plain_widget>::try_create(2);
   ASSERT_TRUE(first);
   ASSERT_TRUE(second);
-  *first = std::move(*second);
+  *first = test_moved(second);
   EXPECT_EQ((*first)->value, 2);
   EXPECT_FALSE(*second);
 }

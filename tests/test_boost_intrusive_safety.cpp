@@ -118,8 +118,8 @@ TEST(BoostIntrusiveSafeListHookTest, UsableAsOrdinaryListBaseHook) {
   list.push_back(t1);
   list.push_back(t2);
   EXPECT_EQ(list.size(), 2u);
-  list.erase(list.iterator_to(t1));
-  list.erase(list.iterator_to(t2));
+  list.erase(list.s_iterator_to(t1));
+  list.erase(list.s_iterator_to(t2));
   EXPECT_TRUE(list.empty());
 }
 
@@ -129,7 +129,7 @@ TEST(BoostIntrusiveSafeListHookTest, IsLinkedReflectsLinkState) {
   EXPECT_FALSE(t.is_linked());
   list.push_back(t);
   EXPECT_TRUE(t.is_linked());
-  list.erase(list.iterator_to(t));
+  list.erase(list.s_iterator_to(t));
   EXPECT_FALSE(t.is_linked());
 }
 
@@ -153,13 +153,13 @@ TEST(BoostIntrusiveSafeSetHookTest, UsableAsOrdinarySetBaseHook) {
     set.insert(a);
     set.insert(b);
     set.insert(c);
-    auto it = set.begin();
+    auto it = set.cbegin();
     EXPECT_EQ((it++)->value, 1);
     EXPECT_EQ((it++)->value, 2);
     EXPECT_EQ((it++)->value, 3);
-    set.erase(set.iterator_to(a));
-    set.erase(set.iterator_to(b));
-    set.erase(set.iterator_to(c));
+    set.erase(set.s_iterator_to(a));
+    set.erase(set.s_iterator_to(b));
+    set.erase(set.s_iterator_to(c));
   }
 }
 
@@ -200,8 +200,8 @@ TEST(BoostIntrusiveSafeListMemberHookTest, UsableAsOrdinaryListMemberHook) {
   list.push_back(t1);
   list.push_back(t2);
   EXPECT_EQ(list.size(), 2u);
-  list.erase(list.iterator_to(t1));
-  list.erase(list.iterator_to(t2));
+  list.erase(list.s_iterator_to(t1));
+  list.erase(list.s_iterator_to(t2));
   EXPECT_TRUE(list.empty());
 }
 
@@ -222,8 +222,8 @@ TEST(BoostIntrusiveSafeSetMemberHookTest, UsableAsOrdinarySetMemberHook) {
     set.insert(a);
     set.insert(b);
     EXPECT_EQ(set.begin()->value, 1);
-    set.erase(set.iterator_to(a));
-    set.erase(set.iterator_to(b));
+    set.erase(set.s_iterator_to(a));
+    set.erase(set.s_iterator_to(b));
   }
 }
 
@@ -265,8 +265,8 @@ TEST(BoostIntrusiveSafeBsSetHookTest, UsableAsOrdinaryBsSetBaseHook) {
     set.insert(a);
     set.insert(b);
     EXPECT_EQ(set.begin()->value, 1);
-    set.erase(set.iterator_to(a));
-    set.erase(set.iterator_to(b));
+    set.erase(set.s_iterator_to(a));
+    set.erase(set.s_iterator_to(b));
   }
 }
 
@@ -287,8 +287,8 @@ TEST(BoostIntrusiveSafeBsSetMemberHookTest, UsableAsOrdinarySplaySetMemberHook) 
     set.insert(a);
     set.insert(b);
     EXPECT_EQ(set.begin()->value, 1);
-    set.erase(set.iterator_to(a));
-    set.erase(set.iterator_to(b));
+    set.erase(set.s_iterator_to(a));
+    set.erase(set.s_iterator_to(b));
   }
 }
 
@@ -309,8 +309,8 @@ TEST(BoostIntrusiveSafeAvlSetHookTest, UsableAsOrdinaryAvlSetBaseHook) {
     set.insert(a);
     set.insert(b);
     EXPECT_EQ(set.begin()->value, 1);
-    set.erase(set.iterator_to(a));
-    set.erase(set.iterator_to(b));
+    set.erase(set.s_iterator_to(a));
+    set.erase(set.s_iterator_to(b));
   }
 }
 
@@ -331,8 +331,8 @@ TEST(BoostIntrusiveSafeAvlSetMemberHookTest, UsableAsOrdinaryAvlSetMemberHook) {
     set.insert(a);
     set.insert(b);
     EXPECT_EQ(set.begin()->value, 1);
-    set.erase(set.iterator_to(a));
-    set.erase(set.iterator_to(b));
+    set.erase(set.s_iterator_to(a));
+    set.erase(set.s_iterator_to(b));
   }
 }
 

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "test_cell.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
@@ -177,7 +179,7 @@ TEST(SharedPtrTest, LastOwnerReleasingDestroysTheObject) {
 TEST(SharedPtrTest, MoveConstructionTransfersOwnershipAndNullsSource) {
   auto ptr = reloco::try_create_shared<widget>(4);
   ASSERT_TRUE(ptr);
-  reloco::shared_ptr<widget> moved(std::move(*ptr));
+  reloco::shared_ptr<widget> moved(test_moved(ptr));
   EXPECT_TRUE(moved);
   EXPECT_EQ(moved->value, 4);
   EXPECT_FALSE(*ptr);
@@ -189,7 +191,7 @@ TEST(SharedPtrTest, MoveAssignmentResetsPreviousOwnerAndTransfersOwnership) {
   auto second = reloco::try_create_shared<widget>(2);
   ASSERT_TRUE(first);
   ASSERT_TRUE(second);
-  *first = std::move(*second);
+  *first = test_moved(second);
   EXPECT_EQ((*first)->value, 2);
   EXPECT_FALSE(*second);
 }
@@ -351,39 +353,39 @@ TEST(SharedPtrTest, VectorOfSharedPtrsIsRelocatableFriendly) {
 }
 
 TEST(SharedPtrTest, AdoptRunsTheDeleterOnceOnLastRelease) {
-  int calls = 0;
+  const test_cell<int> calls{0};
   RELOCO_UNSAFE("raw is a fresh new'd widget whose ownership the pointer takes; the deleter frees it once") {
     auto *raw = new widget(5);
     {
       auto ptr = reloco::try_adopt_shared(raw, [&calls](widget *w) noexcept {
-        ++calls;
+        ++*calls;
         delete w;
       });
       ASSERT_TRUE(ptr);
       auto copy = *ptr;
       ptr->reset();
-      EXPECT_EQ(calls, 0);
+      EXPECT_EQ(*calls, 0);
       EXPECT_EQ(copy->value, 5);
     }
-    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(*calls, 1);
     EXPECT_EQ(widget::live_count, 0);
   }
 }
 
 TEST(SharedPtrTest, AdoptRunsTheDeleterBeforeWeakPtrsExpire) {
-  int calls = 0;
+  const test_cell<int> calls{0};
   reloco::weak_ptr<widget> weak;
   {
     RELOCO_UNSAFE("the new'd widget's ownership passes to the pointer; the deleter frees it once") {
       auto ptr = reloco::try_adopt_shared(new widget(1), [&calls](widget *w) noexcept {
-        ++calls;
+        ++*calls;
         delete w;
       });
       ASSERT_TRUE(ptr);
       weak = *ptr;
     }
   }
-  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(*calls, 1);
   EXPECT_FALSE(weak.lock());
 }
 
@@ -431,22 +433,22 @@ TEST(SharedPtrTest, AdoptAcceptsFunctionPointerAndMoveOnlyCapture) {
 }
 
 TEST(SharedPtrTest, AdoptedAliasAndCastKeepTheDeleterAlive) {
-  int calls = 0;
+  const test_cell<int> calls{0};
   reloco::shared_ptr<base_widget> base;
   {
     RELOCO_UNSAFE("the new'd widget's ownership passes to the pointer; the deleter frees it once") {
       auto derived = reloco::try_adopt_shared(new derived_widget(6), [&calls](derived_widget *w) noexcept {
-        ++calls;
+        ++*calls;
         delete w;
       });
       ASSERT_TRUE(derived);
       base = *derived;
     }
   }
-  EXPECT_EQ(calls, 0);
+  EXPECT_EQ(*calls, 0);
   EXPECT_EQ(base->tag(), 6);
   base.reset();
-  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(*calls, 1);
 }
 
 TEST(SharedPtrTest, AdoptedObjectSupportsSharedFromThis) {
@@ -532,10 +534,10 @@ TEST(SharedPtrTest, WithDeleterRunsFinalizerThenDestroysAndFrees) {
 
 TEST(SharedPtrTest, WithDeleterReportsAllocationAndConstructionFailure) {
   reloco::allocator_ref exhausted = reloco::allocator<exhausted_allocator_tag>::ref();
-  int calls = 0;
-  auto count = [&calls](creatable_widget *) noexcept { ++calls; };
+  const test_cell<int> calls{0};
+  auto count = [&calls](creatable_widget *) noexcept { ++*calls; };
   auto no_memory =
-      reloco::try_allocate_shared_with_deleter<widget>(exhausted, [&calls](widget *) noexcept { ++calls; }, 1);
+      reloco::try_allocate_shared_with_deleter<widget>(exhausted, [&calls](widget *) noexcept { ++*calls; }, 1);
   ASSERT_FALSE(no_memory);
   EXPECT_EQ(no_memory.error(), reloco::error::allocation_failed);
 
@@ -543,7 +545,7 @@ TEST(SharedPtrTest, WithDeleterReportsAllocationAndConstructionFailure) {
   auto bad = reloco::try_allocate_shared_with_deleter<creatable_widget>(heap, count, -1);
   ASSERT_FALSE(bad);
   EXPECT_EQ(bad.error(), reloco::error::invalid_argument);
-  EXPECT_EQ(calls, 0);
+  EXPECT_EQ(*calls, 0);
 }
 
 TEST(SharedPtrExtrasTest, CountsDowngradeAndPtrEq) {
