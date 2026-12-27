@@ -5,6 +5,8 @@
 ### Fixed
 
 - `optional<T &>` is Send and Sync when `T` is Sync.
+- `RELOCO_SHARED` libraries lacked the code of HTTP, WebSocket, TOML, `bytes`, ring buffers, trees and `io::file`, and
+  did not build on Windows with `http.hpp` or `websocket.hpp`.
 
 ## v0.10.1
 

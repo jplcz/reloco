@@ -182,9 +182,9 @@ public:
   [[nodiscard]] bool idle() const noexcept { return header_size_ == 0 && !in_frame_ && !in_message_; }
 
 private:
-  [[nodiscard]] unexpected<error> fail(error e) noexcept;
-  [[nodiscard]] result<void> begin_frame() noexcept;
-  [[nodiscard]] result<message> end_message() noexcept RELOCO_LIFETIMEBOUND;
+  [[nodiscard]] RELOCO_API unexpected<error> fail(error e) noexcept;
+  [[nodiscard]] RELOCO_API result<void> begin_frame() noexcept;
+  [[nodiscard]] RELOCO_API result<message> end_message() noexcept RELOCO_LIFETIMEBOUND;
 
   span<std::byte> storage_;
   std::size_t size_{0}; // of the message so far

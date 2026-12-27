@@ -182,9 +182,9 @@ private:
     last_line_feed,
     ended
   };
-  [[nodiscard]] result<void> take_framing(unsigned char c) noexcept;
-  [[nodiscard]] result<void> ignore(unsigned char c) noexcept;
-  [[nodiscard]] result<void> expect(unsigned char c, unsigned char wanted, state next) noexcept;
+  [[nodiscard]] RELOCO_API result<void> take_framing(unsigned char c) noexcept;
+  [[nodiscard]] RELOCO_API result<void> ignore(unsigned char c) noexcept;
+  [[nodiscard]] RELOCO_API result<void> expect(unsigned char c, unsigned char wanted, state next) noexcept;
 
   body_framing::kind how_;
   state at_{state::size_first};
@@ -219,11 +219,11 @@ public:
 
 private:
   enum class stage : unsigned char { nothing, headers, finished };
-  void begin() noexcept;
-  void put(string_view text) noexcept;
-  void put_number(std::uint64_t value) noexcept;
-  void put_version(version v) noexcept;
-  void require(bool ok, error otherwise) noexcept;
+  RELOCO_API void begin() noexcept;
+  RELOCO_API void put(string_view text) noexcept;
+  RELOCO_API void put_number(std::uint64_t value) noexcept;
+  RELOCO_API void put_version(version v) noexcept;
+  RELOCO_API void require(bool ok, error otherwise) noexcept;
 
   RELOCO_LT(output) span<std::byte> out_;
   std::size_t size_{0};
