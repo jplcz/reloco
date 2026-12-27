@@ -97,6 +97,11 @@ struct inflate_workspace {
 [[nodiscard]] RELOCO_API result<inflate_result> inflate(span<const std::byte> in, span<std::byte> out,
                                                         inflate_workspace &work) noexcept;
 
+/** @brief Decompresses all of @p in, one message as `deflate_message` or RFC 7692 (WebSocket) makes it, into @p out;
+ * the bytes written. */
+[[nodiscard]] RELOCO_API result<std::size_t> inflate_message(span<const std::byte> in, span<std::byte> out,
+                                                             inflate_workspace &work) noexcept;
+
 /** @brief Decompresses the zlib stream at the start of @p in into @p out and checks its Adler-32. */
 [[nodiscard]] RELOCO_API result<inflate_result> zlib_decompress(span<const std::byte> in, span<std::byte> out,
                                                                 inflate_workspace &work) noexcept;

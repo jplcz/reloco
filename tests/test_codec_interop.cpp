@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <memory>
 #include <random>
 #include <vector>
 
@@ -308,6 +309,54 @@ TEST_F(CodecInteropTest, Lz4LegacyStreamOfLiblz4Blocks) {
   EXPECT_EQ(r.value().consumed, stream_size);
   ASSERT_EQ(r.value().produced, n);
   ASSERT_TRUE(same(out, data, n));
+}
+#endif
+
+#if defined(RELOCO_TEST_HAVE_ZLIB)
+TEST_F(CodecInteropTest, Messages) { // as WebSocket sends them: a sync flush without its last four bytes
+  const auto packer = std::make_unique<reloco::deflate_workspace>();
+  const auto unpacker = std::make_unique<reloco::inflate_workspace>();
+  std::mt19937 rng(17);
+  for (int t = 0; t < 200; ++t) {
+    RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call; pointer fields are set to "
+                  "live objects the test made") {
+      const std::size_t n = t == 0 ? 0 : rng() % 100'000U;
+      const buffer in = sample(rng, t, n);
+      buffer packed(reloco::deflate_bound(n) + 16U);
+      const auto size = reloco::deflate_message(in_span(in, n), out_span(packed), *packer);
+      ASSERT_TRUE(size);
+      const buffer tail{0x00, 0x00, 0xFF, 0xFF};
+      std::copy(tail.begin(), tail.end(), packed.begin() + static_cast<std::ptrdiff_t>(*size));
+      buffer back(n + 1U);
+      z_stream z{};
+      ASSERT_EQ(inflateInit2(&z, -15), Z_OK);
+      z.next_in = packed.data();
+      z.avail_in = static_cast<uInt>(*size + 4U);
+      z.next_out = back.data();
+      z.avail_out = static_cast<uInt>(back.size());
+      EXPECT_EQ(inflate(&z, Z_SYNC_FLUSH), Z_OK);
+      EXPECT_EQ(z.avail_in, 0U);
+      EXPECT_EQ(z.total_out, n);
+      EXPECT_TRUE(same(in, back, n));
+      inflateEnd(&z);
+
+      z = {};
+      ASSERT_EQ(deflateInit2(&z, 1 + t % 9, Z_DEFLATED, -15, 8, t % 5), Z_OK);
+      buffer theirs(deflateBound(&z, static_cast<uLong>(n)) + 64U);
+      z.next_in = const_cast<unsigned char *>(in.data());
+      z.avail_in = static_cast<uInt>(n);
+      z.next_out = theirs.data();
+      z.avail_out = static_cast<uInt>(theirs.size());
+      EXPECT_EQ(deflate(&z, Z_SYNC_FLUSH), Z_OK);
+      const std::size_t made = z.total_out;
+      deflateEnd(&z);
+      ASSERT_GE(made, 5U);
+      const auto got = reloco::inflate_message(in_span(theirs, made - 4U), out_span(back), *unpacker);
+      ASSERT_TRUE(got);
+      EXPECT_EQ(*got, n);
+      EXPECT_TRUE(same(in, back, n));
+    }
+  }
 }
 #endif
 

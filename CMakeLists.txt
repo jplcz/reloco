@@ -528,6 +528,11 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_net_address.cpp
         tests/test_http.cpp
         tests/test_websocket.cpp
+        tests/test_id_allocator.cpp
+        tests/test_cobs.cpp
+        tests/test_radix_map.cpp
+        tests/test_uuid.cpp
+        tests/test_flash_store.cpp
         tests/test_net_socket.cpp
         tests/test_command_line.cpp
         tests/test_bulk_append.cpp

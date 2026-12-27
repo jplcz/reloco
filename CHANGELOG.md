@@ -2,8 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- `flash_store.hpp`: named settings in flash memory that survive a loss of power at any moment, with wear levelling.
+- `radix_map.hpp`: a sparse map from integers to values that threads read without a lock.
+- `id_allocator.hpp`: small unique integers, such as handles and interrupt numbers, from a lock-free bitmap.
+- `cobs.hpp`: packets with a CRC over a serial line.
+- `uuid.hpp`: reading, writing and making UUIDs.
+- WebSocket compression (`permessage-deflate`), if both sides agree to it; `deflate_message` and `inflate_message`.
+
 ### Changed
 
+- `epoch_reclaim.hpp`: `epoch_handle` and `epoch_guard` are now `epoch_thread` and `epoch_pin`. `epoch.hpp` has the old
+  names too, so no program could include both.
 - `tls_slot_vector` and `tls_local_slots` lend values to a function: `with` and `with_or_create`. The vector's
   `try_find` and `get_or_create` need exclusive access, and `tls_local_slots` has only the unsafe `*_unguarded` forms.
 

@@ -95,7 +95,9 @@ public:
                                                   : 1024U),
         lazy_(level != deflate_level::fastest) {}
 
-  [[nodiscard]] result<std::size_t> run() noexcept {
+  /** @brief With @p message, no block says it is the last, and the header of an empty stored one follows. */
+  [[nodiscard]] result<std::size_t> run(bool message = false) noexcept {
+    message_ = message;
     head_.fill(std::uint16_t{0});
     begin_block(0);
     std::size_t at = 0;
@@ -129,6 +131,9 @@ public:
     }
     if (!last_written_) {
       end_block(at, true);
+    }
+    if (message) {
+      bits_.put(0, 3);
     }
     bits_.align();
     if (bits_.full) {
@@ -215,6 +220,7 @@ private:
 
   void end_block(std::size_t at, bool last) noexcept {
     last_written_ = last;
+    last = last && !message_;
     // The bits for all lengths and distances beyond their codes, which are the same with any codes.
     std::uint64_t extra = 0;
     for (std::size_t s = 265; s < 285; ++s) {
@@ -493,6 +499,7 @@ private:
   unsigned depth_;
   bool lazy_;
   bool last_written_{false};
+  bool message_{false};
 };
 
 /** @brief @p in compressed, between @p head and the @p tail_size low bytes of @p tail. */
@@ -523,6 +530,11 @@ private:
 RELOCO_API result<std::size_t> deflate(span<const std::byte> in, span<std::byte> out, detail::deflate_space work,
                                        deflate_level level) noexcept {
   return detail::deflater(in, out, work, level).run();
+}
+
+RELOCO_API result<std::size_t> deflate_message(span<const std::byte> in, span<std::byte> out,
+                                               detail::deflate_space work, deflate_level level) noexcept {
+  return detail::deflater(in, out, work, level).run(true);
 }
 
 RELOCO_API result<std::size_t> zlib_compress(span<const std::byte> in, span<std::byte> out, detail::deflate_space work,

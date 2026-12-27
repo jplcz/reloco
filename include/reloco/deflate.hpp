@@ -86,6 +86,11 @@ using deflate_workspace = basic_deflate_workspace<>;
 [[nodiscard]] RELOCO_API result<std::size_t> deflate(span<const std::byte> in, span<std::byte> out,
                                                      detail::deflate_space work,
                                                      deflate_level level = deflate_level::balanced) noexcept;
+/** @brief Compresses one message of a protocol that keeps its connection open, such as WebSocket (RFC 7692): a raw
+ * stream without an end, up to the byte boundary after the last block. `inflate_message` is the reverse. */
+[[nodiscard]] RELOCO_API result<std::size_t> deflate_message(span<const std::byte> in, span<std::byte> out,
+                                                             detail::deflate_space work,
+                                                             deflate_level level = deflate_level::balanced) noexcept;
 /** @brief The same into a zlib stream, with an Adler-32 of the data. */
 [[nodiscard]] RELOCO_API result<std::size_t> zlib_compress(span<const std::byte> in, span<std::byte> out,
                                                            detail::deflate_space work,

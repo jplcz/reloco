@@ -11,7 +11,7 @@
  * it. Epoch reclamation puts it aside until every thread that could be has finished.
  *
  * - An `epoch_collector` is shared by all threads and keeps what is waiting to be freed.
- * - Each thread registers and gets an `epoch_handle`; `pin()` on it gives an `epoch_guard`. Nothing a thread can read
+ * - Each thread registers and gets an `epoch_thread`; `pin()` on it gives an `epoch_pin`. Nothing a thread can read
  *   while it holds a guard is freed before the guard ends.
  * - An `epoch_ptr<T>` owns a value that is read under a guard and replaced at any time.
  *
@@ -57,9 +57,10 @@
 namespace reloco {
 
 class epoch_collector;
-class epoch_handle;
-class epoch_guard;
+class epoch_thread;
+class epoch_pin;
 template <typename T> class epoch_ptr;
+template <typename T> class radix_map; // radix_map.hpp
 
 namespace detail {
 
@@ -88,8 +89,8 @@ public:
 
 private:
   friend class reloco::epoch_collector;
-  friend class reloco::epoch_handle;
-  friend class reloco::epoch_guard;
+  friend class reloco::epoch_thread;
+  friend class reloco::epoch_pin;
 
   void enter() const noexcept;
   void leave() const noexcept;
@@ -137,7 +138,7 @@ public:
   }
 
   /** @brief Adds the calling thread. The handle may move to another thread, but serves one at a time. */
-  [[nodiscard]] result<epoch_handle> try_register() const & noexcept RELOCO_LIFETIMEBOUND;
+  [[nodiscard]] result<epoch_thread> try_register() const & noexcept RELOCO_LIFETIMEBOUND;
 
   /**
    * @brief Frees what no thread can be reading any more. This happens by itself as values are retired; call it when
@@ -157,6 +158,7 @@ public:
 
 private:
   template <typename> friend class epoch_ptr;
+  template <typename> friend class radix_map;
   friend class detail::epoch_participant;
 
   // Collecting looks at every participant, so not every retired value should start it.
@@ -278,23 +280,24 @@ private:
 };
 
 /** @brief Proof that the thread is pinned: what it loads under this guard stays valid until the guard ends. */
-class [[nodiscard]] RELOCO_POINTER epoch_guard : private detail::requires_explicit_send_sync {
+class [[nodiscard]] RELOCO_POINTER epoch_pin : private detail::requires_explicit_send_sync {
 public:
-  epoch_guard(epoch_guard &&other) noexcept : participant_(std::exchange(other.participant_, nullptr)) {}
-  epoch_guard(const epoch_guard &) = delete;
-  epoch_guard &operator=(const epoch_guard &) = delete;
-  epoch_guard &operator=(epoch_guard &&) = delete;
-  ~epoch_guard() {
+  epoch_pin(epoch_pin &&other) noexcept : participant_(std::exchange(other.participant_, nullptr)) {}
+  epoch_pin(const epoch_pin &) = delete;
+  epoch_pin &operator=(const epoch_pin &) = delete;
+  epoch_pin &operator=(epoch_pin &&) = delete;
+  ~epoch_pin() {
     if (participant_ != nullptr) {
       RELOCO_UNSAFE("participant_ belongs to the handle this guard borrows") { participant_->leave(); }
     }
   }
 
 private:
-  friend class epoch_handle;
+  friend class epoch_thread;
   template <typename> friend class epoch_ptr;
+  template <typename> friend class radix_map;
 
-  explicit epoch_guard(const detail::epoch_participant &participant RELOCO_LIFETIMEBOUND) noexcept
+  explicit epoch_pin(const detail::epoch_participant &participant RELOCO_LIFETIMEBOUND) noexcept
       : participant_(&participant) {
     participant.enter();
   }
@@ -308,7 +311,7 @@ private:
   // The value is not freed while guard lives.
   template <typename T>
   RELOCO_UNSAFE("callers pass a value that could still be reached after guard's thread was pinned")
-  [[nodiscard]] static const T &keep(const epoch_guard & /*guard*/, const T &value RELOCO_LIFETIMEBOUND) noexcept {
+  [[nodiscard]] static const T &keep(const epoch_pin & /*guard*/, const T &value RELOCO_LIFETIMEBOUND) noexcept {
     return value;
   }
 
@@ -316,21 +319,21 @@ private:
 };
 
 /** @brief A thread's registration with an `epoch_collector`, which it borrows. */
-class RELOCO_OWNER epoch_handle : private detail::requires_explicit_send_sync {
+class RELOCO_OWNER epoch_thread : private detail::requires_explicit_send_sync {
 public:
-  epoch_handle(epoch_handle &&) noexcept = default;
-  epoch_handle &operator=(epoch_handle &&) noexcept = default;
-  epoch_handle(const epoch_handle &) = delete;
-  epoch_handle &operator=(const epoch_handle &) = delete;
-  ~epoch_handle() = default;
+  epoch_thread(epoch_thread &&) noexcept = default;
+  epoch_thread &operator=(epoch_thread &&) noexcept = default;
+  epoch_thread(const epoch_thread &) = delete;
+  epoch_thread &operator=(const epoch_thread &) = delete;
+  ~epoch_thread() = default;
 
   /** @brief Starts reading. Guards may overlap; the thread is pinned until the last one ends. */
-  epoch_guard pin() const & noexcept RELOCO_LIFETIMEBOUND { return epoch_guard(*participant_); }
-  epoch_guard pin() const && = delete;
+  epoch_pin pin() const & noexcept RELOCO_LIFETIMEBOUND { return epoch_pin(*participant_); }
+  epoch_pin pin() const && = delete;
 
 private:
   friend class epoch_collector;
-  explicit epoch_handle(unique_ptr<detail::epoch_participant> participant) noexcept
+  explicit epoch_thread(unique_ptr<detail::epoch_participant> participant) noexcept
       : participant_(std::move(participant)) {}
 
   unique_ptr<detail::epoch_participant> participant_;
@@ -380,15 +383,15 @@ public:
 
   /** @brief The current value, if any, for as long as @p guard lives. @p guard must be of the same collector. */
   [[nodiscard]] optional<const T &>
-  load(const epoch_guard &guard RELOCO_LIFETIMEBOUND) const & noexcept RELOCO_LIFETIMEBOUND {
+  load(const epoch_pin &guard RELOCO_LIFETIMEBOUND) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(guard.belongs_to(collector_), "epoch_ptr::load: guard of another collector");
     const node_type *const now = node_.load(std::memory_order_seq_cst);
     if (now == nullptr) {
       return nullopt;
     }
-    RELOCO_UNSAFE("the guard was there before this load") { return epoch_guard::keep(guard, now->value); }
+    RELOCO_UNSAFE("the guard was there before this load") { return epoch_pin::keep(guard, now->value); }
   }
-  optional<const T &> load(const epoch_guard &) const && = delete;
+  optional<const T &> load(const epoch_pin &) const && = delete;
 
   /** @brief Replaces the value; the old one is freed once nobody can be reading it. Fails only to allocate. */
   result<void> try_store(T value RELOCO_REQUIRE_STATIC) const noexcept {
@@ -407,7 +410,7 @@ public:
    * @brief Replaces the value with what @p f makes of it: `f(optional<const T &>)` returns a `result<T>` whose error is
    * passed on. If someone replaces the value meanwhile, @p f runs again on the newer one.
    */
-  template <typename F> result<void> try_update(const epoch_guard &guard, F &&f) const noexcept {
+  template <typename F> result<void> try_update(const epoch_pin &guard, F &&f) const noexcept {
     RELOCO_ASSERT(guard.belongs_to(collector_), "epoch_ptr::try_update: guard of another collector");
     for (;;) {
       node_type *seen = node_.load(std::memory_order_seq_cst);
@@ -477,7 +480,7 @@ inline detail::epoch_participant::epoch_participant(const epoch_collector &colle
 }
 
 inline detail::epoch_participant::~epoch_participant() {
-  RELOCO_ASSERT(guards_.get() == 0, "epoch_handle destroyed before one of its guards");
+  RELOCO_ASSERT(guards_.get() == 0, "epoch_thread destroyed before one of its guards");
   collector_.remove(*this);
 }
 
@@ -498,12 +501,12 @@ inline void detail::epoch_participant::leave() const noexcept {
   }
 }
 
-inline result<epoch_handle> epoch_collector::try_register() const & noexcept {
+inline result<epoch_thread> epoch_collector::try_register() const & noexcept {
   auto participant = unique_ptr<detail::epoch_participant>::try_allocate(alloc_, *this);
   if (!participant) {
     return reloco::unexpected(participant.error());
   }
-  return epoch_handle(std::move(*participant));
+  return epoch_thread(std::move(*participant));
 }
 
 template <>
@@ -513,10 +516,10 @@ struct RELOCO_UNSAFE("its lists change under a lock, and its epoch is atomic")
     is_sync<epoch_collector> : std::true_type {};
 template <>
 struct RELOCO_UNSAFE("the participant's count is used only through the handle, which one thread has at a time")
-    is_send<epoch_handle> : std::true_type {};
-template <> struct is_sync<epoch_handle> : std::false_type {};
-template <> struct is_send<epoch_guard> : std::false_type {};
-template <> struct is_sync<epoch_guard> : std::false_type {};
+    is_send<epoch_thread> : std::true_type {};
+template <> struct is_sync<epoch_thread> : std::false_type {};
+template <> struct is_send<epoch_pin> : std::false_type {};
+template <> struct is_sync<epoch_pin> : std::false_type {};
 template <typename T>
 struct RELOCO_UNSAFE("it owns a T, and its collector is Sync")
     is_send<epoch_ptr<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};

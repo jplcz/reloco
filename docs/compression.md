@@ -59,6 +59,8 @@ auto size = reloco::gzip_compress(data, buffer, work, reloco::deflate_level::bal
 
 - `deflate`, `zlib_compress` and `gzip_compress` write one whole stream. A buffer that turns out too small is
   `error::capacity_exceeded`; `deflate_bound` is always enough.
+- `deflate_message` writes one message of a longer exchange, such as WebSocket's, without an end of the stream;
+  `inflate_message` reads it.
 - The levels are `fastest`, `balanced` (sizes within about 0.1% of zlib's level 6 in our tests) and `smallest`.
 - `basic_deflate_workspace<Bits>` looks back 2^`Bits` bytes, from 9 to 15 (the default). 12 takes 24 KiB, 10 takes
   11 KiB, and compresses less.

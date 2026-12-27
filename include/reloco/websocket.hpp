@@ -26,7 +26,11 @@
  *   such as `posix/entropy.hpp`. A server does not mask.
  * - A `ping` is answered with a `pong` of the same data, and a `close` with a `close`; the reader hands them over and
  *   answers nothing itself.
- * - Extensions, such as compression, are not supported, and never agreed to.
+ * - Compression (`permessage-deflate`, RFC 7692) is used only if the program asks for it on both sides of this file:
+ *   `accept_compression` or `offer_compression` in the handshake, a `message_reader` with a `decompressor`, and
+ *   `deflate_message` for what it sends. Each message is compressed alone, so a connection keeps no window between
+ * them. Do not compress secrets together with text that others choose: the length tells about the secret (CRIME,
+ * BREACH).
  *
  * Errors: `protocol_error` for a peer that breaks the rules, `bad_message` for text that is not UTF-8,
  * `message_too_large` for a message longer than the storage. `close_code_for` gives the code to close with.
@@ -39,6 +43,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "http.hpp"
+#include "inflate.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -48,6 +53,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 
 namespace reloco {
 
@@ -64,13 +70,31 @@ namespace websocket {
  * another version of the protocol than 13. */
 [[nodiscard]] RELOCO_LT_RETURN(input)
     RELOCO_API result<string_view> check_request(const http::request_head &request RELOCO_LT_INNER(input)) noexcept;
-/** @brief Whether @p response opens the WebSocket that the request with @p key asked for; `protocol_error` if not. */
-[[nodiscard]] RELOCO_API result<void> check_response(const http::response_head &response, string_view key) noexcept;
+/** @brief Whether @p response opens the WebSocket that the request with @p key asked for; `protocol_error` if not.
+ * @p offered tells that the request had `offer_compression`; `uses_compression` then tells whether it was accepted. */
+[[nodiscard]] RELOCO_API result<void> check_response(const http::response_head &response, string_view key,
+                                                     bool offered = false) noexcept;
 
 /** @brief Writes the request, except for its end: more headers and `finish` may follow. */
 RELOCO_API void write_request(http::head_writer &to, string_view target, string_view host, string_view key) noexcept;
 /** @brief Writes the response that accepts @p key, except for its end. */
 RELOCO_API void write_response(http::head_writer &to, string_view key) noexcept;
+
+/** @brief A client's offer of compression that a server can accept. */
+struct compression_terms {
+  /** @brief If the client limits the window that the server compresses with, its size in bits, to be confirmed. */
+  optional<unsigned> server_window_bits{};
+};
+/** @brief The first offer of compression in @p request that a server can accept, which compresses with a window of
+ * @p window_bits, the size of its `basic_deflate_workspace`. */
+[[nodiscard]] RELOCO_API optional<compression_terms> accept_compression(const http::request_head &request,
+                                                                        unsigned window_bits = 15) noexcept;
+/** @brief Adds the header that accepts @p terms to a response. */
+RELOCO_API void write_compression(http::head_writer &to, const compression_terms &terms) noexcept;
+/** @brief Adds the header that offers compression to a request. */
+RELOCO_API void offer_compression(http::head_writer &to) noexcept;
+/** @brief Whether the server accepted the offer; @p response has passed `check_response`. */
+[[nodiscard]] RELOCO_API bool uses_compression(const http::response_head &response) noexcept;
 
 // ---- frames -----------------------------------------------------------------------------------------------------
 
@@ -82,14 +106,17 @@ enum class opcode : unsigned char { continuation = 0, text = 1, binary = 2, clos
 
 struct frame_header {
   opcode op{opcode::continuation};
-  bool final{true}; ///< The last frame of its message.
+  bool final{true};       ///< The last frame of its message.
+  bool compressed{false}; ///< In the first frame of a message: its data is compressed.
   optional<mask_key> mask{};
   std::uint64_t length{0}; ///< Of the data after the header.
   std::size_t size{0};     ///< Of the header itself, once parsed.
 };
 
-/** @brief Parses the header at the beginning of @p bytes; nothing if it is not all there. */
-[[nodiscard]] RELOCO_API result<optional<frame_header>> parse_frame_header(span<const std::byte> bytes) noexcept;
+/** @brief Parses the header at the beginning of @p bytes; nothing if it is not all there. A compressed message is a
+ * `protocol_error` unless @p compression was agreed to. */
+[[nodiscard]] RELOCO_API result<optional<frame_header>> parse_frame_header(span<const std::byte> bytes,
+                                                                           bool compression = false) noexcept;
 
 /** @brief The bytes that go before a frame's data. */
 class frame_prefix {
@@ -163,11 +190,21 @@ struct RELOCO_POINTER message_part {
   optional<websocket::message> message{};
 };
 
+/** @brief What a `message_reader` needs for compressed messages. */
+struct RELOCO_POINTER decompressor {
+  span<std::byte> storage; ///< Takes one message after decompression; a longer one is `message_too_large`.
+  inflate_workspace &work;
+};
+
 /** @brief Puts messages together from the bytes of a connection. */
 class RELOCO_POINTER message_reader {
 public:
   /** @brief @p storage takes one message; a longer one is `message_too_large`. */
   message_reader(role self, span<std::byte> storage RELOCO_LIFETIMEBOUND) noexcept : storage_(storage), self_(self) {}
+  /** @brief For a connection with compression. @p storage takes one message as it is sent. */
+  message_reader(role self, span<std::byte> storage RELOCO_LIFETIMEBOUND,
+                 decompressor unpack RELOCO_LIFETIMEBOUND) noexcept
+      : storage_(storage), unpack_(unpack), self_(self) {}
 
   /**
    * @brief Looks at @p in, the bytes that follow those consumed so far, up to the end of a message. Without one, all of
@@ -187,6 +224,7 @@ private:
   [[nodiscard]] RELOCO_API result<message> end_message() noexcept RELOCO_LIFETIMEBOUND;
 
   span<std::byte> storage_;
+  optional<decompressor> unpack_{};
   std::size_t size_{0}; // of the message so far
   array<std::byte, 125> control_{};
   array<std::byte, 14> header_{};
@@ -196,6 +234,7 @@ private:
   optional<error> failure_{};
   role self_;
   opcode message_op_{opcode::binary};
+  bool message_compressed_{false};
   bool in_frame_{false};
   bool in_message_{false};
   bool closed_{false};

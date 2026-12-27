@@ -19,6 +19,7 @@
 
 #if RELOCO_IO_HAS_DEFAULT_PLATFORM
 
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -149,6 +150,20 @@ TEST_F(IoHttpTest, LongHead) {
   EXPECT_EQ(*server.e, error::capacity_exceeded);
 }
 
+TEST(IoWebSocketTest, AppendsCompressedMessages) {
+  auto out = io::write_buffer::try_create(64);
+  ASSERT_TRUE(out);
+  const string_view hello("\xf2\x48\xcd\xc9\xc9\x07\x00", 7); // from RFC 7692
+  ASSERT_TRUE(io::append_compressed_message(*out, ws::message_kind::text, hello.as_bytes()));
+  const test_cell<reloco::inflate_workspace> work;
+  reloco::array<std::byte, 16> storage{};
+  reloco::array<std::byte, 16> unpacked{};
+  ws::message_reader reader(ws::role::client, storage.as_span(), {unpacked.as_span(), *work});
+  const auto part = reader.next(out->pending());
+  ASSERT_TRUE(part && part->message.has_value());
+  EXPECT_EQ(str(part->message->text()), "Hello");
+}
+
 TEST_F(IoHttpTest, MessagesWithHandlers) {
   const stream a = pair.first();
   const stream b = pair.second();
@@ -160,6 +175,7 @@ TEST_F(IoHttpTest, MessagesWithHandlers) {
   ASSERT_TRUE(io::append_message(*out, ws::message_kind::ping, {}, key));
   EXPECT_EQ(io::append_message(*out, ws::message_kind::ping, sv(longer).as_bytes(), key).error(),
             error::invalid_argument);
+  EXPECT_EQ(io::append_compressed_message(*out, ws::message_kind::ping, {}, key).error(), error::invalid_argument);
   EXPECT_EQ(io::append_message(*out, ws::message_kind::text, sv(longer).as_bytes(), key).error(),
             error::capacity_exceeded);
   io::stream_write_buffered_operation<stream> write(r);

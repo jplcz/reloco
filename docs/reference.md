@@ -42,6 +42,8 @@ where, not a tutorial.
 | `sparse_set.hpp` | `sparse_set<Index>`, `inline_sparse_set<Universe, Index>`, `sparse_set_erase_result` | Set of small unsigned integers with O(1) insert, erase and lookup, iterable as one gap-free array (heap-grown or fixed inline universe) |
 | `string_interner.hpp` | `string_interner`, `string_interner::symbol` | Stores each distinct string once in an internal arena and hands out dense 32-bit symbols; views stay valid until `clear()` |
 | `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
+| `flash_store.hpp` | `flash_store<Flash>`, `flash_geometry` | Named settings in flash memory that survive a loss of power at any moment, with wear levelling |
+| `id_allocator.hpp` | `inline_id_allocator<Count>`, `id_allocator`, `id_lease` | Small unique integers from a bitmap, lowest first or in turn, lock-free and without allocation (Linux's IDA) |
 | `bloom_filter.hpp` | `bloom_filter<T, H>` | Probabilistic set: exact "not present", ~1% false positives at 10 bits per value; integer-only sizing |
 | `optional.hpp` | `optional<T>`, `nullopt_t`, `nullopt` | Zero-allocation, conditionally-present value wrapper with tri-tier access |
 | `optional_ref.hpp` | `optional<T &>`, `optional_ref<T>` | A reference or nothing (Rust's `Option<&T>`): made only from a reference, safe to read, trivially copyable; `optional_ref<T>` is another name for `optional<T &>` |
@@ -114,7 +116,8 @@ where, not a tutorial.
 | `net/address.hpp` | `net::socket_address`, `ipv4_address`, `ipv6_address` | Addresses, parsed and written without the system |
 | `net/socket.hpp` | `net::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The sockets of the system being built for: `posix/socket.hpp` or `windows/socket.hpp` |
 | `http.hpp` | `http::parse_request`, `parse_response`, `find_head`, `framing_of`, `body_decoder`, `head_writer`, `chunk_header` | HTTP/1.1 messages, parsed and written in the caller's memory |
-| `websocket.hpp` | `websocket::message_reader`, `check_request`, `write_response`, `write_request`, `check_response`, `frame_prefix`, `close_data` | WebSocket handshake, frames and messages in the caller's memory |
+| `websocket.hpp` | `websocket::message_reader`, `check_request`, `write_response`, `write_request`, `check_response`, `frame_prefix`, `close_data` | WebSocket handshake, frames, messages and compression in the caller's memory |
+| `uuid.hpp` | `uuid`, `uuid_namespace` | UUIDs (RFC 9562): text, versions 4, 5 and 7, and the byte order of GUIDs |
 | `windows/socket.hpp` | `windows::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The same sockets on Winsock, which starts by itself |
 | `windows/error.hpp` | `windows::from_code` | The `error` for a Windows or Winsock error code |
 | `posix/terminal.hpp` | `posix::terminal_mode`, `is_terminal`, `get_terminal_size` | Raw or no-echo mode, undone by the destructor |
@@ -138,6 +141,7 @@ where, not a tutorial.
 | `as_ref.hpp` | `as_span(c)`, `as_mut_span(c)`, `as_bytes(c)`, `as_str(c)` | Rust `AsRef`/`AsMut`: named borrows of an lvalue contiguous container as a view; temporaries are rejected at compile time, see [convert.md](convert.md) |
 | `hash.hpp` | `hash_one<H>(x)`, `hash_with(hasher, x)`, `hash_value(h, x)`, `hash_traits<T>`, `fnv1a_hasher`, `mix_hasher`, `hash<T, H>` | Rust `Hash`/`Hasher`: type-feeds-hasher split without `std::hash`; deterministic, not HashDoS-resistant (keyed SipHash: `siphash.hpp`), see [hash.md](hash.md) |
 | `crc.hpp` | `crc<Params, Mode>`, `crc_params<...>`, `crc_mode`, `crc8`, `crc16_ccitt_false`, `crc16_xmodem`, `crc16_modbus`, `crc32`, `crc32c`, `crc32_mpeg2`, `crc64_xz`, `crc64_ecma182` | `constexpr` CRC engine for any catalogue CRC of 8-64 bits, bitwise or table-driven, with incremental `update` and zlib-style `resume` |
+| `cobs.hpp` | `cobs_encode`, `cobs_decode`, `write_frame`, `frame_reader<Crc>` | Packets over a serial line: COBS and a CRC, back in step after lost bytes |
 | `random.hpp` | `splitmix64`, `xoshiro256ss`, `pcg32`, `next_u64`, `uniform_below`, `uniform_in`, `uniform_unit`, `bernoulli`, `shuffle` | Small deterministic non-cryptographic generators (UniformRandomBitGenerator-compatible) and unbiased range helpers |
 | `siphash.hpp` | `siphash13_hasher`, `siphash24_hasher`, `basic_siphash_hasher<C, D>`, `siphash_key` | Keyed SipHash hashers for hash tables fed untrusted keys (HashDoS resistance) |
 | `xxhash.hpp` | `xxh64_hasher`, `xxh64(bytes, seed)` | XXH64, bit-identical to the reference xxHash; fast on long inputs |
@@ -177,7 +181,8 @@ where, not a tutorial.
 | `watch.hpp` | `watch_channel<T>`, `watch_sender<T>`, `watch_receiver<T>` | One sender keeps a value up to date; receivers read the latest and wait for changes (blocking `tokio::sync::watch`) |
 | `broadcast.hpp` | `broadcast_channel<T>`, `broadcast_sender<T>`, `broadcast_receiver<T>` | Every receiver gets every value; one that falls more than the capacity behind is told how many it lost (blocking `tokio::sync::broadcast`) |
 | `arc_swap.hpp` | `arc_swap<T>` | A `shared_ptr<T>` that threads replace while others load it without a lock (Rust's `arc-swap`) |
-| `epoch_reclaim.hpp` | `epoch_collector`, `epoch_handle`, `epoch_guard`, `epoch_ptr<T>` | Values read by reference without a lock and freed once no reader can see them (Rust's `crossbeam-epoch`); handles are explicit, not thread-local |
+| `epoch_reclaim.hpp` | `epoch_collector`, `epoch_thread`, `epoch_pin`, `epoch_ptr<T>` | Values read by reference without a lock and freed once no reader can see them (Rust's `crossbeam-epoch`); handles are explicit, not thread-local |
+| `radix_map.hpp` | `radix_map<T>` | Sparse map from integers to values, read without a lock while others write (Linux's XArray) |
 | `park.hpp` | `thread_handle`, `this_thread::current/park/park_timeout/sleep_for` | Rust-like `thread::park`/`park_timeout`/`sleep`/`Thread`, built on `tls_provider.hpp` + `futex.hpp` + `instant.hpp` + `shared_ptr` |
 | `once_lock.hpp` | `once_lock<T>` | Write-once, read-many-times cell matching Rust's `std::sync::OnceLock<T>`, usable as a plain field/local (unlike `fallible_singleton.hpp`'s static, one-per-`T` global) |
 | `once.hpp` | `once` | Runs a closure exactly once across racing callers, matching Rust's `std::sync::Once`; no heap allocation and no `mutex.hpp` dependency, usable in a freestanding/bare-kernel build |
@@ -208,7 +213,7 @@ where, not a tutorial.
 | `io/http.hpp` | `io::async_read_head`, `async_read_body`, `append_chunk`, `http_head_format` | HTTP/1.1 messages from a descriptor or a stream |
 | `io/tls.hpp`, `io/tls_openssl.hpp`, `io/tls_mbedtls.hpp`, `io/tls_botan.hpp`, `io/tls_schannel.hpp`, `io/tls_keychain.hpp` | `io::tls_stream`, `io::async_handshake`, `io::openssl_tls`, `io::mbedtls_tls`, `io::botan_tls`, `io::schannel_tls`, `io::keychain_client` | TLS on any stream, by OpenSSL, Mbed TLS, Botan, Windows or a session type of your own; include the header of the library you link |
 | `io/https.hpp` | `io::tls_dialer`, `io::serve_https`, `io::https_connection_of` | `https` for `http_client`, and an HTTPS server |
-| `io/websocket.hpp` | `io::async_read_message`, `append_message` | WebSocket messages from a descriptor or a stream |
+| `io/websocket.hpp` | `io::async_read_message`, `append_message`, `append_compressed_message` | WebSocket messages from a descriptor or a stream |
 | `io/sockets.hpp` | `io::tcp_listen`, `udp_bind`, `async_accept`, `async_tcp_connect`, `async_receive_from`, `async_send_to`, `resolve_operation`, `resolve`, `tcp_connector`, `connect_any` | The sockets of `net/socket.hpp` on a reactor, name lookup on a `blocking_pool`, and connecting to whichever address answers first |
 | `io/unix_sockets.hpp` | `io::unix_listen`, `unix_datagram_bind`, `async_unix_connect`, `async_write_with_fds`, `async_read_with_fds`, `async_receive_from`, `async_send`, `async_send_to` | Unix sockets on a reactor: connecting, datagrams, and passing descriptors |
 | `io/file.hpp` | `io::file`, `async_open`, `async_read_at`, `async_write_at`, `async_sync_all`, `async_sync_data`, `async_file_size`, `async_set_file_size`, `async_read_file` | Files on a reactor: requests on `io_uring` and IOCP, a `blocking_pool` elsewhere |
@@ -4201,6 +4206,35 @@ included), `uniform_unit` (`[0, 1)` with 53 bits), `bernoulli(rng, p)` and
 `shuffle(span, rng)`. Never use them for keys or nonces. structo's
 `prng.hpp` derives from these and adds hardware seeding.
 
+## `inline_id_allocator<Count>` / `id_allocator`
+
+`include/reloco/id_allocator.hpp`
+
+Hands out the integers below a limit, from a bitmap that is inside (`inline_id_allocator`) or in memory you provide
+(`id_allocator`, `id_words_for(count)`).
+
+- **`try_allocate`:** the lowest free id. **`try_allocate_next`:** the next one after the last, so that an id is not soon
+  used again.
+- **`reserve(id)`, `release(id)`, `contains(id)`:** one particular id. Releasing one that is not in use asserts.
+- **`try_lease`:** an `id_lease`, which gives the id back at the end of its scope, or keeps it with `keep()`.
+
+All operations are `const` and lock-free, so threads and interrupt handlers can share it.
+
+## `radix_map<T>`
+
+`include/reloco/radix_map.hpp`
+
+A sparse map from `std::size_t` to `T` that threads read without a lock, for keys that come in groups, such as page
+numbers. It is a tree with 64 places in each node, as deep as the largest key needs.
+
+- **`find(guard, key)`, `next(guard, from)`:** a value, and the first key from `from` on, valid until the guard ends. The
+  guard comes from an `epoch_thread` of the map's `epoch_collector` (`epoch_reclaim.hpp`).
+- **`try_insert`, `try_insert_or_assign`, `erase`:** take a lock, so writers wait for each other but never for readers.
+  What they take out is freed by the collector once nobody can be reading it.
+
+`T` is Send and Sync and borrows nothing. A key far from all others needs a node of some 550 bytes for each 6 bits; use a
+hash map for scattered keys.
+
 ## `slot_map<T>` / `slot_key`
 
 `include/reloco/slot_map.hpp`
@@ -4328,6 +4362,34 @@ reloco::array<char, reloco::base64_encoded_size(16)> text{};
 auto n = reloco::base64_encode(key.as_bytes(), text.as_span());
 ```
 
+## `cobs.hpp`
+
+`include/reloco/cobs.hpp`
+
+COBS takes the zeros out of data, so that a zero can end each packet on a serial line. `write_frame(packet, out)` writes
+a packet, its CRC, and the zero; `frame_bound(size)` is always enough room. `frame_reader` takes what is received in
+pieces of any size and gives the packets, as views into its storage. After lost or damaged bytes it goes on with the
+next packet; `dropped()` counts the frames that were damaged or longer than the storage. Both use `crc32` unless told
+otherwise.
+
+`cobs_encode` and `cobs_decode` are the coding alone.
+
+## `flash_store<Flash>`
+
+`include/reloco/flash_store.hpp`
+
+Values under names of up to 64 bytes in flash memory. You provide `geometry`, `read`, `program` and `erase`; the store
+allocates nothing and keeps no index in memory.
+
+- **`open(flash)`:** finds what is there, and only reads.
+- **`get`, `size_of`, `for_each`:** read through the names in all sectors, which suits tens or hundreds of settings.
+- **`put`, `remove`:** if the power goes meanwhile, or the memory fails, the value is the old one or the new one, and
+  the others are not touched. Putting the value that is already there writes nothing.
+
+The sectors, two or more, are written in turn, so they wear alike, and each program unit is written once between two
+erases, as memory with error correction demands. One sector is always spare. Keep what is in use well below what the
+others hold: the fuller the store, the more often it erases; `no_space` says that no sector has room for a value.
+
 ## `inflate.hpp`
 
 `include/reloco/inflate.hpp`
@@ -4352,6 +4414,7 @@ See [Compression and checksums](compression.md).
 
 - `deflate(in, out, work)`, `zlib_compress` and `gzip_compress` write a whole stream and return its size. A last argument
   picks `deflate_level::fastest`, `balanced` or `smallest`.
+- `deflate_message` writes one message of a longer exchange, as WebSocket sends them; `inflate_message` reads it.
 - `deflate_bound(size)` is always enough room; with less, the result may be `error::capacity_exceeded`.
 - `work` is a `deflate_workspace` (about 164 KiB) or a smaller `basic_deflate_workspace<Bits>`.
 
@@ -4531,6 +4594,21 @@ The parser refuses whatever two programs could read differently: bare `\n`, fold
 `http_router.hpp` matches paths against patterns: `match_path("/users/:id", path, params)`. Whole servers and clients
 are in [the I/O reactor](io-reactor.md#http-servers).
 
+## `uuid`
+
+`include/reloco/uuid.hpp`
+
+A UUID (RFC 9562), 16 bytes in the order of its text.
+
+- **`uuid::parse(text)`:** in either case, also in braces or after `urn:uuid:`; `from_str<uuid>` too. `uuid::literal` is
+  for constants, which the compiler checks.
+- **`to_chars()`:** the 36 characters, in lower case.
+- **`from_random`, `from_time`, `from_name`:** versions 4, 7 and 5. You provide the random bytes, from
+  `posix::fill_random` or a hardware generator.
+- **`from_guid_bytes`, `to_guid_bytes`:** the order that EFI, GPT and Windows store.
+
+It compares, orders and hashes (`hash.hpp`).
+
 ## `websocket.hpp`
 
 `include/reloco/websocket.hpp`
@@ -4543,8 +4621,20 @@ WebSocket (RFC 6455) in the caller's memory, for servers and clients; `io/websoc
   lengths and UTF-8; `close_code_for(error)` says what to close with.
 - **`frame_prefix`, `apply_mask`, `close_data`, `parse_close`:** the parts, for writing frames.
 
-A client needs a new mask for every frame, from a secure generator such as `posix::fill_random`. Extensions
-(compression) are not supported.
+A client needs a new mask for every frame, from a secure generator such as `posix::fill_random`.
+
+Compression (`permessage-deflate`, RFC 7692) is up to you:
+
+- **Server:** `accept_compression(request)` picks an offer, and `write_compression` adds the answer to the response.
+- **Client:** `offer_compression` adds the offer to the request, `check_response(response, key, true)` allows it to be
+  accepted, and `uses_compression(response)` tells whether it was.
+- **Reading:** give `message_reader` a `decompressor`: room for one message, which also limits what a small frame can
+  grow to, and an `inflate_workspace`. It then also takes messages that are not compressed.
+- **Writing:** `deflate_message`, and `io::append_compressed_message` or a `frame_header` with `compressed`.
+
+Each message is compressed alone, so a connection needs no memory for a window between them, and all connections of a
+thread can share one `deflate_workspace`. Do not compress secrets together with text that others choose: the length tells
+about the secret.
 
 ## `bit_reader<Order>` / `bit_writer<Order>`
 

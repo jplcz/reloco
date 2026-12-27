@@ -98,6 +98,13 @@ struct inflate_bit_reader {
     count_ -= n;
   }
 
+  /** @brief Goes on to a byte boundary, and hands unread whole bytes back to the input. */
+  void to_byte() noexcept {
+    pos_ -= count_ / 8U;
+    buffer_ = 0;
+    count_ = 0;
+  }
+
   result<unsigned> bits(unsigned n) noexcept {
     if (count_ < n) {
       refill();
@@ -156,7 +163,8 @@ public:
            inflate_workspace &work RELOCO_LIFETIMEBOUND) noexcept
       : rd_{in}, out_(out), work_(work) {}
 
-  result<inflate_result> run() noexcept {
+  /** @brief With @p message, up to the header of a stored block at the end of the input, or a last block there. */
+  result<inflate_result> run(bool message = false) noexcept {
     bool last = false;
     while (!last) {
       auto header = rd_.bits(3);
@@ -167,6 +175,10 @@ public:
       result<void> block;
       switch (*header >> 1U) {
       case 0:
+        rd_.to_byte();
+        if (message && rd_.pos_ == rd_.in_.size()) {
+          return inflate_result{rd_.pos_, produced_};
+        }
         block = stored();
         break;
       case 1:
@@ -181,6 +193,10 @@ public:
       if (!block) {
         return reloco::unexpected(block.error());
       }
+      if (message && last) { // more may follow, from the next byte on
+        rd_.to_byte();
+        last = rd_.pos_ == rd_.in_.size();
+      }
     }
     return inflate_result{rd_.pos_ - rd_.count_ / 8U, produced_};
   }
@@ -193,12 +209,8 @@ private:
   std::size_t produced_{0};
   inflate_workspace &work_;
 
+  /** @brief The reader is at a byte boundary (`to_byte`). */
   result<void> stored() noexcept {
-    // Back to a byte boundary, then hand unread whole bytes back to the input.
-    rd_.drop(rd_.count_ % 8U);
-    rd_.pos_ -= rd_.count_ / 8U;
-    rd_.buffer_ = 0;
-    rd_.count_ = 0;
     if (rd_.in_.size() - rd_.pos_ < 4) {
       return reloco::unexpected(error::bad_message);
     }
@@ -381,6 +393,15 @@ inline std::uint32_t inflate_load_le32(span<const std::byte> in, std::size_t at)
 RELOCO_API result<inflate_result> inflate(span<const std::byte> in, span<std::byte> out,
                                           inflate_workspace &work) noexcept {
   return detail::inflater(in, out, work).run();
+}
+
+RELOCO_API result<std::size_t> inflate_message(span<const std::byte> in, span<std::byte> out,
+                                               inflate_workspace &work) noexcept {
+  const result<inflate_result> done = detail::inflater(in, out, work).run(true);
+  if (!done) {
+    return reloco::unexpected(done.error());
+  }
+  return done->produced;
 }
 
 RELOCO_API result<inflate_result> zlib_decompress(span<const std::byte> in, span<std::byte> out,

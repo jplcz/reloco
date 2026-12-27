@@ -6,10 +6,12 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/deflate.hpp>
 #include <reloco/lifetime.hpp>
 #include <reloco/websocket.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -254,6 +256,171 @@ TEST(WebSocketTest, Closing) {
   const ws::close_data cut(1000, sv(longer)); // not in the middle of the last character
   EXPECT_EQ(cut.bytes().size(), 124U);
   EXPECT_TRUE(ws::parse_close(cut.bytes()));
+}
+
+// ---- compression ----
+
+/** What @p made, by make_unique, points to. */
+template <typename T> T &made_of(const std::unique_ptr<T> &made RELOCO_LIFETIMEBOUND) {
+  RELOCO_UNSAFE("make_unique does not return null") { return *made; }
+}
+
+std::string packed(const std::string &text) {
+  std::vector<std::byte> out(reloco::deflate_bound(text.size()) + 8U);
+  const auto work = std::make_unique<reloco::deflate_workspace>();
+  const auto n = reloco::deflate_message(sv(text).as_bytes(), span<std::byte>(out.data(), out.size()), made_of(work));
+  EXPECT_TRUE(n);
+  return str(span<const std::byte>(out.data(), n.value_or(0)));
+}
+std::string compressed_frame(opcode op, const std::string &data, bool final = true) {
+  std::string out = frame(op, data, final);
+  RELOCO_UNSAFE("a frame has at least two bytes") { out[0] = static_cast<char>(out[0] | 0x40); }
+  return out;
+}
+
+TEST(WebSocketCompressionTest, Offers) {
+  using namespace std::string_literals;
+  reloco::array<std::byte, 512> out{};
+  reloco::array<http::header, 8> storage{};
+  auto terms = [&](const std::string &offer, unsigned bits = 15) {
+    const std::string text = "GET / HTTP/1.1\r\nHost: a\r\nSec-WebSocket-Extensions: " + offer + "\r\n\r\n";
+    const auto r = http::parse_request(sv(text).as_bytes(), storage.as_span());
+    EXPECT_TRUE(r) << text;
+    return ws::accept_compression(*r, bits);
+  };
+  for (const std::string &good : {"permessage-deflate"s, "permessage-deflate; client_max_window_bits"s,
+                                  "permessage-deflate;client_max_window_bits=10 ; server_no_context_takeover"s,
+                                  "permessage-deflate; client_max_window_bits=\"9\""s, "x-other, permessage-deflate"s,
+                                  "permessage-deflate; new_thing=1, permessage-deflate"s}) {
+    const auto t = terms(good);
+    ASSERT_TRUE(t.has_value()) << good;
+    EXPECT_FALSE(t->server_window_bits.has_value());
+  }
+  for (const std::string &bad :
+       {"x-other"s, "permessage-deflate; client_max_window_bits=7"s, "permessage-deflate; client_max_window_bits=16"s,
+        "permessage-deflate; server_max_window_bits"s, "permessage-deflate; client_max_window_bits=09"s,
+        "permessage-deflate; server_no_context_takeover=1"s, "permessage-deflate; client_max_window_bits="s,
+        "permessage-deflate; server_no_context_takeover; server_no_context_takeover"s,
+        "permessage-deflate; server_max_window_bits=10"s, "permessage-deflate;"s, "permessage-deflate=1"s}) {
+    EXPECT_FALSE(terms(bad).has_value()) << bad;
+  }
+  EXPECT_FALSE(terms("permessage-deflate; server_max_window_bits=9", 10).has_value());
+  for (const unsigned bits : {9U, 10U, 15U}) {
+    const auto t = terms("permessage-deflate; server_max_window_bits=" + std::to_string(bits), 9);
+    ASSERT_TRUE(t.has_value());
+    EXPECT_EQ(t->server_window_bits.value_or(0), bits);
+    http::head_writer w(out.as_span());
+    w.response(101);
+    ws::write_compression(w, *t);
+    EXPECT_NE(str(get(w.finish())).find("; server_max_window_bits=" + std::to_string(bits) + "\r\n"),
+              std::string::npos);
+  }
+}
+
+TEST(WebSocketCompressionTest, Handshake) {
+  using namespace std::string_literals;
+  reloco::array<std::byte, 512> out{};
+  reloco::array<http::header, 8> storage{};
+  const string_view sample("dGhlIHNhbXBsZSBub25jZQ==");
+  http::head_writer q(out.as_span());
+  ws::write_request(q, "/", "a", sample);
+  ws::offer_compression(q);
+  const std::string asked = str(get(q.finish()));
+  const auto request = http::parse_request(sv(asked).as_bytes(), storage.as_span());
+  ASSERT_TRUE(request && ws::check_request(*request));
+  const auto terms = ws::accept_compression(*request);
+  ASSERT_TRUE(terms.has_value());
+
+  auto answered = [&](const std::string &extension, bool offered) {
+    http::head_writer a(out.as_span());
+    ws::write_response(a, sample);
+    if (extension == "ours") {
+      ws::write_compression(a, *terms);
+    } else if (!extension.empty()) {
+      a.header("Sec-WebSocket-Extensions", sv(extension));
+    }
+    const std::string text = str(get(a.finish()));
+    reloco::array<http::header, 8> headers{};
+    const auto r = http::parse_response(sv(text).as_bytes(), headers.as_span());
+    EXPECT_TRUE(r);
+    const auto ok = ws::check_response(*r, sample, offered);
+    return std::pair<bool, bool>(static_cast<bool>(ok), ws::uses_compression(*r));
+  };
+  EXPECT_EQ(answered("ours", true), std::make_pair(true, true));
+  EXPECT_EQ(answered("", true), std::make_pair(true, false));
+  EXPECT_FALSE(answered("ours", false).first);
+  EXPECT_TRUE(answered("permessage-deflate; server_no_context_takeover; server_max_window_bits=12", true).first);
+  for (const std::string &bad :
+       {"permessage-deflate"s, "permessage-deflate; server_no_context_takeover; client_max_window_bits=9"s,
+        "permessage-deflate; server_no_context_takeover, permessage-deflate; server_no_context_takeover"s, "x-other"s,
+        "permessage-deflate; server_no_context_takeover; more"s}) {
+    EXPECT_FALSE(answered(bad, true).first) << bad;
+  }
+}
+
+received read_packed(const std::string &in, std::size_t piece, std::size_t room = 2000) {
+  const auto work = std::make_unique<reloco::inflate_workspace>();
+  std::vector<std::byte> storage(1000);
+  std::vector<std::byte> unpacked(room);
+  ws::message_reader reader(ws::role::server, span<std::byte>(storage.data(), storage.size()),
+                            {span<std::byte>(unpacked.data(), unpacked.size()), made_of(work)});
+  received out;
+  for (std::size_t at = 0; at < in.size();) {
+    const auto rest = sv(in).as_bytes().subspan(at);
+    const auto part = reader.next(rest.first(std::min(piece, rest.size())));
+    if (!part) {
+      out.e = part.error();
+      break;
+    }
+    at += part->consumed;
+    if (part->message.has_value()) {
+      out.messages.emplace_back(part->message->kind, str(part->message->data));
+    }
+  }
+  return out;
+}
+
+TEST(WebSocketCompressionTest, Messages) {
+  using namespace std::string_literals;
+  std::string longer;
+  for (int i = 0; i < 150; ++i) {
+    longer += "message " + std::to_string(i % 10) + ' ';
+  }
+  const std::string small = packed(longer);
+  EXPECT_LT(small.size(), longer.size() / 4U);
+  const std::string in = compressed_frame(opcode::text, small.substr(0, 9), false) + frame(opcode::ping, "p") +
+                         frame(opcode::continuation, small.substr(9)) + frame(opcode::text, "plain") +
+                         compressed_frame(opcode::binary, packed(""));
+  const std::vector<std::pair<message_kind, std::string>> expected{{message_kind::ping, "p"},
+                                                                   {message_kind::text, longer},
+                                                                   {message_kind::text, "plain"},
+                                                                   {message_kind::binary, ""}};
+  for (std::size_t piece = 1; piece < 200; ++piece) {
+    const received r = read_packed(in, piece);
+    EXPECT_EQ(r.e, error{});
+    ASSERT_TRUE(r.messages == expected) << piece;
+  }
+
+  // The examples of RFC 7692, section 7.2.3: "Hello" with fixed codes, stored, with a last block, and in two blocks.
+  for (const std::string &hello :
+       {"\xf2\x48\xcd\xc9\xc9\x07\x00"s, "\x00\x05\x00\xfa\xff\x48\x65\x6c\x6c\x6f\x00"s,
+        "\xf3\x48\xcd\xc9\xc9\x07\x00\x00"s, "\xf2\x48\x05\x00\x00\x00\xff\xff\xca\xc9\xc9\x07\x00"s}) {
+    const received r = read_packed(compressed_frame(opcode::text, hello), 100);
+    ASSERT_EQ(r.messages.size(), 1U) << hex(sv(hello).as_bytes());
+    EXPECT_EQ(r.messages.at(0).second, "Hello");
+  }
+  EXPECT_EQ(read_packed(compressed_frame(opcode::text, "\x00"), 100).e, error::bad_message);
+}
+
+TEST(WebSocketCompressionTest, Refuses) {
+  const std::string bomb = compressed_frame(opcode::binary, packed(std::string(100'000, 'a')));
+  EXPECT_EQ(read_packed(bomb, 5000).e, error::message_too_large);
+  EXPECT_EQ(read_packed(compressed_frame(opcode::binary, "\xff\xff"), 100).e, error::bad_message);
+  EXPECT_EQ(read_packed(compressed_frame(opcode::text, packed("\xFF")), 100).e, error::bad_message);
+  EXPECT_EQ(read_packed(compressed_frame(opcode::ping, ""), 100).e, error::protocol_error);
+  EXPECT_EQ(read_packed(frame(opcode::text, "a", false) + compressed_frame(opcode::continuation, "b"), 100).e,
+            error::protocol_error);
+  EXPECT_EQ(read(compressed_frame(opcode::text, packed("a")), 100).e, error::protocol_error); // not agreed to
 }
 
 } // namespace

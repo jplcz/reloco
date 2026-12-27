@@ -56,14 +56,26 @@ namespace reloco::io {
  * one each time. `invalid_argument` for a ping, pong or close of more than 125 bytes. */
 [[nodiscard]] inline result<void> append_message(write_buffer &out, websocket::message_kind kind,
                                                  span<const std::byte> data,
-                                                 const optional<websocket::mask_key> &mask = nullopt) noexcept {
+                                                 const optional<websocket::mask_key> &mask = nullopt) noexcept;
+
+/** @brief The same with @p data that `deflate_message` made, on a connection where compression was agreed to.
+ * `invalid_argument` for control messages, which are never compressed. */
+[[nodiscard]] inline result<void>
+append_compressed_message(write_buffer &out, websocket::message_kind kind, span<const std::byte> data,
+                          const optional<websocket::mask_key> &mask = nullopt) noexcept;
+
+namespace detail {
+[[nodiscard]] inline result<void> append_message(write_buffer &out, websocket::message_kind kind,
+                                                 span<const std::byte> data, const optional<websocket::mask_key> &mask,
+                                                 bool compressed) noexcept {
   using websocket::opcode;
   constexpr array<opcode, 5> codes{opcode::text, opcode::binary, opcode::close, opcode::ping, opcode::pong};
   websocket::frame_header header;
   header.op = codes[static_cast<std::size_t>(kind)];
   header.mask = mask;
   header.length = data.size();
-  if (websocket::is_control(header.op) && data.size() > 125) {
+  header.compressed = compressed;
+  if (websocket::is_control(header.op) && (compressed || data.size() > 125)) {
     return reloco::unexpected(error::invalid_argument);
   }
   const websocket::frame_prefix prefix(header);
@@ -84,6 +96,17 @@ namespace reloco::io {
     at += n;
   }
   return {};
+}
+} // namespace detail
+
+inline result<void> append_message(write_buffer &out, websocket::message_kind kind, span<const std::byte> data,
+                                   const optional<websocket::mask_key> &mask) noexcept {
+  return detail::append_message(out, kind, data, mask, false);
+}
+inline result<void> append_compressed_message(write_buffer &out, websocket::message_kind kind,
+                                              span<const std::byte> data,
+                                              const optional<websocket::mask_key> &mask) noexcept {
+  return detail::append_message(out, kind, data, mask, true);
 }
 
 namespace detail::fd {

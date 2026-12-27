@@ -688,6 +688,7 @@ auto m = co_await io::async_read_message(r, peer, in, messages);        // resul
   body is only as long as you go on reading: count it.
 - Give every wait a `cancel_signal` or a `with_timeout`; a peer that sends nothing otherwise keeps its connection.
 - Write with a `write_buffer`: `append` the bytes of a `head_writer`, then `append_chunk` or `append_message`.
+- WebSocket messages can be compressed: see [`websocket.hpp`](reference.md#websockethpp).
 
 ### HTTP servers
 
