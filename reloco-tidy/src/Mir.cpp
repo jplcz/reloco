@@ -2335,7 +2335,10 @@ private:
           storesInto(md, args);
           return;
         }
-        if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
+        // `flag = true` on an atomic stores through a shared reference, as `flag.store(true)`: a method call.
+        const bool sharedStore = !md->isCopyAssignmentOperator() && !md->isMoveAssignmentOperator() &&
+                                 FactDb::get().hasTrait(md->getParent(), "sync_primitive");
+        if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 && !sharedStore) {
           call(md, oc->arguments(), 1, at);
           // A writer's converting assignment (`*it = x` on an inserter, Rust's `Extend::extend(&mut v, [x])`) puts
           // the value where the writer borrows, as `*r = x`: the writer keeps its borrow.

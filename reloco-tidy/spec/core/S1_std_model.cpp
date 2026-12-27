@@ -21,6 +21,7 @@
 #include "rules.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -556,4 +557,13 @@ void bad_directory_entry_outlives_its_iterator() {
     const std::filesystem::path &p = std::filesystem::directory_iterator(dir)->path(); // expect: reloco-borrow
     sink(static_cast<int>(p.empty()));
   }
+}
+
+// case: good atomic_assigned_while_shared run
+// Assigning a value to an atomic is a store through a shared reference (Rust's `AtomicBool::store(&self)`).
+void good_atomic_assigned_while_shared() {
+  std::atomic<bool> stop{false};
+  const std::atomic<bool> &seen = stop;
+  stop = true;
+  sink(static_cast<int>(seen.load()));
 }
