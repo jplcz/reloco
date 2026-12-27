@@ -26,6 +26,7 @@
 
 namespace reloco::detail {
 
+/** An empty message still needs a buffer: without one, CNG only tells the size, and takes any tag for a good one. */
 class cng_aead_engine {
 public:
   static constexpr const char *name = "Windows CNG";
@@ -67,7 +68,8 @@ public:
     RELOCO_UNSAFE("key_ is open, every size fits in 32 bits, and the system works in place") {
       BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO about = info(nonce, with, tag);
       ULONG written = 0;
-      auto *const at = reinterpret_cast<PUCHAR>(data.data());
+      UCHAR none = 0;
+      PUCHAR const at = data.empty() ? &none : reinterpret_cast<PUCHAR>(data.data()); // see the class
       const auto size = static_cast<ULONG>(data.size());
       return ::BCryptEncrypt(key_, at, size, &about, nullptr, 0, at, size, &written, 0) >= 0 && written == size;
     }
@@ -77,7 +79,8 @@ public:
     RELOCO_UNSAFE("key_ is open, every size fits in 32 bits, the system works in place, and only reads the tag") {
       BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO about = info(nonce, with, tag);
       ULONG written = 0;
-      auto *const at = reinterpret_cast<PUCHAR>(data.data());
+      UCHAR none = 0;
+      PUCHAR const at = data.empty() ? &none : reinterpret_cast<PUCHAR>(data.data()); // see the class
       const auto size = static_cast<ULONG>(data.size());
       return ::BCryptDecrypt(key_, at, size, &about, nullptr, 0, at, size, &written, 0) >= 0 && written == size;
     }
