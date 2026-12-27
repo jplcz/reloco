@@ -11,7 +11,9 @@
 #include <reloco/digest.hpp>
 #include <reloco/lifetime.hpp>
 #if !defined(RELOCO_CRYPTO_COMMONCRYPTO)
+#if !defined(RELOCO_CRYPTO_CNG)
 #include <reloco/key_exchange.hpp>
+#endif
 #include <reloco/signature.hpp>
 #endif
 
