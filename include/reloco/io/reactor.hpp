@@ -286,7 +286,10 @@ private:
   mutable ready_node *tail_{nullptr};
   RELOCO_UNSAFE("the strand's queue: changed only under the reactor's lock (a no-op lock on a single-threaded reactor, "
                 "which runs on one thread)")
-  mutable bool busy_{false};
+  mutable frame_base *running_{nullptr}; // the callback that runs now
+  RELOCO_UNSAFE("changed only under the reactor's lock (a no-op lock on a single-threaded reactor, which runs on one "
+                "thread)")
+  mutable bool closed_{false};
 };
 
 /** @brief The strand a node runs on: a borrow, unlike the node's links (RELOCO_PIN_LINK), which end by themselves.
@@ -489,7 +492,8 @@ protected:
  * (in a single-threaded one, nothing runs concurrently anyway). Put an object on a strand with its `set_strand`
  * before arming, starting or posting it. Ready objects of a busy strand wait their turn in readiness order.
  *
- * Destroy a strand only after the objects on it (or after taking them off it).
+ * Destroy a strand only after the objects on it (or after taking them off it). What owns a strand together with several
+ * objects whose callbacks use each other has a `strand_closer` as its last member.
  */
 template <typename Reactor> class RELOCO_POINTER io_strand final : public detail::strand_base {
 public:
@@ -503,6 +507,15 @@ public:
   io_strand(const io_strand &) = delete;
   io_strand &operator=(const io_strand &) = delete;
 
+  /** @brief No callback of the strand's objects runs from here on: waits for one that runs on another thread, and drops
+   * what is or gets ready later. The objects can then be destroyed in any order. For good. */
+  void close() const noexcept {
+    RELOCO_UNSAFE("reactor_ was bound from the constructor's lifetimebound reactor, which outlives the strand; "
+                  "close_strand changes it under the lock") {
+      reactor_->close_strand(*this);
+    }
+  }
+
 private:
   friend Reactor;
   template <typename> friend class io_watch;
@@ -510,6 +523,20 @@ private:
   template <typename> friend class io_completion;
   RELOCO_UNSAFE("bound at the first use under the reactor's lock, and kept until the handle is destroyed")
   mutable value_ptr<const Reactor> reactor_;
+};
+
+/** @brief Closes a strand when it is destroyed. */
+template <typename Reactor> class RELOCO_POINTER io_strand_closer {
+public:
+  explicit io_strand_closer(const io_strand<Reactor> &s RELOCO_LIFETIMEBOUND) noexcept : strand_(std::addressof(s)) {}
+  ~io_strand_closer() {
+    RELOCO_UNSAFE("strand_ is the constructor's strand, which outlives this") { strand_->close(); }
+  }
+  io_strand_closer(const io_strand_closer &) = delete;
+  io_strand_closer &operator=(const io_strand_closer &) = delete;
+
+private:
+  value_ptr<const io_strand<Reactor>> strand_;
 };
 
 // ---- watch ------------------------------------------------------------------------------------------------------
@@ -676,6 +703,9 @@ private:
   RELOCO_UNSAFE("the watch's registration: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
   mutable trigger trigger_{trigger::level};
+  RELOCO_UNSAFE("the watch's registration: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable std::uint32_t arms_{0}; // how often it was armed: tells one registration from the next
   RELOCO_UNSAFE("the watch's registration: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
   mutable bool attached_{false};
@@ -1450,6 +1480,7 @@ public:
   using event = io_event<basic_reactor>;
   using event_waiter = io_event_waiter<basic_reactor>;
   using strand = io_strand<basic_reactor>;
+  using strand_closer = io_strand_closer<basic_reactor>;
   using cancel_signal = io_cancel_signal<basic_reactor>;
   using cancel_slot = io_cancel_slot<basic_reactor>;
   using timeout_signal = io_timeout_signal<basic_reactor>;
@@ -1784,7 +1815,11 @@ private:
           continue;
         }
         const detail::strand_base *s = n.strand_.to ? &*n.strand_.to : nullptr;
-        if (s != nullptr && s->busy_) {
+        if (s != nullptr && s->closed_) {
+          (void)n.ops_->prepare(n, n.state_.exchange(0, std::memory_order_acq_rel)); // it was taken, but does not run
+          continue;
+        }
+        if (s != nullptr && s->running_ != nullptr) {
 
           append_strand(*s, n);
           // its strand is busy: once the strand's callback returns
@@ -1797,12 +1832,12 @@ private:
         }
         n.running_ = true;
         ++running_;
-        if (s != nullptr) {
-          s->busy_ = true;
-        }
         frame f;
         f.thread = sync::current_thread();
         n.frame_ = &f;
+        if (s != nullptr) {
+          s->running_ = &f;
+        }
         if constexpr (multi) {
           if (head_ != nullptr && idle_ != 0) {
             idle_cv_.notify_one(); // more to do: let another thread take it
@@ -1827,7 +1862,7 @@ private:
         }
         if (s != nullptr) {
 
-          s->busy_ = false;
+          s->running_ = nullptr;
           if (s->head_ != nullptr) {
 
             node &next = *s->head_;
@@ -1947,7 +1982,11 @@ private:
                     "io: strand of another reactor");
     }
     RELOCO_ASSERT(!w.reactor_ || w.reactor_.get() == this, "io: watch armed on another reactor");
-    control_scope scope(*this, g);
+    control_scope scope(*this, g); // may let go of the lock
+    if (w.attached_) {
+      return reloco::unexpected(error::busy);
+    }
+    ++w.arms_;
     w.reactor_ = this;
     w.core_ = std::addressof(core_);
     w.interest_ = what;
@@ -1973,7 +2012,10 @@ private:
     if (!w.attached_) {
       return reloco::unexpected(error::invalid_state);
     }
-    control_scope scope(*this, g);
+    control_scope scope(*this, g); // may let go of the lock
+    if (!w.attached_) {
+      return reloco::unexpected(error::invalid_state); // cancelled meanwhile
+    }
     w.interest_ = what;
     if (how.has_value()) {
       w.trigger_ = *how;
@@ -1990,9 +2032,17 @@ private:
     if (!w.attached_) {
       return false;
     }
+    // Both waits below let go of the lock. Another thread may then cancel the watch too, and even arm it again.
+    const std::uint32_t arm = w.arms_;
     control_scope scope(*this, g);
+    if (!w.attached_ || w.arms_ != arm) {
+      return false;
+    }
     Platform::detach(backend_, w); // synchronous: no notify() after this
     await_wait_cycle(g);           // nor a deliver() from a wait already in progress
+    if (!w.attached_ || w.arms_ != arm) {
+      return false;
+    }
     RELOCO_UNSAFE("w is a watch of this reactor (its reactor_ is this), under the lock") { (void)remove_node(w); }
     const bool was_armed = w.armed_;
     if (w.armed_) {
@@ -2343,9 +2393,28 @@ private:
     }
   }
 
+  void close_strand(const strand &s) const noexcept {
+    guard g(lock_);
+    s.closed_ = true;
+    await_strand(g, s);
+  }
+  /** @brief Waits for the callback that runs on @p s, unless it is the caller. */
+  void await_strand(guard &, const strand &s) const noexcept {
+    RELOCO_UNSAFE("running_ is the record of a callback in progress, on the stack of the thread that runs it, which "
+                  "clears it under the lock") {
+      if (s.running_ == nullptr || static_cast<const frame &>(*s.running_).thread == sync::current_thread()) {
+        return;
+      }
+    }
+    ++waiters_;
+    while (s.running_ != nullptr) {
+      done_cv_.wait(lock_, nullopt);
+    }
+    --waiters_;
+  }
   void destroy_strand(strand &s) const noexcept {
     guard g(lock_);
-    RELOCO_ASSERT(!s.busy_ && s.head_ == nullptr, "io: strand destroyed while its objects are in use");
+    RELOCO_ASSERT(s.running_ == nullptr && s.head_ == nullptr, "io: strand destroyed while its objects are in use");
     (void)s;
   }
 

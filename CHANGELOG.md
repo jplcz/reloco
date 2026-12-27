@@ -13,6 +13,12 @@
 - `deflate.hpp`: DEFLATE, zlib and gzip compression.
 - `digest.hpp`: SHA-256, SHA-1 and HMAC, by the crypto library you choose with a macro or by reloco itself.
 - `url.hpp`, `civil_time.hpp` (RFC 3339 and HTTP dates) and `command_options.hpp` (declared options and `--help`).
+- `strand.close()`: from then on none of the strand's callbacks run.
+
+### Fixed
+
+- Races in a multi-threaded reactor: destroying an operation while its handlers run on another thread, and changing a
+  watch from two threads at once. A cancellation could also be lost.
 
 ## v0.10.0
 

@@ -280,6 +280,7 @@ private:
   typename reactor_type::completion done_;
   typename reactor_type::timer timer_{};
   typename reactor_type::cancel_slot slot_{};
+  typename reactor_type::strand_closer closer_{strand_}; // destroyed first: the callbacks use several members
 };
 
 } // namespace reloco::io::detail

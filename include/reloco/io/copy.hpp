@@ -599,6 +599,7 @@ private:
   typename detail::finish_of<Reactor, StreamB>::type end_b_;
   typename Reactor::completion done_;
   typename Reactor::cancel_slot slot_{};
+  typename Reactor::strand_closer closer_{strand_}; // destroyed first: the callbacks use several members
 };
 
 /** @brief Copies @p a and @p b to each other through a buffer for each direction; the handler gets `copy_totals`. */

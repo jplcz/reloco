@@ -420,16 +420,17 @@ TEST_F(IoHttpClientTest, OneConnectionInPieces) {
   ASSERT_TRUE(r.run());
 }
 
-TEST(IoHttpClientThreads, ManyAtOnce) {
-  const server s([](const std::string &q) { return ok(q); });
+void many_at_once(const io::http_client_options &options, const char *path) {
+  const server s(
+      [](const std::string &q) { return q.find(" /moved ") != std::string::npos ? redirect(302, "/") : ok(q); });
   shared_reactor r;
   ASSERT_TRUE(r.open());
   io::blocking_pool pool;
   ASSERT_TRUE(pool.start(2));
   const io::tcp_dialer<shared_reactor> dialer(r, pool);
-  const io::http_client<io::tcp_dialer<shared_reactor>> client(r, dialer);
+  const io::http_client<io::tcp_dialer<shared_reactor>> client(r, dialer, options);
   std::atomic<int> fetched{0};
-  const std::string url = s.url("/");
+  const std::string url = s.url(path);
   const auto run = [](const io::http_client<io::tcp_dialer<shared_reactor>> &c, const std::string &u,
                       std::atomic<int> &n) -> reloco::task<void> {
     for (int i = 0; i < 25; ++i) {
@@ -451,8 +452,18 @@ TEST(IoHttpClientThreads, ManyAtOnce) {
     t.join();
   }
   EXPECT_EQ(fetched, 300);
-  EXPECT_LT(s.connections, 100);
-  EXPECT_LE(client.idle_connections(), 8U);
+  if (options.max_idle != 1) {
+    EXPECT_LT(s.connections, 100);
+  }
+  EXPECT_LE(client.idle_connections(), options.max_idle);
+}
+
+TEST(IoHttpClientThreads, ManyAtOnce) { many_at_once({}, "/"); }
+// Nearly every fetch closes a connection that another thread has just given back to follow a redirect.
+TEST(IoHttpClientThreads, ManyRedirectsKeepingOne) {
+  io::http_client_options options;
+  options.max_idle = 1;
+  many_at_once(options, "/moved");
 }
 
 #endif // RELOCO_HAS_COROUTINES

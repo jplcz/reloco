@@ -783,6 +783,7 @@ private:
   typename Reactor::completion step_;
   typename Reactor::completion done_;
   typename Reactor::cancel_slot slot_{};
+  typename Reactor::strand_closer closer_{strand_}; // destroyed first: the callbacks use several members
 };
 
 /**

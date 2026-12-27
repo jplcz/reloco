@@ -537,4 +537,54 @@ TYPED_TEST(IoThreadsTest, EventWaiterCancelledWhileTheEventIsSet) {
   this->stop_threads();
   EXPECT_LE(runs.load(), 5000);
 }
+
+// What owns a strand and the objects on it closes the strand before it destroys them, as their callbacks use each
+// other.
+TYPED_TEST(IoThreadsTest, ClosedStrandRunsNothingMore) {
+  using reactor_type = typename TestFixture::reactor;
+  std::atomic<int> after{0};
+  std::atomic<int> runs{0};
+  this->start_threads();
+  for (int i = 0; i < 300; ++i) {
+    std::atomic<bool> closed{false};
+    const typename reactor_type::strand strand(this->r);
+    typename reactor_type::completion a(this->r, strand);
+    typename reactor_type::completion b(this->r, strand);
+    const auto step = [&closed, &after, &runs](const typename reactor_type::completion &next) noexcept {
+      runs.fetch_add(1);
+      std::this_thread::yield();
+      (void)next.post();
+      after.fetch_add(closed.load() ? 1 : 0);
+    };
+    a.on_run([&b, step]() noexcept { step(b); });
+    b.on_run([&a, step]() noexcept { step(a); });
+    (void)a.post();
+    const int before = runs.load();
+    EXPECT_TRUE(this->eventually([&] { return runs.load() > before + 2; }));
+    strand.close();
+    closed.store(true);
+  }
+  this->stop_threads();
+  EXPECT_EQ(after.load(), 0);
+}
+
+// Arming and cancelling may have to wait for the thread in the platform's wait, without the reactor's lock.
+TYPED_TEST(IoThreadsTest, RearmWhileAnotherThreadCancels) {
+  using reactor_type = typename TestFixture::reactor;
+  this->start_threads();
+  const test_pipe p;
+  for (int i = 0; i < 1000; ++i) {
+    typename reactor_type::watch w;
+    w.on_ready([](io_events) noexcept {});
+    ASSERT_TRUE(w.arm(this->r, p.rd, reloco::io::interest::readable(), trigger::oneshot));
+    auto scope = reloco::scope([&w](reloco::thread_scope &threads) noexcept {
+      auto one = threads.spawn([&w]() noexcept { (void)w.cancel(); });
+      auto two = threads.spawn([&w]() noexcept { (void)w.cancel(); });
+      ASSERT_TRUE(one.has_value() && two.has_value());
+      (void)w.rearm(reloco::io::interest::readable()); // works, or finds it cancelled
+    });
+    ASSERT_TRUE(scope.has_value());
+    EXPECT_FALSE(w.attached());
+  }
+}
 #endif

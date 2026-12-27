@@ -386,7 +386,7 @@ public:
       (void)watch_.cancel(); // before the previous operation closes the descriptor
     }
     op_.emplace(std::move(op));
-    cancel_requested_.store(false, std::memory_order_relaxed);
+    cancel_requested_.store(false, std::memory_order_seq_cst);
     state_.store(attempting, std::memory_order_release); // the caller tries first
     RELOCO_UNSAFE("cancel is null or the signal the async_* caller passed by reference with capture_by_this, which "
                   "outlives the operation") {
@@ -399,26 +399,16 @@ public:
       settle(std::move(*r));
       return;
     }
-    state_.store(idle, std::memory_order_release);
     if (cancel) {
       RELOCO_UNSAFE("cancel is not null (checked above) and is the signal the async_* caller passed, which outlives "
                     "the operation; the slot disconnects when the operation settles or dies") {
         slot_.connect(*cancel);
       } // runs soon if emitted meanwhile
     }
-    const int fd = op_->fd();
-    const result<void> armed =
-        watch_.attached() && armed_fd_ == fd ? watch_.rearm(Op::wanted, trigger::oneshot) : arm_fresh(fd);
-    if (!armed) {
-      if (decide()) {
-        post_outcome(reloco::unexpected(armed.error()));
-      }
-      return;
+    if (auto r = wait(); r.has_value()) {
+      settle(std::move(*r));
     }
-    // A cancellation decided while the watch was being armed may have cancelled it before the arm: again.
-    if (state_.load(std::memory_order_acquire) == done) {
-      (void)watch_.cancel();
-    }
+    // Nothing of *this here: the handler may have run on another thread and destroyed it.
   }
 
   /** @brief Ends at once with @p e, through @p handler on the reactor, like any other outcome: for an operation
@@ -434,7 +424,8 @@ public:
   }
 
 private:
-  enum : int { idle, attempting, done };
+  // arming: the watch is being armed. What comes meanwhile is left to who arms it: ready (missed), cancelled (stopped).
+  enum : int { idle, attempting, done, arming, missed, stopped };
 
   void init() noexcept {
     // The handlers reach this operation through a raw pointer, as its members hold them (Rust: Pin + Drop).
@@ -457,9 +448,36 @@ private:
     }
   }
 
-  [[nodiscard]] bool decide() noexcept {
-    int expected = idle;
-    return state_.compare_exchange_strong(expected, done, std::memory_order_acq_rel);
+  /**
+   * @brief After an attempt that would block: arms the watch and leaves the operation to it. Then this returns nothing,
+   * and nothing of *this may be touched. Otherwise returns the outcome, if it came meanwhile.
+   */
+  [[nodiscard]] optional<result<value_type>> wait() noexcept {
+    for (;;) {
+      // Sequentially consistent, as in request_cancel(): one of the two sees what the other wrote.
+      state_.store(arming, std::memory_order_seq_cst);
+      if (cancel_requested_.load(std::memory_order_seq_cst)) {
+        return optional<result<value_type>>(reloco::unexpected(error::operation_canceled));
+      }
+      const int fd = op_->fd();
+      const result<void> armed =
+          watch_.attached() && armed_fd_ == fd ? watch_.rearm(Op::wanted, trigger::oneshot) : arm_fresh(fd);
+      if (!armed) {
+        return optional<result<value_type>>(reloco::unexpected(armed.error()));
+      }
+      int now = arming;
+      if (state_.compare_exchange_strong(now, idle, std::memory_order_seq_cst)) {
+        return nullopt;
+      }
+      if (now == stopped) {
+        (void)watch_.cancel();
+        return optional<result<value_type>>(reloco::unexpected(error::operation_canceled));
+      }
+      state_.store(attempting, std::memory_order_seq_cst); // ready already
+      if (auto r = op_->attempt(); r.has_value()) {
+        return r;
+      }
+    }
   }
 
   /** @brief Decided by start(), which held `attempting`: post the outcome (the handler never runs inside start). */
@@ -491,39 +509,36 @@ private:
   }
 
   void on_ready() noexcept {
-    int expected = idle;
-    if (!state_.compare_exchange_strong(expected, attempting, std::memory_order_acq_rel)) {
-      return; // already decided
+    int now = state_.load(std::memory_order_seq_cst);
+    do {
+      if (now != idle && now != arming) {
+        return; // already decided
+      }
+    } while (!state_.compare_exchange_weak(now, now == idle ? attempting : missed, std::memory_order_seq_cst));
+    if (now == arming) {
+      return; // wait() on another thread goes on
     }
     if (auto r = op_->attempt(); r.has_value()) {
-      state_.store(done, std::memory_order_release);
-      outcome_.emplace(std::move(*r));
-      deliver(); // already on the reactor: no need to post
-      return;
+      finish(std::move(*r));
+    } else if (auto late = wait(); late.has_value()) {
+      finish(std::move(*late));
     }
-    if (cancel_requested_.load(std::memory_order_acquire)) {
-      state_.store(done, std::memory_order_release);
-      outcome_.emplace(reloco::unexpected(error::operation_canceled));
-      deliver();
-      return;
-    }
-    if (auto again = watch_.rearm(Op::wanted, trigger::oneshot); !again) {
-      state_.store(done, std::memory_order_release);
-      outcome_.emplace(reloco::unexpected(again.error()));
-      deliver();
-      return;
-    }
-    state_.store(idle, std::memory_order_release);
-    // A cancellation that came during the attempt found it `attempting` and left only the flag.
-    if (cancel_requested_.load(std::memory_order_acquire) && decide()) {
-      (void)watch_.cancel();
-      post_outcome(reloco::unexpected(error::operation_canceled));
-    }
+  }
+  void finish(result<value_type> &&outcome) noexcept {
+    state_.store(done, std::memory_order_release);
+    outcome_.emplace(std::move(outcome));
+    deliver(); // already on the reactor: no need to post
   }
 
   void request_cancel() noexcept {
-    cancel_requested_.store(true, std::memory_order_release);
-    if (decide()) {
+    cancel_requested_.store(true, std::memory_order_seq_cst);
+    int now = state_.load(std::memory_order_seq_cst);
+    do {
+      if (now != idle && now != arming) {
+        return; // decided, or an attempt runs, which looks at the flag before it waits again
+      }
+    } while (!state_.compare_exchange_weak(now, now == idle ? done : stopped, std::memory_order_seq_cst));
+    if (now == idle) {
       (void)watch_.cancel();
       post_outcome(reloco::unexpected(error::operation_canceled));
     }

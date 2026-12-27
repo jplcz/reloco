@@ -145,7 +145,7 @@ private:
   /** @brief Takes the decision from `idle`. */
   [[nodiscard]] bool decide() noexcept {
     int expected = idle;
-    return state_.compare_exchange_strong(expected, done, std::memory_order_acq_rel);
+    return state_.compare_exchange_strong(expected, done, std::memory_order_seq_cst);
   }
 
   void finish(result<value_type> &&outcome) noexcept {
@@ -175,16 +175,17 @@ private:
       finish(reloco::unexpected(again.error()));
       return;
     }
-    state_.store(idle, std::memory_order_release);
-    // A cancellation that came during the attempt found it `attempting` and left only the flag.
-    if (cancel_requested_.load(std::memory_order_acquire) && decide()) {
+    // A cancellation that came during the attempt found it `attempting` and left only the flag. Sequentially
+    // consistent, as in on_cancel(): one of the two sees what the other wrote.
+    state_.store(idle, std::memory_order_seq_cst);
+    if (cancel_requested_.load(std::memory_order_seq_cst) && decide()) {
       (void)watch_.cancel();
       finish(reloco::unexpected(error::operation_canceled));
     }
   }
 
   void on_cancel() noexcept {
-    cancel_requested_.store(true, std::memory_order_release);
+    cancel_requested_.store(true, std::memory_order_seq_cst);
     if (decide()) {
       (void)watch_.cancel();
       finish(reloco::unexpected(error::operation_canceled));

@@ -370,8 +370,9 @@ public:
 
   /** @brief Closes the connections that are kept and not in use. */
   void close_idle() const noexcept {
+    vector<unique_ptr<connection>> closed(alloc_); // destroyed without the lock
     const guard g(lock_);
-    idle_.clear();
+    std::swap(closed, idle_);
   }
   [[nodiscard]] std::size_t idle_connections() const noexcept {
     const guard g(lock_);
@@ -397,30 +398,41 @@ private:
     RELOCO_UNSAFE("the constructor's dialer, which outlives this") { return *dialer_; }
   }
 
+  // A connection is closed without the lock: that waits for a callback of it that still runs on another thread.
+
   /** @brief The connection to @p origin that was used last, if one is kept. */
   [[nodiscard]] unique_ptr<connection> take(string_view origin) const noexcept {
     const reloco::instant now = reactor().now();
-    const guard g(lock_);
-    for (std::size_t i = idle_.size(); i != 0;) {
-      --i;
-      if (!(now.duration_since(idle_[i]->since) < options_.idle)) {
-        (void)idle_.try_erase_at(i);
-      } else if (idle_[i]->origin.view() == origin) {
-        unique_ptr<connection> found = std::exchange(idle_[i], unique_ptr<connection>());
-        (void)idle_.try_erase_at(i);
-        return found;
+    for (;;) {
+      unique_ptr<connection> expired;
+      const guard g(lock_);
+      for (std::size_t i = idle_.size(); i != 0 && !expired;) {
+        --i;
+        const bool fresh = now.duration_since(idle_[i]->since) < options_.idle;
+        if (!fresh || idle_[i]->origin.view() == origin) {
+          unique_ptr<connection> found = std::exchange(idle_[i], unique_ptr<connection>());
+          (void)idle_.try_erase_at(i);
+          if (fresh) {
+            return found;
+          }
+          expired = std::move(found);
+        }
+      }
+      if (!expired) {
+        return {};
       }
     }
-    return {};
   }
   void give(unique_ptr<connection> c) const noexcept {
     if (options_.max_idle == 0) {
       return;
     }
     c->since = reactor().now();
+    unique_ptr<connection> oldest;
     const guard g(lock_);
     if (idle_.size() >= options_.max_idle) {
-      (void)idle_.try_erase_at(0); // the oldest
+      oldest = std::exchange(idle_[0], unique_ptr<connection>());
+      (void)idle_.try_erase_at(0);
     }
     (void)idle_.try_push_back(std::move(c)); // or it is closed
   }
@@ -452,12 +464,16 @@ public:
   http_fetch(const reactor_type &r RELOCO_LIFETIMEBOUND,
              const http_client<Dialer> &client RELOCO_LIFETIMEBOUND) noexcept
       : client_(std::addressof(client)), url_(client.alloc_), location_(client.alloc_), headers_(client.alloc_),
-        response_(client.alloc_), stop_(r), strand_(r), begin_(r, strand_), end_(r, strand_), done_(r),
-        dial_(r, client.dialer()) {
+        response_(client.alloc_), stop_(r), strand_(r), begin_(r, strand_), next_(r, strand_), end_(r, strand_),
+        done_(r), dial_(r, client.dialer()) {
     // The handlers reach this operation through a raw pointer, as its members hold them (Rust: Pin + Drop).
     RELOCO_UNSAFE("a fetch does not move, and what holds its handlers dies with it, so they never run on a dead one") {
       const detail::pinned_self<http_fetch> self(this);
       begin_.on_run([self]() noexcept { self->begin(); });
+      next_.on_run([self]() noexcept {
+        self->release();
+        self->go();
+      });
       end_.on_run([self]() noexcept { self->wind_up(); });
       done_.on_run([self]() noexcept { self->deliver(); });
       timer_.set_strand(strand_);
@@ -502,8 +518,9 @@ private:
     (void)begin_.post(); // hands the fields to the strand
   }
 
-  // begin(), the timer, the slot and wind_up() run on the strand. Between them the steps follow each other, each begun
-  // by the end of the one before, and share only stop_ with it.
+  // begin(), next_, the timer, the slot and wind_up() run on the strand. Between them the steps follow each other, each
+  // begun by the end of the one before, and share only stop_ with it. A connection is given back only on the strand,
+  // not in its own callback: closing the one it replaces would wait there, and two such callbacks for each other.
 
   void begin() noexcept {
     stop_.reset();
@@ -702,8 +719,7 @@ private:
         fail(next.error());
         return;
       }
-      release();
-      go();
+      (void)next_.post();
       return;
     }
     if (!r) {
@@ -714,7 +730,6 @@ private:
       fail(kept.error());
       return;
     }
-    release();
     (void)end_.post(); // nothing of *this after this line
   }
 
@@ -792,6 +807,7 @@ private:
   void wind_up() noexcept {
     (void)timer_.cancel();
     (void)slot_.disconnect();
+    release();
     if (late_ && !outcome_ && outcome_.error() == error::operation_canceled) {
       outcome_ = reloco::unexpected(error::timed_out);
     }
@@ -835,12 +851,14 @@ private:
   cancel_signal stop_;                   // destroyed after what waits for it
   typename reactor_type::strand strand_; // destroyed after everything that runs on it
   typename reactor_type::completion begin_;
+  typename reactor_type::completion next_; // after a redirect
   typename reactor_type::completion end_;
   typename reactor_type::completion done_;
   typename reactor_type::timer timer_{};
   typename reactor_type::cancel_slot slot_{};
   typename Dialer::operation dial_;
   unique_ptr<connection> connection_{}; // destroyed first
+  typename reactor_type::strand_closer closer_{strand_}; // destroyed first: the callbacks use several members
 };
 
 } // namespace reloco::io

@@ -216,6 +216,7 @@ private:
   typename Reactor::completion done_;
   typename Reactor::timer pause_{};
   typename Reactor::cancel_slot stopped_{};
+  typename Reactor::strand_closer closer_{strand_}; // destroyed first: the callbacks use several members
 };
 
 /** @brief How `serve` runs. */

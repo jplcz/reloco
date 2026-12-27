@@ -473,6 +473,49 @@ TEST(IoFdOpsThreads, ManyStreamsAndACancelLoseNoData) {
   }
 }
 
+// The handler may run, and destroy the operation, on another thread before start() returns.
+TEST(IoFdOpsThreads, HandlerDestroysTheOperationWhileItStarts) {
+  mt_reactor r;
+  ASSERT_TRUE(r.open());
+  std::atomic<int> ended{0};
+  constexpr int rounds = 2000;
+  auto started = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::optional<mt_reactor::work_guard> work(std::in_place, r);
+    std::vector<reloco::scoped_join_handle<void>> pool;
+    for (int i = 0; i < 3; ++i) {
+      auto h = s.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+      ASSERT_TRUE(h.has_value());
+      pool.push_back(std::move(*h));
+    }
+    const socket_pair p;
+    for (int i = 0; i < rounds; ++i) {
+      std::string buf(1, '\0');
+      std::unique_ptr<io::read_some_operation<mt_reactor>> op =
+          std::make_unique<io::read_some_operation<mt_reactor>>(r);
+      auto writer = s.spawn([&p]() noexcept {
+        RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+          EXPECT_EQ(::write(p.b(), "x", 1), 1);
+        }
+      });
+      ASSERT_TRUE(writer.has_value());
+      RELOCO_UNSAFE("test code: the handler destroys the operation it was started on, once") {
+        io::read_some_operation<mt_reactor> *const raw = op.release();
+        io::async_read_some(*raw, p.a(), bytes_of(buf), [raw, &ended](result<std::size_t> n) noexcept {
+          EXPECT_EQ(n.value_or(0), 1U);
+          delete raw;
+          ended.fetch_add(1);
+        });
+      }
+      while (ended.load() != i + 1) {
+        std::this_thread::yield();
+      }
+    }
+    work.reset();
+  });
+  ASSERT_TRUE(started.has_value());
+  EXPECT_EQ(ended.load(), rounds);
+}
+
 #endif // RELOCO_IO_PLATFORM
 
 #endif // RELOCO_IO_HAS_POSIX

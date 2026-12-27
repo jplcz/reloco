@@ -438,6 +438,7 @@ private:
   RELOCO_UNSAFE("used only on the strand") mutable typename Transport::read_operation read_;
   RELOCO_UNSAFE("used only on the strand") mutable typename Transport::write_operation write_;
   RELOCO_UNSAFE("used only on the strand") mutable typename Transport::finish_operation finish_;
+  typename reactor_type::strand_closer closer_{strand_}; // destroyed first: the callbacks use several members
 };
 
 /** @brief A step of `channel_operation` on a core: @p Do is what it tries. */
