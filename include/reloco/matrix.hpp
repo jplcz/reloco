@@ -67,6 +67,9 @@ template <typename T, typename U> [[nodiscard]] constexpr T convert(U v) noexcep
     return math<T>::from(static_cast<double>(v));
   }
 }
+/** Whether a matrix of `T` can be made of elements of these types. Not written where it is used: MSVC cannot parse it. */
+template <typename T, typename... U>
+inline constexpr bool are_elements = ((std::is_same_v<U, T> || std::is_arithmetic_v<U>) && ...);
 } // namespace detail::matrix
 
 /** @brief @p Rows by @p Columns numbers; see the file comment. Zeros by default. */
@@ -82,8 +85,7 @@ public:
   constexpr matrix() noexcept = default;
   /** @brief All elements, row by row. */
   template <typename... U,
-            std::enable_if_t<
-                sizeof...(U) == Rows * Columns && ((std::is_same_v<U, T> || std::is_arithmetic_v<U>) && ...), int> = 0>
+            std::enable_if_t<sizeof...(U) == Rows * Columns && detail::matrix::are_elements<T, U...>, int> = 0>
   explicit constexpr matrix(U... v) noexcept : v_{detail::matrix::convert<T>(v)...} {}
 
   /** @brief @p v on the diagonal, and else zeros. */
