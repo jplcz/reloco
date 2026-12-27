@@ -275,6 +275,11 @@ private:
       key = llvm::isa<CXXBindTemporaryExpr>(sub) ? sub : mte;
     } else if (llvm::isa<CXXBindTemporaryExpr>(e)) {
       key = e;
+      // The CFG visits it before the expression around it that says what keeps the temporary alive.
+      const Stmt *parent = pm_.getParent(e);
+      while (parent && llvm::isa<ImplicitCastExpr>(parent))
+        parent = pm_.getParent(parent);
+      mte = llvm::dyn_cast_or_null<MaterializeTemporaryExpr>(parent);
     }
     if (!key)
       return std::nullopt;

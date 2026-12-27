@@ -203,3 +203,33 @@ const std::byte *bad_pointer_cast_keeps_its_borrow() {
     return std::bit_cast<const std::byte *>(address); // expect: reloco-borrow @dies
   }
 }
+
+// case: good extended_temporary_lives_to_its_scope run
+// A reference keeps the object an expression made alive to the end of its own scope (Rust extends `let r = &f();`
+// the same way), a range-for's range included.
+namespace b3_extended {
+toy::vec<int> numbers() {
+  toy::vec<int> v;
+  v.push(3);
+  return v;
+}
+} // namespace b3_extended
+void good_extended_temporary_lives_to_its_scope() {
+  const toy::vec<int> &v = b3_extended::numbers();
+  sink(v[0]);
+  auto &&w = b3_extended::numbers();
+  w.push(4);
+  sink(w[1]);
+}
+
+// case: bad borrow_outlives_an_extended_temporary run
+void bad_borrow_outlives_an_extended_temporary() {
+  const int *p = nullptr;
+  {
+    const toy::vec<int> &v = b3_extended::numbers(); // expect: reloco-borrow @dies
+    p = &v[0];
+  }
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(*p);
+  } // expect: reloco-borrow @dies
+}
