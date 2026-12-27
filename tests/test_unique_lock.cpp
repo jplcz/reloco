@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 TEST(UniqueLockTest, DefaultConstructedOwnsNothing) {
@@ -125,6 +126,17 @@ TEST(UniqueLockTest, MoveAssignmentReleasesPreviouslyHeldMutex) {
     EXPECT_TRUE(lk1.owns_lock());
     EXPECT_EQ(lk1.mutex(), &m2);
   }
+}
+
+TEST(UniqueLockTest, LocksThroughSharedAccess) {
+  const reloco::mutex m;
+  {
+    reloco::unique_lock lk(m);
+    static_assert(std::is_same_v<decltype(lk), reloco::unique_lock<reloco::mutex>>);
+    EXPECT_TRUE(lk.owns_lock());
+    EXPECT_FALSE(reloco::unique_lock<reloco::mutex>(m, reloco::try_to_lock).owns_lock());
+  }
+  EXPECT_TRUE(reloco::unique_lock(m, reloco::try_to_lock).owns_lock());
 }
 
 TEST(UniqueLockTest, ReleaseDetachesWithoutUnlocking) {

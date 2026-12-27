@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- `event`, `auto_reset_event`, `blocking_pool` and `task_group::spawn` work through `const` (shared) access, so threads
+  can share them without mutable references.
+- `unique_lock` and `shared_lock` also lock a `const` mutex. For reloco's mutexes `mutex()` and `release()` return a
+  pointer to `const`. A reactor's `backend()` is `const` too.
+
 ### Fixed
 
 - `optional<T &>` is Send and Sync when `T` is Sync, and `value_ref<T>` follows Rust's references.
