@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.10.1
+
 ### Added
 
 - HTTP servers and clients: `serve_http` with routes, limits and a clean shutdown; `http_client` with connection reuse,
