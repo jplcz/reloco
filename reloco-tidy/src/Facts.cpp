@@ -3298,6 +3298,10 @@ bool Facts::elementArgument(const CXXMethodDecl *md, unsigned i) {
         pointee = pe->getPattern();
       forwarding = !pointee.hasQualifiers() && pointee->getAs<TemplateTypeParmType>() != nullptr;
     }
+    // Written without a template parameter (`read(span<u8> out)` in a `ring<Buffer>` whose Buffer is that span): the
+    // same type only by chance, with lifetimes of its own, as in Rust. The body decides.
+    if (!declared.isNull() && !declared->isDependentType())
+      return false;
   }
   if (t->isLValueReferenceType() && !forwarding)
     return false; // `const T &` may only be read, a `T &` written (Rust's `&T`, `&mut T`): the body decides

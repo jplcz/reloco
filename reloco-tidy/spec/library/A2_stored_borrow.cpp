@@ -684,6 +684,35 @@ void good_element_inserted_into_a_container_is_kept() {
   sink(static_cast<long>(n.size()));
 }
 
+// case: good parameter_of_an_instantiation_argument_s_type run
+// A parameter that is written without the class's template parameter is not its element, even where an instantiation's
+// argument is the same type (Rust: `fn read(&mut self, out: &mut [u8])` in `impl<B> Ring<B>` with `B = &mut [u8]`).
+namespace a2_same_type {
+template <typename Buffer> class RELOCO_POINTER ring {
+public:
+  explicit ring(Buffer b RELOCO_LIFETIMEBOUND) noexcept : bytes_(b) {}
+  void read(reloco::span<unsigned char> out) noexcept {
+    out[0] = bytes_[at_];
+    ++at_;
+  }
+
+private:
+  Buffer bytes_;
+  std::size_t at_ = 0;
+};
+} // namespace a2_same_type
+void good_parameter_of_an_instantiation_argument_s_type() {
+  reloco::array<unsigned char, 2> memory{1, 2};
+  a2_same_type::ring<reloco::span<unsigned char>> r{memory.as_span()};
+  long sum = 0;
+  for (int i = 0; i < 2; ++i) {
+    reloco::array<unsigned char, 1> out{};
+    r.read(out.as_span());
+    sum += out[0];
+  }
+  sink(sum);
+}
+
 // case: good store_through_an_element_handle run
 // A store through the handle an accessor gives (`if (auto x = v.try_at(0)) *x = s`) lands in the object, as Rust's
 // `if let Some(x) = self.v.get_mut(0) { *x = s }` does.
