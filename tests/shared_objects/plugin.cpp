@@ -82,11 +82,9 @@ SO_PLUGIN_EXPORT std::size_t SO_FN(slot_index)() noexcept {
 }
 
 SO_PLUGIN_EXPORT std::int64_t SO_FN(add_local_slot)(std::int64_t value) noexcept {
-  auto slot = reloco::tls_local_slots<>::get_or_create<std::int64_t, so_test::index_tag>();
-  if (!slot.has_value())
-    return -1;
-  slot.value() += value;
-  return slot.value();
+  auto total = reloco::tls_local_slots<>::with_or_create<std::int64_t, so_test::index_tag>(
+      0, [value](std::int64_t &slot) noexcept { return slot += value; });
+  return total ? *total : -1;
 }
 
 SO_PLUGIN_EXPORT so_masked_bytes SO_FN(mask)(int *pointer) noexcept {

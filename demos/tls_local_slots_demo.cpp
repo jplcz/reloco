@@ -57,17 +57,17 @@ void handle_requests(std::size_t worker_id) {
   thread_local tls_cleanup_guard cleanup_guard;
 
   for (std::size_t request = 0; request < kRequestsPerWorker; ++request) {
-    auto counter = worker_tls::get_or_create<std::size_t, request_counter_tag>();
-    if (!counter) {
-      demo::complain("worker ", worker_id, ": get_or_create failed");
+    auto counted = worker_tls::with_or_create<std::size_t, request_counter_tag>(
+        0, [](std::size_t &counter) noexcept { ++counter; });
+    if (!counted) {
+      demo::complain("worker ", worker_id, ": with_or_create failed");
       return;
     }
-    counter.value() += 1;
   }
 
-  auto counter = worker_tls::try_find<std::size_t, request_counter_tag>();
+  auto counter = worker_tls::with<std::size_t, request_counter_tag>([](std::size_t &c) noexcept { return c; });
   if (!counter) {
-    demo::complain("worker ", worker_id, ": try_find failed");
+    demo::complain("worker ", worker_id, ": with failed");
     return;
   }
   demo::say("worker ", worker_id, " handled ", counter.value(), " requests (own TLS counter, expected ",

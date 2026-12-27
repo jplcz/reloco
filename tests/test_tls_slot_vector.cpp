@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "scoped_threads.hpp"
 #include "test_cell.hpp"
 
 #include <gtest/gtest.h>
@@ -27,6 +28,11 @@ struct test_traits_tag {};
 using local_slots = reloco::tls_local_slots<>;
 using tagged_local_slots =
     reloco::tls_local_slots<reloco::null_mutex, reloco::bucket_growth::doubling_then_ratio, test_traits_tag>;
+
+constexpr auto value_of = [](int &v) noexcept { return v; };
+
+static_assert(reloco::is_sync_v<reloco::tls_slot_vector<reloco::spin_lock>>);
+static_assert(!reloco::is_sync_v<reloco::tls_slot_vector<>>);
 } // namespace
 
 template <> struct reloco::tls_local_state_traits<test_traits_tag> {
@@ -185,22 +191,78 @@ TEST(TlsSlotVectorTest, GetOrCreateAndSetDoNotDeadlockUnderSpinLock) {
   EXPECT_EQ(found.value(), 22);
 }
 
+TEST(TlsSlotVectorTest, WithLendsTheValue) {
+  const reloco::tls_slot_vector<> vec;
+  auto missing = vec.with<int, int_tag>(value_of);
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.error(), reloco::error::not_found);
+
+  ASSERT_TRUE((vec.with_or_create<int, int_tag>(5, [](int &v) noexcept { ++v; })).has_value());
+  ASSERT_TRUE((vec.with_or_create<int, int_tag>(9, [](int &v) noexcept { ++v; })).has_value());
+  EXPECT_EQ((vec.with<int, int_tag>(value_of).value()), 7);
+}
+
+TEST(TlsSlotVectorTest, WithMayUseOtherSlots) {
+  const reloco::tls_slot_vector<> vec;
+  auto sum = vec.with_or_create<int, int_tag>(1, [&vec](int &outer) noexcept {
+    // Creating the inner value may move the slot array; the outer value stays where it is.
+    auto inner = vec.with_or_create<int, other_int_tag>(20, value_of);
+    outer += inner.value_or(0);
+    return outer;
+  });
+  ASSERT_TRUE(sum.has_value());
+  EXPECT_EQ(*sum, 21);
+  EXPECT_EQ((vec.with<int, int_tag>(value_of).value()), 21);
+}
+
+TEST(TlsSlotVectorTest, ThreadsShareItWithAReaper) {
+  static constexpr int rounds = 2000;
+  const reloco::tls_slot_vector<reloco::spin_lock> vec;
+  std::atomic<int> failures{0};
+  with_threads([&](scoped_threads &threads) {
+    for (int t = 0; t < 3; ++t) {
+      threads.spawn([&vec, &failures] {
+        for (int i = 0; i < rounds; ++i) {
+          if (!vec.with_or_create<int, int_tag>(0, [](int &v) noexcept { ++v; }) || !vec.set<int, other_int_tag>(i))
+            failures.fetch_add(1, std::memory_order_relaxed);
+          auto erased = vec.erase<int, other_int_tag>();
+          static_cast<void>(erased); // another thread may have been first
+        }
+      });
+    }
+    threads.spawn([&vec] {
+      for (int i = 0; i < rounds; ++i)
+        vec.clear(); // frees the slot array while the others grow it
+    });
+  });
+  EXPECT_EQ(failures.load(), 0);
+}
+
+TEST(TlsSlotVectorDeathTest, UsingTheLentSlotIsCaught) {
+  const reloco::tls_slot_vector<> vec;
+  ASSERT_TRUE((vec.set<int, int_tag>(1).has_value()));
+  EXPECT_DEATH(static_cast<void>(
+                   vec.with<int, int_tag>([&vec](int &) noexcept { static_cast<void>(vec.erase<int, int_tag>()); })),
+               "");
+  EXPECT_DEATH(static_cast<void>(vec.with<int, int_tag>([&vec](int &) noexcept { vec.clear(); })), "");
+}
+
 TEST(TlsLocalSlotsTest, GetOrCreateThenFindPerThread) {
-  auto created = local_slots::get_or_create<int, int_tag>(reloco::default_allocator(), 42);
+  auto created = local_slots::with_or_create<int, int_tag>(42, value_of);
   ASSERT_TRUE(created.has_value());
   EXPECT_EQ(created.value(), 42);
 
-  auto found = local_slots::try_find<int, int_tag>();
+  auto found = local_slots::with<int, int_tag>(value_of);
   ASSERT_TRUE(found.has_value());
   EXPECT_EQ(found.value(), 42);
 
   local_slots::clear_current();
-  auto missing = local_slots::try_find<int, int_tag>();
+  auto missing = local_slots::with<int, int_tag>(value_of);
   EXPECT_FALSE(missing.has_value());
 }
 
 TEST(TlsLocalSlotsTest, TryFindMissingFailsBeforeAnyCreate) {
-  auto missing = local_slots::try_find<int, other_int_tag>();
+  auto missing = local_slots::with<int, other_int_tag>(value_of);
   EXPECT_FALSE(missing.has_value());
   // clear_current() is a harmless no-op when nothing was ever created.
   local_slots::clear_current();
@@ -213,18 +275,18 @@ TEST(TlsLocalSlotsTest, DistinctThreadsGetIndependentValues) {
     for (int i = 0; i < 16; ++i) {
       {
         auto h = s.spawn([i, &failures]() noexcept {
-          auto created = local_slots::get_or_create<int, int_tag>(reloco::default_allocator(), i);
+          auto created = local_slots::with_or_create<int, int_tag>(i, value_of);
           if (!created || created.value() != i) {
             ++failures;
             return;
           }
-          auto found = local_slots::try_find<int, int_tag>();
+          auto found = local_slots::with<int, int_tag>(value_of);
           if (!found || found.value() != i) {
             ++failures;
             return;
           }
           local_slots::clear_current();
-          if (local_slots::try_find<int, int_tag>().has_value())
+          if (local_slots::with<int, int_tag>(value_of).has_value())
             ++failures;
         });
         ASSERT_TRUE(h.has_value());
@@ -239,8 +301,15 @@ TEST(TlsLocalSlotsTest, DistinctThreadsGetIndependentValues) {
 TEST(TlsLocalSlotsTest, CustomTraitsTagIsIndependentStorage) {
   auto set_result = tagged_local_slots::set<int, int_tag>(5);
   ASSERT_TRUE(set_result.has_value());
-  auto found = tagged_local_slots::try_find<int, int_tag>();
+  auto found = tagged_local_slots::with<int, int_tag>(value_of);
   ASSERT_TRUE(found.has_value());
   EXPECT_EQ(found.value(), 5);
   tagged_local_slots::clear_current();
+}
+
+TEST(TlsLocalSlotsDeathTest, ClearingWhileLentIsCaught) {
+  ASSERT_TRUE((local_slots::set<int, int_tag>(1).has_value()));
+  EXPECT_DEATH(static_cast<void>(local_slots::with<int, int_tag>([](int &) noexcept { local_slots::clear_current(); })),
+               "");
+  local_slots::clear_current();
 }

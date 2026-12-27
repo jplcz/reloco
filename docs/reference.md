@@ -5439,14 +5439,18 @@ per `get()`/`set()` for `O(1)` slot indexing:
   which needs guard-variable support many bare-metal C++ runtimes lack)
   registering `T`'s destructor as the destroy-thunk for that slot.
 - `tls_slot_vector<Lock, Growth>` is a per-context (typically per-thread)
-  growable `void **` array: `get_or_create<T, Tag>()`/`set<T, Tag>()`/
-  `try_find<T, Tag>()`/`erase<T, Tag>()` index straight into it by
+  growable `void **` array: `with<T, Tag>(f)`/`with_or_create<T, Tag>(initial, f)`/
+  `set<T, Tag>()`/`erase<T, Tag>()` index straight into it by
   `tls_slot_index<T, Tag>`'s slot number, growing (via a `bucket_growth.hpp`
   curve, `Growth = doubling_then_ratio` by default) to catch up to the
   *global* generation whenever it falls behind -- so one grow leaves room
   for other `(T, Tag)` pairs already registered by other threads, not just
   the one slot currently being requested. `clear()` runs every populated
   slot's destroy-thunk and resets the vector to empty, for explicit reuse.
+  `with` and `with_or_create` lend the value to `f(T &)` while the lock is
+  held; `f` must not touch the same slot (asserted), and may use other slots
+  only under a `null_mutex`. `try_find`/`get_or_create` return a reference and
+  need exclusive access; `*_unguarded` are their unsafe shared forms.
   `Lock` defaults to `null_mutex` (only the owning context ever touches its
   own vector); if some other context reaches the *same* instance
   concurrently, pass `reloco::mutex` for an ordinary preemptible caller
@@ -5454,11 +5458,11 @@ per `get()`/`set()` for `O(1)` slot indexing:
   spin_lock` instead (never `reloco::mutex` there -- blocking while
   preemption is disabled is illegal on most kernels; see
   `keyed_intrusive_registry.hpp`'s own "Locking" section for the same
-  distinction). `get_or_create`/`set` already keep the allocator call
+  distinction). `with_or_create`/`set` already keep the allocator call
   itself outside `Lock` (the same "unlock, allocate, relock" discipline),
   but a preemption-disabled caller must still re-enable preemption itself
   before any call that might allocate, retrying a preemption-disabled-only
-  `try_find` afterwards -- or sidestep the whole concern with
+  `with` afterwards -- or sidestep the whole concern with
   `reserve(min_capacity)`: a per-CPU vector's final capacity (the CPU
   count) is typically known before any AP starts, so reserving it once,
   single-threaded, during that boot window means no AP-side call ever
@@ -5476,7 +5480,7 @@ per `get()`/`set()` for `O(1)` slot indexing:
   `result<T &>` elsewhere), which would complicate this
   otherwise backend-agnostic vector-indexing code for no benefit.
 - `tls_local_slots<Lock, Growth, Tag>` ties the three pieces together into
-  a static-only convenience API (`get_or_create/try_find/set/erase`,
+  a static-only convenience API (`with/with_or_create/set/erase`,
   each finding-or-lazily-creating the current context's `tls_slot_vector`
   through `tls_local_state_traits<Tag>` first) plus an explicit
   `clear_current()`.
@@ -5485,9 +5489,9 @@ per `get()`/`set()` for `O(1)` slot indexing:
 struct my_tag {};
 using my_slots = reloco::tls_local_slots<>; // Tag = void, hosted thread_local
 
-auto* value = my_slots::get_or_create<reloco::string, my_tag>();
-if (value)
-  *value = "hello";
+auto count = my_slots::with_or_create<int, my_tag>(0, [](int &n) noexcept { return ++n; });
+if (count)
+  use(*count);
 ```
 
 Dead-context cleanup is the caller's responsibility: nothing here hooks

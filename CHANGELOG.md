@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- `tls_slot_vector` and `tls_local_slots` lend values to a function: `with` and `with_or_create`. The vector's
+  `try_find` and `get_or_create` need exclusive access, and `tls_local_slots` has only the unsafe `*_unguarded` forms.
+
+### Fixed
+
+- `tls_slot_vector`: creating a value while another thread called `clear` could write through a null slot array.
+
 ## v0.11.0
 
 ### Changed
