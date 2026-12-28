@@ -100,6 +100,7 @@
 #include <reloco/function_ref.hpp>
 #include <reloco/futex.hpp>
 #include <reloco/galois.hpp>
+#include <reloco/glob.hpp>
 #include <reloco/guarded_mutex.hpp>
 #include <reloco/heap_allocator.hpp>
 #include <reloco/heatshrink.hpp>
@@ -226,6 +227,7 @@
 #include <reloco/protobuf.hpp>
 #include <reloco/radix_map.hpp>
 #include <reloco/reed_solomon.hpp>
+#include <reloco/regex.hpp>
 #include <reloco/relocatable.hpp>
 #include <reloco/retry.hpp>
 #include <reloco/rsa.hpp>
