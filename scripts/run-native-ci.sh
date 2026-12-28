@@ -26,7 +26,8 @@ cmake \
   -DJPLCZ_RELOCO_ENABLE_WERROR=ON \
   "$@"
 
-cmake --build "${build_dir}" --parallel "${parallel}"
+# -k 0: go on after an error, so one run tells all of them. It fails all the same.
+cmake --build "${build_dir}" --parallel "${parallel}" -- -k 0
 ctest \
   --test-dir "${build_dir}" \
   --build-config "${build_type}" \
@@ -34,4 +35,5 @@ ctest \
 cmake \
   --build "${build_dir}" \
   --target jplcz_reloco_check_public_headers \
-  --parallel "${parallel}"
+  --parallel "${parallel}" \
+  -- -k 0
