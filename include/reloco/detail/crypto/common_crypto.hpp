@@ -29,19 +29,32 @@ public:
   ~common_crypto_engine() {
     secure_wipe(sha1_);
     secure_wipe(sha256_);
+    secure_wipe(sha512_);
     secure_wipe(mac_);
   }
 
   [[nodiscard]] bool begin(hash_kind kind) noexcept {
     kind_ = kind;
     RELOCO_UNSAFE("the contexts are members of the types the functions take") {
-      return (kind == hash_kind::sha1 ? ::CC_SHA1_Init(&sha1_) : ::CC_SHA256_Init(&sha256_)) == 1;
+      switch (kind) {
+      case hash_kind::sha1:
+        return ::CC_SHA1_Init(&sha1_) == 1;
+      case hash_kind::sha256:
+        return ::CC_SHA256_Init(&sha256_) == 1;
+      case hash_kind::sha384:
+        return ::CC_SHA384_Init(&sha512_) == 1;
+      case hash_kind::sha512:
+        break;
+      }
+      return ::CC_SHA512_Init(&sha512_) == 1;
     }
   }
   [[nodiscard]] bool begin_keyed(hash_kind kind, span<const std::byte> key) noexcept {
     keyed_ = true;
     RELOCO_UNSAFE("key is read for its size") {
-      ::CCHmacInit(&mac_, kind == hash_kind::sha1 ? ::kCCHmacAlgSHA1 : ::kCCHmacAlgSHA256, key.data(), key.size());
+      ::CCHmacInit(&mac_,
+                   hash_choice(kind, ::kCCHmacAlgSHA1, ::kCCHmacAlgSHA256, ::kCCHmacAlgSHA384, ::kCCHmacAlgSHA512),
+                   key.data(), key.size());
     }
     return true;
   }
@@ -52,8 +65,17 @@ public:
         return true;
       }
       const auto size = static_cast<::CC_LONG>(data.size());
-      return (kind_ == hash_kind::sha1 ? ::CC_SHA1_Update(&sha1_, data.data(), size)
-                                       : ::CC_SHA256_Update(&sha256_, data.data(), size)) == 1;
+      switch (kind_) {
+      case hash_kind::sha1:
+        return ::CC_SHA1_Update(&sha1_, data.data(), size) == 1;
+      case hash_kind::sha256:
+        return ::CC_SHA256_Update(&sha256_, data.data(), size) == 1;
+      case hash_kind::sha384:
+        return ::CC_SHA384_Update(&sha512_, data.data(), size) == 1;
+      case hash_kind::sha512:
+        break;
+      }
+      return ::CC_SHA512_Update(&sha512_, data.data(), size) == 1;
     }
   }
   [[nodiscard]] bool finish(span<std::byte> out) noexcept {
@@ -63,13 +85,24 @@ public:
         return true;
       }
       auto *const bytes = reinterpret_cast<unsigned char *>(out.data());
-      return (kind_ == hash_kind::sha1 ? ::CC_SHA1_Final(bytes, &sha1_) : ::CC_SHA256_Final(bytes, &sha256_)) == 1;
+      switch (kind_) {
+      case hash_kind::sha1:
+        return ::CC_SHA1_Final(bytes, &sha1_) == 1;
+      case hash_kind::sha256:
+        return ::CC_SHA256_Final(bytes, &sha256_) == 1;
+      case hash_kind::sha384:
+        return ::CC_SHA384_Final(bytes, &sha512_) == 1;
+      case hash_kind::sha512:
+        break;
+      }
+      return ::CC_SHA512_Final(bytes, &sha512_) == 1;
     }
   }
 
 private:
   ::CC_SHA1_CTX sha1_{};
   ::CC_SHA256_CTX sha256_{};
+  ::CC_SHA512_CTX sha512_{}; // for SHA-384 too
   ::CCHmacContext mac_{};
   hash_kind kind_{hash_kind::sha256};
   bool keyed_{false};

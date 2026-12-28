@@ -61,8 +61,8 @@ public:
 private:
   [[nodiscard]] bool setup(hash_kind kind, int keyed) noexcept {
     RELOCO_UNSAFE("the context is initialized; the algorithm is null, or a constant of the library") {
-      const ::mbedtls_md_info_t *const what =
-          ::mbedtls_md_info_from_type(kind == hash_kind::sha1 ? MBEDTLS_MD_SHA1 : MBEDTLS_MD_SHA256);
+      const ::mbedtls_md_info_t *const what = ::mbedtls_md_info_from_type(
+          hash_choice(kind, MBEDTLS_MD_SHA1, MBEDTLS_MD_SHA256, MBEDTLS_MD_SHA384, MBEDTLS_MD_SHA512));
       return what != nullptr && ::mbedtls_md_setup(&context_, what, keyed) == 0;
     }
   }

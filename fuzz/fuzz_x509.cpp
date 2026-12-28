@@ -98,6 +98,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   name(c->subject(), all);
   RELOCO_FUZZ_CHECK_OK(reloco::x509_public_key::parse(c->public_key().whole()));
   (void)c->public_key().p256();
+  (void)c->public_key().p384();
+  if (const auto k = c->public_key().rsa(); k && (k->modulus.empty() || k->exponent.empty())) {
+    std::abort();
+  }
   (void)c->public_key().ed25519();
   (void)c->is_valid_at(c->not_before());
   (void)c->allows(reloco::x509_usage::sign_certificates);

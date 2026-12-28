@@ -35,6 +35,7 @@
 #include "lifetime.hpp"
 #include "net/address.hpp"
 #include "optional.hpp"
+#include "rsa_key.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
 
@@ -49,7 +50,10 @@ enum class x509_signature_kind : std::uint8_t {
   rsa_sha256,
   rsa_sha384,
   rsa_sha512,
-  rsa_pss,
+  rsa_pss_sha256, ///< The same hash everywhere, and a salt as long as the digest.
+  rsa_pss_sha384,
+  rsa_pss_sha512,
+  rsa_pss, ///< With other parameters.
   ecdsa_sha256,
   ecdsa_sha384,
   ecdsa_sha512,
@@ -83,6 +87,10 @@ public:
 
   /** @brief The key for `ecdsa_p256_verifier`; `invalid_argument` if it is another kind, or compressed. */
   [[nodiscard]] RELOCO_API result<array<std::byte, 65>> p256() const noexcept;
+  /** @brief The key for `ecdsa_p384_verifier`, as `p256`. */
+  [[nodiscard]] RELOCO_API result<array<std::byte, 97>> p384() const noexcept;
+  /** @brief The key for `rsa_verifier`; `invalid_argument` if it is another kind. */
+  [[nodiscard]] RELOCO_LT_RETURN(input) RELOCO_API result<rsa_public_key> rsa() const noexcept;
   /** @brief The key for `ed25519_verifier`; `invalid_argument` if it is another kind. */
   [[nodiscard]] RELOCO_API result<array<std::byte, 32>> ed25519() const noexcept;
 

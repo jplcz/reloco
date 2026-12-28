@@ -208,6 +208,8 @@
 #include <reloco/reed_solomon.hpp>
 #include <reloco/relocatable.hpp>
 #include <reloco/retry.hpp>
+#include <reloco/rsa.hpp>
+#include <reloco/rsa_key.hpp>
 #include <reloco/rvalue_safety.hpp>
 #include <reloco/rw_lock.hpp>
 #include <reloco/scope.hpp>

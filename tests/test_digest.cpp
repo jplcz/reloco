@@ -34,15 +34,25 @@ template <typename R> std::string hex_of(const R &r) { return r ? hex(r->as_span
 
 std::string soft(hash_kind kind, const std::string &data) {
   reloco::detail::soft_engine e;
-  reloco::array<std::byte, 32> out{};
+  reloco::detail::soft_engine_512 large;
+  reloco::array<std::byte, 64> out{};
   const span<std::byte> used = out.as_span().first(reloco::detail::hash_size(kind));
+  if (used.size() > 32) {
+    EXPECT_TRUE(large.begin(kind) && large.update(bytes(data)) && large.finish(used));
+    return hex(used);
+  }
   EXPECT_TRUE(e.begin(kind) && e.update(bytes(data)) && e.finish(used));
   return hex(used);
 }
 std::string soft_hmac(hash_kind kind, const std::string &key, const std::string &data) {
   reloco::detail::soft_engine e;
-  reloco::array<std::byte, 32> out{};
+  reloco::detail::soft_engine_512 large;
+  reloco::array<std::byte, 64> out{};
   const span<std::byte> used = out.as_span().first(reloco::detail::hash_size(kind));
+  if (used.size() > 32) {
+    EXPECT_TRUE(large.begin_keyed(kind, bytes(key)) && large.update(bytes(data)) && large.finish(used));
+    return hex(used);
+  }
   EXPECT_TRUE(e.begin_keyed(kind, bytes(key)) && e.update(bytes(data)) && e.finish(used));
   return hex(used);
 }
@@ -108,9 +118,63 @@ TEST(DigestTest, KnownTags) { // RFC 4231 and RFC 2202
   }
 }
 
+TEST(DigestTest, KnownLargeHashes) { // FIPS 180-4
+  struct large {
+    std::string data, sha384, sha512;
+  };
+  const std::vector<large> all = {{"",
+                                   "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da"
+                                   "274edebfe76f65fbd51ad2f14898b95b",
+                                   "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce"
+                                   "47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"},
+                                  {"abc",
+                                   "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed"
+                                   "8086072ba1e7cc2358baeca134c825a7",
+                                   "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
+                                   "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"},
+                                  {std::string(1'000'000, 'a'),
+                                   "9d0e1809716474cb086e834e310a4a1ced149e9c00f248527972cec5704c2a5b"
+                                   "07b8b3dc38ecc4ebae97ddd87f3d8985",
+                                   "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973eb"
+                                   "de0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"}};
+  for (const large &k : all) {
+    EXPECT_EQ(hex_of(reloco::sha384(bytes(k.data))), k.sha384);
+    EXPECT_EQ(hex_of(reloco::sha512(bytes(k.data))), k.sha512);
+    EXPECT_EQ(soft(hash_kind::sha384, k.data), k.sha384);
+    EXPECT_EQ(soft(hash_kind::sha512, k.data), k.sha512);
+  }
+}
+
+TEST(DigestTest, KnownLargeTags) { // RFC 4231
+  struct tag {
+    std::string key, data, sha384, sha512;
+  };
+  const std::vector<tag> all = {{std::string(20, '\x0b'), "Hi There",
+                                 "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59c"
+                                 "faea9ea9076ede7f4af152e8b2fa9cb6",
+                                 "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cde"
+                                 "daa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"},
+                                {"Jefe", "what do ya want for nothing?",
+                                 "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e"
+                                 "8e2240ca5e69e2c78b3239ecfab21649",
+                                 "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea250554"
+                                 "9758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737"},
+                                {std::string(131, '\xaa'), "Test Using Larger Than Block-Size Key - Hash Key First",
+                                 "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c6"
+                                 "0c2ef6ab4030fe8296248df163f44952",
+                                 "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f352"
+                                 "6b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598"}};
+  for (const tag &t : all) {
+    EXPECT_EQ(hex_of(reloco::hmac_sha384(bytes(t.key), bytes(t.data))), t.sha384);
+    EXPECT_EQ(hex_of(reloco::hmac_sha512(bytes(t.key), bytes(t.data))), t.sha512);
+    EXPECT_EQ(soft_hmac(hash_kind::sha384, t.key, t.data), t.sha384);
+    EXPECT_EQ(soft_hmac(hash_kind::sha512, t.key, t.data), t.sha512);
+  }
+}
+
 TEST(DigestTest, EveryLengthAndSplit) { // around the ends of blocks, and against the built-in code
   std::string data;
-  for (std::size_t n = 0; n < 200; ++n) {
+  for (std::size_t n = 0; n < 300; ++n) {
     const std::string first = data.substr(0, n / 3);
     const std::string second = data.substr(n / 3);
     reloco::sha256_hasher h;
@@ -121,6 +185,11 @@ TEST(DigestTest, EveryLengthAndSplit) { // around the ends of blocks, and agains
     reloco::hmac_sha256_hasher tag(bytes(data)); // the key in every length too
     EXPECT_EQ(hex_of(tag.update(bytes(first)).update(bytes(second)).finish()),
               soft_hmac(hash_kind::sha256, data, data));
+    reloco::sha384_hasher h3;
+    EXPECT_EQ(hex_of(h3.update(bytes(first)).update(bytes(second)).finish()), soft(hash_kind::sha384, data));
+    reloco::hmac_sha512_hasher tag5(bytes(data));
+    EXPECT_EQ(hex_of(tag5.update(bytes(first)).update(bytes(second)).finish()),
+              soft_hmac(hash_kind::sha512, data, data));
     data += static_cast<char>(n * 7U);
   }
 }

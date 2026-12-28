@@ -55,6 +55,47 @@ inline constexpr array<std::uint8_t, 2> attributes{0x55, 0x04};
 inline constexpr array<std::uint8_t, 7> purposes{0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03};
 inline constexpr array<std::uint8_t, 4> any_purpose{0x55, 0x1D, 0x25, 0x00};
 
+inline constexpr array<std::uint8_t, 8> sha2{0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02};
+
+/** @brief 1 for SHA-256, 2 for SHA-384, 3 for SHA-512, and 0 for all else, also with parameters that it has not. */
+[[nodiscard]] inline unsigned sha2_kind(der::reader &in) noexcept {
+  const auto v = in.next(der::tag::sequence);
+  const auto a = v ? read_algorithm(v->whole) : result<algorithm>(reloco::unexpected(v.error()));
+  if (!a || (a->parameters.has_value() && a->parameters->kind != der::tag::null)) {
+    return 0;
+  }
+  const unsigned which = last_of(a->oid, sha2).value_or(0U);
+  return which <= 3 ? which : 0U;
+}
+/** @brief The parameters of PSS: [0] the hash, [1] MGF1 with a hash, [2] the size of the salt. */
+[[nodiscard]] RELOCO_NOINLINE inline x509_signature_kind pss_kind(const der::value &parameters) noexcept {
+  constexpr auto other = x509_signature_kind::rsa_pss;
+  if (parameters.kind != der::tag::sequence) {
+    return other;
+  }
+  der::reader all(parameters.content);
+  auto first = all.enter(der::context(0, true));
+  auto second = all.enter(der::context(1, true));
+  auto third = all.enter(der::context(2, true));
+  if (!first || !second || !third || !all.at_end()) { // the defaults of what may be left out are SHA-1
+    return other;
+  }
+  auto mask = second->enter(der::tag::sequence);
+  const auto mgf1 = mask ? mask->oid() : result<span<const std::byte>>(reloco::unexpected(mask.error()));
+  const auto salt = third->integer();
+  if (!mgf1 || last_of(*mgf1, pkcs1).value_or(0U) != 8 || !salt) {
+    return other;
+  }
+  const unsigned hash = sha2_kind(*first);
+  if (hash == 0 || sha2_kind(*mask) != hash || !first->at_end() || !mask->at_end() || !second->at_end() ||
+      !third->at_end() || *salt != 16 + 16 * static_cast<std::int64_t>(hash)) {
+    return other;
+  }
+  return hash == 1   ? x509_signature_kind::rsa_pss_sha256
+         : hash == 2 ? x509_signature_kind::rsa_pss_sha384
+                     : x509_signature_kind::rsa_pss_sha512;
+}
+
 [[nodiscard]] inline result<x509_signature_kind> signature_kind(const algorithm &a) noexcept {
   using kind = x509_signature_kind;
   const auto rsa = last_of(a.oid, pkcs1);
@@ -65,7 +106,7 @@ inline constexpr array<std::uint8_t, 4> any_purpose{0x55, 0x1D, 0x25, 0x00};
     return *rsa == 11 ? kind::rsa_sha256 : *rsa == 12 ? kind::rsa_sha384 : kind::rsa_sha512;
   }
   if (rsa.has_value() && *rsa == 10) {
-    return kind::rsa_pss;
+    return a.parameters.has_value() ? pss_kind(*a.parameters) : kind::rsa_pss;
   }
   kind out = kind::unknown;
   if (const auto ec = last_of(a.oid, ecdsa_sha2); ec.has_value()) {
@@ -166,6 +207,20 @@ RELOCO_API result<array<std::byte, 65>> x509_public_key::p256() const noexcept {
   }
   out.as_span().copy_from(bits_);
   return out;
+}
+RELOCO_API result<array<std::byte, 97>> x509_public_key::p384() const noexcept {
+  array<std::byte, 97> out{};
+  if (kind_ != x509_key_kind::ec_p384 || bits_.size() != out.size() || bits_[0] != std::byte{4}) {
+    return reloco::unexpected(error::invalid_argument);
+  }
+  out.as_span().copy_from(bits_);
+  return out;
+}
+RELOCO_API result<rsa_public_key> x509_public_key::rsa() const noexcept {
+  if (kind_ != x509_key_kind::rsa) {
+    return reloco::unexpected(error::invalid_argument);
+  }
+  return rsa_public_key::parse(bits_);
 }
 RELOCO_API result<array<std::byte, 32>> x509_public_key::ed25519() const noexcept {
   array<std::byte, 32> out{};

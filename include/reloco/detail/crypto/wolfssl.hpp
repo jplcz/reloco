@@ -38,7 +38,7 @@ public:
   }
 
   [[nodiscard]] bool begin(hash_kind kind) noexcept {
-    kind_ = kind == hash_kind::sha1 ? ::WC_HASH_TYPE_SHA : ::WC_HASH_TYPE_SHA256;
+    kind_ = hash_choice(kind, ::WC_HASH_TYPE_SHA, ::WC_HASH_TYPE_SHA256, ::WC_HASH_TYPE_SHA384, ::WC_HASH_TYPE_SHA512);
     RELOCO_UNSAFE("hash_ is a member, which does not move") { begun_ = ::wc_HashInit(&hash_, kind_) == 0; }
     return begun_;
   }
@@ -47,7 +47,7 @@ public:
     RELOCO_UNSAFE("mac_ is a member, which does not move, and key is read for its size") {
       begun_ = ::wc_HmacInit(&mac_, nullptr, INVALID_DEVID) == 0;
       return begun_ &&
-             ::wc_HmacSetKey(&mac_, kind == hash_kind::sha1 ? WC_SHA : WC_SHA256,
+             ::wc_HmacSetKey(&mac_, hash_choice<int>(kind, WC_SHA, WC_SHA256, WC_SHA384, WC_SHA512),
                              reinterpret_cast<const ::byte *>(key.data()), static_cast<::word32>(key.size())) == 0;
     }
   }

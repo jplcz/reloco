@@ -36,13 +36,14 @@ public:
     RELOCO_UNSAFE("objects of ours, freed by drop; the arguments are those that the formats name") {
       if (!gcrypt_ready() ||
           ::gcry_sexp_build(&key_, nullptr,
-                            p256 ? "(private-key(ecc(curve secp256r1)(d%b)))"
+                            p384 ? "(private-key(ecc(curve secp384r1)(d%b)))"
+                            : ec ? "(private-key(ecc(curve secp256r1)(d%b)))"
                                  : "(private-key(ecc(curve Ed25519)(flags eddsa)(d%b)))",
                             static_cast<int>(secret.size()), secret.data()) != 0 ||
           ::gcry_mpi_ec_new(&context_, key_, nullptr) != 0) {
         return false;
       }
-      point_ = ::gcry_mpi_ec_get_mpi(p256 ? "q" : "q@eddsa", context_, 1);
+      point_ = ::gcry_mpi_ec_get_mpi(ec ? "q" : "q@eddsa", context_, 1);
       if (point_ == nullptr) {
         return false;
       }
@@ -55,7 +56,7 @@ public:
         out.copy_from(span<const std::byte>(static_cast<const std::byte *>(at), out.size()));
         return true;
       }
-      std::size_t size = 0; // that of P-256 begins with a 4, so no zeros are missing
+      std::size_t size = 0; // that of ECDSA begins with a 4, so no zeros are missing
       return ::gcry_mpi_print(::GCRYMPI_FMT_USG, writable(out), out.size(), &size, point_) == 0 && size == out.size();
     }
   }
@@ -65,12 +66,13 @@ public:
     RELOCO_UNSAFE("objects of ours, freed by drop; the arguments are those that the formats name") {
       return gcrypt_ready() &&
              ::gcry_sexp_build(&key_, nullptr,
-                               p256 ? "(private-key(ecc(curve secp256r1)(q%b)(d%b)))"
+                               p384 ? "(private-key(ecc(curve secp384r1)(q%b)(d%b)))"
+                               : ec ? "(private-key(ecc(curve secp256r1)(q%b)(d%b)))"
                                     : "(private-key(ecc(curve Ed25519)(flags eddsa)(q%b)(d%b)))",
                                static_cast<int>(key.size()), key.data(), static_cast<int>(secret.size()),
                                secret.data()) == 0 &&
-             load_message(message) && ::gcry_pk_sign(&signature_, message_, key_) == 0 && part("r", out.first(32)) &&
-             part("s", out.subspan(32));
+             load_message(message) && ::gcry_pk_sign(&signature_, message_, key_) == 0 && part("r", out.first(half)) &&
+             part("s", out.subspan(half));
     }
   }
   [[nodiscard]] bool verify(span<const std::byte> key, span<const std::byte> message,
@@ -79,12 +81,14 @@ public:
     RELOCO_UNSAFE("objects of ours, freed by drop; the arguments are those that the formats name") {
       return gcrypt_ready() &&
              ::gcry_sexp_build(&key_, nullptr,
-                               p256 ? "(public-key(ecc(curve secp256r1)(q%b)))"
+                               p384 ? "(public-key(ecc(curve secp384r1)(q%b)))"
+                               : ec ? "(public-key(ecc(curve secp256r1)(q%b)))"
                                     : "(public-key(ecc(curve Ed25519)(flags eddsa)(q%b)))",
                                static_cast<int>(key.size()), key.data()) == 0 &&
-             (!p256 || on_curve()) && load_message(message) &&
-             ::gcry_sexp_build(&signature_, nullptr, p256 ? "(sig-val(ecdsa(r%b)(s%b)))" : "(sig-val(eddsa(r%b)(s%b)))",
-                               32, signature.first(32).data(), 32, signature.subspan(32).data()) == 0 &&
+             (!ec || on_curve()) && load_message(message) &&
+             ::gcry_sexp_build(&signature_, nullptr, ec ? "(sig-val(ecdsa(r%b)(s%b)))" : "(sig-val(eddsa(r%b)(s%b)))",
+                               static_cast<int>(half), signature.first(half).data(), static_cast<int>(half),
+                               signature.subspan(half).data()) == 0 &&
              ::gcry_pk_verify(signature_, message_, key_) == 0;
     }
   }
@@ -96,7 +100,9 @@ public:
   }
 
 private:
-  static constexpr bool p256 = Kind == pk_kind::ecdsa_p256;
+  static constexpr bool ec = is_ecdsa(Kind);
+  static constexpr bool p384 = Kind == pk_kind::ecdsa_p384;
+  static constexpr std::size_t half = pk_secret_size(Kind); // of a signature
 
   void drop() noexcept {
     RELOCO_UNSAFE("each is null or made here, and freed here only; the bytes of the secret are ours to wipe") {
@@ -128,8 +134,10 @@ private:
     RELOCO_UNSAFE("message_ is freed by drop; the arguments are those that the formats name") {
       const char none = 0;
       return ::gcry_sexp_build(&message_, nullptr,
-                               p256 ? "(data(flags rfc6979)(hash sha256 %b))"
-                                    : "(data(flags eddsa)(hash-algo sha512)(value %b))",
+                               !ec                    ? "(data(flags eddsa)(hash-algo sha512)(value %b))"
+                               : message.size() == 32 ? "(data(flags rfc6979)(hash sha256 %b))"
+                               : message.size() == 48 ? "(data(flags rfc6979)(hash sha384 %b))"
+                                                      : "(data(flags rfc6979)(hash sha512 %b))",
                                static_cast<int>(message.size()),
                                message.empty() ? static_cast<const void *>(&none) : message.data()) == 0;
     }

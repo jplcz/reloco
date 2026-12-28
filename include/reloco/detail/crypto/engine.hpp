@@ -22,6 +22,7 @@
 #include "hash_kind.hpp"
 
 #include <cstddef>
+#include <type_traits>
 
 namespace reloco::detail {
 inline constexpr std::size_t max_hash_piece = std::size_t{1} << 30U; // several libraries count in 32 bits
@@ -78,3 +79,14 @@ namespace reloco::detail {
 using hash_engine = soft_engine;
 }
 #endif
+
+namespace reloco::detail {
+#if defined(RELOCO_CRYPTO_CUSTOM_HEADER) || defined(RELOCO_CRYPTO_OPENSSL) || defined(RELOCO_CRYPTO_MBEDTLS) ||        \
+    defined(RELOCO_CRYPTO_MBEDTLS_DIRECT) || defined(RELOCO_CRYPTO_BOTAN) || defined(RELOCO_CRYPTO_WOLFSSL) ||         \
+    defined(RELOCO_CRYPTO_GCRYPT) || defined(RELOCO_CRYPTO_CNG) || defined(RELOCO_CRYPTO_COMMONCRYPTO)
+template <hash_kind> using hash_engine_for = hash_engine;
+#else // reloco's own has a small one for the hashes of 32-bit words
+template <hash_kind Kind>
+using hash_engine_for = std::conditional_t<hash_size(Kind) <= 32, soft_engine, soft_engine_512>;
+#endif
+} // namespace reloco::detail

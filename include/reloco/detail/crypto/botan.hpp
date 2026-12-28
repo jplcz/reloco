@@ -34,12 +34,16 @@ public:
 
   [[nodiscard]] bool begin(hash_kind kind) noexcept {
     RELOCO_UNSAFE("hash_ is written on success only, and the name is a literal") {
-      return ::botan_hash_init(&hash_, kind == hash_kind::sha1 ? "SHA-1" : "SHA-256", 0) == 0;
+      return ::botan_hash_init(&hash_, hash_choice<const char *>(kind, "SHA-1", "SHA-256", "SHA-384", "SHA-512"), 0) ==
+             0;
     }
   }
   [[nodiscard]] bool begin_keyed(hash_kind kind, span<const std::byte> key) noexcept {
     RELOCO_UNSAFE("mac_ is written on success only, the name is a literal, and key is read for its size") {
-      return ::botan_mac_init(&mac_, kind == hash_kind::sha1 ? "HMAC(SHA-1)" : "HMAC(SHA-256)", 0) == 0 &&
+      return ::botan_mac_init(
+                 &mac_,
+                 hash_choice<const char *>(kind, "HMAC(SHA-1)", "HMAC(SHA-256)", "HMAC(SHA-384)", "HMAC(SHA-512)"),
+                 0) == 0 &&
              ::botan_mac_set_key(mac_, reinterpret_cast<const std::uint8_t *>(key.data()), key.size()) == 0;
     }
   }

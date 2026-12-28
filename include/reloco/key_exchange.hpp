@@ -56,7 +56,7 @@ class x25519 {
   static_assert(engine::signs, "the crypto library that was chosen has no X25519 (see key_exchange.hpp)");
 
 public:
-  static constexpr std::size_t secret_size = detail::pk_secret_size;
+  static constexpr std::size_t secret_size = detail::pk_secret_size(detail::pk_kind::x25519);
 
   /** @brief With @p secret, of `secret_size` bytes, which is copied, and wiped at the end. */
   explicit x25519(span<const std::byte> secret) noexcept {

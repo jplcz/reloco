@@ -22,7 +22,7 @@
 - `msgpack.hpp`: MessagePack, also for `json` and your own types.
 - `matrix.hpp` and `kalman.hpp`: small matrices and a Kalman filter, also for fixed point.
 - `io/retry.hpp` and `retry.hpp`: trying an operation again, with pauses, time limits and a circuit breaker.
-- `signature.hpp` (Ed25519, ECDSA P-256) and `key_exchange.hpp` (X25519), by a crypto library of your choice.
+- `signature.hpp` (Ed25519, ECDSA P-256 and P-384) and `key_exchange.hpp` (X25519), by a crypto library of your choice.
 - `firmware_update.hpp`: signed images in two slots of flash, with a way back.
 - `flash_settings.hpp`: typed values in a `flash_store`.
 - `protobuf.hpp`: Protocol Buffers by a list of fields.
@@ -36,6 +36,8 @@
   should check.
 - `delta.hpp`: patches between two versions of an image, applied in a fixed amount of memory.
 - `password.hpp`: stored passwords with scrypt or PBKDF2, and keys from passwords, by the chosen crypto library.
+- `rsa.hpp`: checking RSA signatures (PKCS #1 and PSS), also those of certificates, by the chosen crypto library.
+- `digest.hpp`: SHA-384 and SHA-512.
 - `suit.hpp`: signed manifests for updates (IETF SUIT), which say what image is for which device.
 - `cose.hpp` and `cwt.hpp`: signed, authenticated and encrypted messages and tokens in CBOR; `cbor_item.hpp` under them.
 - `big_uint.hpp`: exact arithmetic with integers of any size, and modulo an odd number.

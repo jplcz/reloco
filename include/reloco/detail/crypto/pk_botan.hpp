@@ -36,9 +36,9 @@ public:
       if (!load_secret(secret) || ::botan_privkey_export_pubkey(&public_, secret_) != 0) {
         return false;
       }
-      if constexpr (Kind == pk_kind::ecdsa_p256) {
+      if constexpr (is_ecdsa(Kind)) {
         out[0] = std::byte{4};
-        return coordinate("public_x", out.subspan(1, 32)) && coordinate("public_y", out.subspan(33, 32));
+        return coordinate("public_x", out.subspan(1, half)) && coordinate("public_y", out.subspan(1 + half, half));
       } else {
 #if BOTAN_FFI_API_VERSION >= 20250506 // Botan 3.8
         return ::botan_pubkey_view_raw(public_, &out, &copy_view) == 0;
@@ -77,7 +77,9 @@ public:
   }
 
 private:
-  static constexpr const char *padding = Kind == pk_kind::ecdsa_p256 ? "Raw" : "Pure";
+  static constexpr std::size_t half = pk_secret_size(Kind); // of a point
+  static constexpr const char *curve = Kind == pk_kind::ecdsa_p384 ? "secp384r1" : "secp256r1";
+  static constexpr const char *padding = is_ecdsa(Kind) ? "Raw" : "Pure";
 
   void drop() noexcept {
     RELOCO_UNSAFE("each is null or made here, and freed and wiped here only") {
@@ -102,9 +104,9 @@ private:
   [[nodiscard]] bool load_secret(span<const std::byte> secret) noexcept {
     drop();
     RELOCO_UNSAFE("objects of ours; secret is read for its size") {
-      if constexpr (Kind == pk_kind::ecdsa_p256) {
+      if constexpr (is_ecdsa(Kind)) {
         return ::botan_mp_init(&first_) == 0 && ::botan_mp_from_bin(first_, bytes(secret), secret.size()) == 0 &&
-               ::botan_privkey_load_ecdsa(&secret_, first_, "secp256r1") == 0;
+               ::botan_privkey_load_ecdsa(&secret_, first_, curve) == 0;
       } else if constexpr (Kind == pk_kind::ed25519) {
         return ::botan_privkey_load_ed25519(&secret_, bytes(secret)) == 0;
       } else {
@@ -115,11 +117,11 @@ private:
   [[nodiscard]] bool load_public(span<const std::byte> key) noexcept {
     drop();
     RELOCO_UNSAFE("objects of ours; key is read for its size; loading may not check that a point is on the curve") {
-      if constexpr (Kind == pk_kind::ecdsa_p256) {
+      if constexpr (is_ecdsa(Kind)) {
         return key[0] == std::byte{4} && ::botan_mp_init(&first_) == 0 && ::botan_mp_init(&second_) == 0 &&
-               ::botan_mp_from_bin(first_, bytes(key.subspan(1, 32)), 32) == 0 &&
-               ::botan_mp_from_bin(second_, bytes(key.subspan(33, 32)), 32) == 0 &&
-               ::botan_pubkey_load_ecdsa(&public_, first_, second_, "secp256r1") == 0 &&
+               ::botan_mp_from_bin(first_, bytes(key.subspan(1, half)), half) == 0 &&
+               ::botan_mp_from_bin(second_, bytes(key.subspan(1 + half, half)), half) == 0 &&
+               ::botan_pubkey_load_ecdsa(&public_, first_, second_, curve) == 0 &&
                ::botan_rng_init(&random_, "system") == 0 && ::botan_pubkey_check_key(public_, random_, 0) == 0;
       } else {
         return ::botan_pubkey_load_ed25519(&public_, bytes(key)) == 0;

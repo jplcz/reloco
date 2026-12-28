@@ -21,9 +21,10 @@
  * };
  * @endcode
  *
- * whose objects stay where they are made. Sizes are those of `pk_kind.hpp`; the message of ECDSA is the SHA-256 digest,
- * others have at most `pk_max_message` bytes. Points from outside are checked by the engine. The destructor wipes what
- * is left of secrets. Your own (`RELOCO_CRYPTO_CUSTOM_HEADER`) is `reloco::crypto_custom_pk_engine`.
+ * whose objects stay where they are made. Sizes are those of `pk_kind.hpp`; the message of ECDSA is a digest
+ * (of 32, 48 or 64 bytes to verify; to sign, of the size of the curve), others have at most `pk_max_message` bytes.
+ * Points from outside are checked by the engine. The destructor wipes what is left of secrets. Your own
+ * (`RELOCO_CRYPTO_CUSTOM_HEADER`) is `reloco::crypto_custom_pk_engine`.
  */
 
 #include "pk_kind.hpp"

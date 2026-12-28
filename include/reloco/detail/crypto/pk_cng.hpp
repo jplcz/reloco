@@ -31,7 +31,7 @@ namespace reloco::detail {
 template <pk_kind Kind> class cng_pk_engine {
 public:
   static constexpr const char *name = "Windows CNG";
-  static constexpr bool verifies = Kind == pk_kind::ecdsa_p256;
+  static constexpr bool verifies = is_ecdsa(Kind);
   static constexpr bool signs = false;
 
   cng_pk_engine() noexcept = default;
@@ -45,15 +45,16 @@ public:
     if (key[0] != std::byte{4}) {
       return false;
     }
-    array<UCHAR, sizeof(BCRYPT_ECCKEY_BLOB) + 64U> blob{};
-    put(blob.as_span().first(4), BCRYPT_ECDSA_PUBLIC_P256_MAGIC);
-    put(blob.as_span().subspan(4, 4), 32);
-    for (std::size_t i = 0; i < 64; ++i) {
+    array<UCHAR, sizeof(BCRYPT_ECCKEY_BLOB) + 2U * half> blob{};
+    put(blob.as_span().first(4), p384 ? BCRYPT_ECDSA_PUBLIC_P384_MAGIC : BCRYPT_ECDSA_PUBLIC_P256_MAGIC);
+    put(blob.as_span().subspan(4, 4), static_cast<ULONG>(half));
+    for (std::size_t i = 0; i < 2U * half; ++i) {
       blob[sizeof(BCRYPT_ECCKEY_BLOB) + i] = std::to_integer<UCHAR>(key[1U + i]);
     }
     RELOCO_UNSAFE("the handles are written on success only; the system checks the point, and only reads the buffers, "
                   "for their sizes") {
-      return ::BCryptOpenAlgorithmProvider(&algorithm_, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) >= 0 &&
+      return ::BCryptOpenAlgorithmProvider(
+                 &algorithm_, p384 ? BCRYPT_ECDSA_P384_ALGORITHM : BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) >= 0 &&
              ::BCryptImportKeyPair(algorithm_, nullptr, BCRYPT_ECCPUBLIC_BLOB, &key_, blob.data(),
                                    static_cast<ULONG>(blob.size()), 0) >= 0 &&
              ::BCryptVerifySignature(key_, nullptr, writable(message), static_cast<ULONG>(message.size()),
@@ -62,6 +63,9 @@ public:
   }
 
 private:
+  static constexpr bool p384 = Kind == pk_kind::ecdsa_p384;
+  static constexpr std::size_t half = pk_secret_size(Kind); // of a point
+
   static void put(span<UCHAR> out, ULONG v) noexcept {
     for (std::size_t i = 0; i < 4; ++i) {
       out[i] = static_cast<UCHAR>(v >> (8U * i) & 0xFFU);

@@ -126,8 +126,9 @@ where, not a tutorial.
 | `sntp.hpp` | `sntp::request`, `read_answer`, `clock` | The time from a server (SNTP), without I/O |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
 | `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size` | Zstandard decompression, at once or in steps with a window of the caller |
-| `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
-| `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256` | ASN.1 DER, read value by value |
+| `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier`, `ecdsa_p384_signer`, `ecdsa_p384_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
+| `rsa.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
+| `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256`, and the same for P-384 | ASN.1 DER, read value by value |
 | `x509.hpp`, `x509_verify.hpp` | `x509_certificate`, `x509_public_key`, `x509_check_issued` | Certificates: what they say, whom they are for, and who issued them |
 | `key_exchange.hpp` | `x25519` | A shared secret with whoever has the other key; the built-in one is not meant for security |
 | `firmware_update.hpp` | `firmware_slots<Flash, Verifier>`, `make_firmware_header`, `read_firmware_header` | Two signed images in flash, resumed downloads, and a way back if the new one does not work |
@@ -172,7 +173,7 @@ where, not a tutorial.
 | `erasure_code.hpp` | `erasure_encode`, `erasure_update`, `erasure_rebuild`, `erasure_workspace` | Blocks that are lost come back from the others, as in RAID |
 | `secded.hpp` | `secded_encode`, `secded_decode`, `secded_state` | One wrong bit of a word is corrected and two are noticed, as in ECC memory |
 | `bch.hpp` | `bch<M, T>` | Corrects up to `T` wrong bits, as for NAND flash |
-| `digest.hpp` | `sha256`, `sha1`, `hmac_sha256`, `hmac_sha1` and their hashers, `crypto_library` | Digests and HMAC, by your crypto library (reloco's own code is not for security) |
+| `digest.hpp` | `sha256`, `sha384`, `sha512`, `sha1`, `hmac_sha256`… and their hashers, `crypto_library` | Digests and HMAC, by your crypto library (reloco's own code is not for security) |
 | `aead.hpp` | `aes_128_gcm`, `aes_256_gcm`, `chacha20_poly1305`, `nonce_sequence` | Encryption that notices changes, by your crypto library (reloco's own code is not for security) |
 | `hkdf.hpp` | `hkdf_sha256`, `hkdf_extract`, `hkdf_expand` | Keys from a shared secret (RFC 5869) |
 | `password.hpp` | `hash_password`, `verify_password`, `needs_rehash`, `scrypt`, `pbkdf2_sha256` | Stores passwords so that a thief of the list cannot read them, and makes keys from passwords, by the crypto library of your choice; the built-in code is **not meant for security** |
@@ -4792,8 +4793,9 @@ a window of the caller, which has to have `zstd_window_size(info)` bytes; for a 
 
 `include/reloco/signature.hpp`, `include/reloco/key_exchange.hpp`
 
-Ed25519, ECDSA with P-256, and X25519, by the crypto library that `digest.hpp` uses. If that library lacks one of them, the
-program does not compile: there is no silent fallback. Mbed TLS has no Ed25519, and CNG only verifies P-256.
+Ed25519, ECDSA with P-256 or P-384, and X25519, by the crypto library that `digest.hpp` uses. If that library lacks one
+of them, the program does not compile: there is no silent fallback. Mbed TLS has no Ed25519, and CNG only verifies
+ECDSA.
 
 **The built-in Ed25519 and X25519, used when no library is chosen, are not meant for security.** Choose a library, or a
 device's own engine. There is no built-in ECDSA.
@@ -4807,11 +4809,14 @@ auto c = reloco::x509_certificate::parse(der);           // views into der; noth
 if (c && c->matches_host("api.example.com") && c->is_valid_at(now)) {
   auto ok = reloco::x509_check_issued(*c, authority);    // by the crypto library of signature.hpp
 }
+static reloco::rsa_verifier rsa;                         // rsa.hpp: some KiB, so not on the stack
+auto ok = reloco::x509_check_issued(*c, authority, rsa); // the same, also for authorities with RSA keys
 ```
 
 `der::reader` reads any ASN.1 in DER, value by value. The functions of `x509.hpp` say what a certificate says; whether to
 trust it is for the program, or for the library of its TLS: there is no search for a chain and no revocation.
-`der::read_ecdsa_p256` and `write_ecdsa_p256` turn signatures from the form of X.509 into that of `signature.hpp` and back.
+`der::read_ecdsa_p256` and `write_ecdsa_p256`, and the same for `p384`, turn signatures from the form of X.509 into that
+of `signature.hpp` and back.
 
 ## `firmware_update.hpp`
 

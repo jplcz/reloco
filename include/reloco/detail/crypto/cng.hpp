@@ -63,7 +63,8 @@ private:
     RELOCO_UNSAFE("the handles are written on success only; the system allocates the hash's state, and only reads "
                   "key, for its size") {
       return ::BCryptOpenAlgorithmProvider(&algorithm_,
-                                           kind == hash_kind::sha1 ? BCRYPT_SHA1_ALGORITHM : BCRYPT_SHA256_ALGORITHM,
+                                           hash_choice<LPCWSTR>(kind, BCRYPT_SHA1_ALGORITHM, BCRYPT_SHA256_ALGORITHM,
+                                                                BCRYPT_SHA384_ALGORITHM, BCRYPT_SHA512_ALGORITHM),
                                            nullptr, flags) >= 0 &&
              ::BCryptCreateHash(algorithm_, &hash_, nullptr, 0, writable(key), static_cast<ULONG>(key.size()), 0) >= 0;
     }

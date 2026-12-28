@@ -70,7 +70,9 @@ private:
   [[nodiscard]] bool open(hash_kind kind, unsigned flags) noexcept {
     RELOCO_UNSAFE("hash_ is null on failure") {
       return gcrypt_ready() &&
-             ::gcry_md_open(&hash_, kind == hash_kind::sha1 ? ::GCRY_MD_SHA1 : ::GCRY_MD_SHA256, flags) == 0;
+             ::gcry_md_open(
+                 &hash_, hash_choice<int>(kind, ::GCRY_MD_SHA1, ::GCRY_MD_SHA256, ::GCRY_MD_SHA384, ::GCRY_MD_SHA512),
+                 flags) == 0;
     }
   }
 

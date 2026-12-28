@@ -72,7 +72,7 @@ public:
 
 private:
   [[nodiscard]] static constexpr ::psa_algorithm_t algorithm(hash_kind kind) noexcept {
-    return kind == hash_kind::sha1 ? PSA_ALG_SHA_1 : PSA_ALG_SHA_256;
+    return hash_choice<::psa_algorithm_t>(kind, PSA_ALG_SHA_1, PSA_ALG_SHA_256, PSA_ALG_SHA_384, PSA_ALG_SHA_512);
   }
 
   ::psa_hash_operation_t hash_ = PSA_HASH_OPERATION_INIT;

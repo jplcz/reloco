@@ -40,6 +40,11 @@ template <pk_kind Kind> class mbedtls_pk_engine {
 #else
   static constexpr bool has_p256 = false;
 #endif
+#if defined(MBEDTLS_ECDSA_C) && defined(MBEDTLS_ECDSA_DETERMINISTIC) && defined(MBEDTLS_ECP_DP_SECP384R1_ENABLED)
+  static constexpr bool has_p384 = has_basics;
+#else
+  static constexpr bool has_p384 = false;
+#endif
 #if defined(MBEDTLS_ECP_DP_CURVE25519_ENABLED)
   static constexpr bool has_x25519 = has_basics;
 #else
@@ -49,7 +54,9 @@ template <pk_kind Kind> class mbedtls_pk_engine {
 public:
   static constexpr const char *name = "Mbed TLS";
   /** @brief What the library was built with. */
-  static constexpr bool verifies = Kind == pk_kind::ecdsa_p256 ? has_p256 : Kind == pk_kind::x25519 && has_x25519;
+  static constexpr bool verifies = Kind == pk_kind::ecdsa_p256   ? has_p256
+                                   : Kind == pk_kind::ecdsa_p384 ? has_p384
+                                                                 : Kind == pk_kind::x25519 && has_x25519;
   static constexpr bool signs = verifies;
 
   mbedtls_pk_engine() noexcept {
@@ -92,9 +99,10 @@ public:
     RELOCO_UNSAFE("initialized objects; every buffer is used for its size") {
       return begin(secret) &&
              ::mbedtls_ecdsa_sign_det_ext(&group_, &r_, &s_, &secret_, bytes(message), message.size(),
-                                          MBEDTLS_MD_SHA256, ::mbedtls_hmac_drbg_random, &random_) == 0 &&
-             ::mbedtls_mpi_write_binary(&r_, writable(out.first(32)), 32) == 0 &&
-             ::mbedtls_mpi_write_binary(&s_, writable(out.subspan(32)), 32) == 0;
+                                          Kind == pk_kind::ecdsa_p384 ? MBEDTLS_MD_SHA384 : MBEDTLS_MD_SHA256,
+                                          ::mbedtls_hmac_drbg_random, &random_) == 0 &&
+             ::mbedtls_mpi_write_binary(&r_, writable(out.first(half)), half) == 0 &&
+             ::mbedtls_mpi_write_binary(&s_, writable(out.subspan(half)), half) == 0;
     }
   }
   [[nodiscard]] bool verify(span<const std::byte> key, span<const std::byte> message,
@@ -102,8 +110,8 @@ public:
     RELOCO_UNSAFE("initialized objects; every buffer is read for its size") {
       return load_group() && ::mbedtls_ecp_point_read_binary(&group_, &point_, bytes(key), key.size()) == 0 &&
              ::mbedtls_ecp_check_pubkey(&group_, &point_) == 0 &&
-             ::mbedtls_mpi_read_binary(&r_, bytes(signature.first(32)), 32) == 0 &&
-             ::mbedtls_mpi_read_binary(&s_, bytes(signature.subspan(32)), 32) == 0 &&
+             ::mbedtls_mpi_read_binary(&r_, bytes(signature.first(half)), half) == 0 &&
+             ::mbedtls_mpi_read_binary(&s_, bytes(signature.subspan(half)), half) == 0 &&
              ::mbedtls_ecdsa_verify(&group_, bytes(message), message.size(), &point_, &r_, &s_) == 0;
     }
   }
@@ -119,10 +127,13 @@ public:
   }
 
 private:
+  static constexpr std::size_t half = pk_secret_size(Kind); // of a signature
+
   [[nodiscard]] bool load_group() noexcept {
     RELOCO_UNSAFE("an initialized group; loading frees what it had") {
-      return ::mbedtls_ecp_group_load(&group_, Kind == pk_kind::ecdsa_p256 ? MBEDTLS_ECP_DP_SECP256R1
-                                                                           : MBEDTLS_ECP_DP_CURVE25519) == 0;
+      return ::mbedtls_ecp_group_load(&group_, Kind == pk_kind::ecdsa_p256   ? MBEDTLS_ECP_DP_SECP256R1
+                                               : Kind == pk_kind::ecdsa_p384 ? MBEDTLS_ECP_DP_SECP384R1
+                                                                             : MBEDTLS_ECP_DP_CURVE25519) == 0;
     }
   }
   [[nodiscard]] bool begin(span<const std::byte> secret) noexcept {
@@ -130,8 +141,8 @@ private:
       ::mbedtls_hmac_drbg_free(&random_); // seeding does not free what it had
       ::mbedtls_hmac_drbg_init(&random_);
       return load_group() &&
-             (Kind == pk_kind::ecdsa_p256 ? ::mbedtls_mpi_read_binary : ::mbedtls_mpi_read_binary_le)(
-                 &secret_, bytes(secret), secret.size()) == 0 &&
+             (is_ecdsa(Kind) ? ::mbedtls_mpi_read_binary : ::mbedtls_mpi_read_binary_le)(&secret_, bytes(secret),
+                                                                                         secret.size()) == 0 &&
              ::mbedtls_hmac_drbg_seed_buf(&random_, ::mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), bytes(secret),
                                           secret.size()) == 0;
     }

@@ -322,37 +322,35 @@ template <std::size_t N>
   return true;
 }
 
-/**
- * @brief The 64 bytes of an ECDSA signature with P-256, as `signature.hpp` takes them, from the DER that X.509, TLS and
- * most tools use: `SEQUENCE { r INTEGER, s INTEGER }`.
- */
-[[nodiscard]] inline result<array<std::byte, 64>> read_ecdsa_p256(span<const std::byte> in) noexcept {
+namespace detail {
+template <std::size_t Half>
+[[nodiscard]] result<array<std::byte, 2 * Half>> read_ecdsa(span<const std::byte> in) noexcept {
   reader all(in);
   auto pair = all.enter(tag::sequence);
   if (!pair || !all.at_end()) {
     return reloco::unexpected(error::bad_message);
   }
-  array<std::byte, 64> out{};
+  array<std::byte, 2 * Half> out{};
   for (std::size_t half = 0; half < 2; ++half) {
     const auto v = pair->positive();
-    if (!v || v->size() > 32) {
+    if (!v || v->size() > Half) {
       return reloco::unexpected(error::bad_message);
     }
-    out.as_span().subspan(half * 32U + (32U - v->size()), v->size()).copy_from(*v);
+    out.as_span().subspan(half * Half + (Half - v->size()), v->size()).copy_from(*v);
   }
   if (!pair->at_end()) {
     return reloco::unexpected(error::bad_message);
   }
   return out;
 }
-
-/** @brief The other way: writes @p signature as DER into @p out, which takes up to 72 bytes, and gives how many. */
-[[nodiscard]] inline result<std::size_t> write_ecdsa_p256(const array<std::byte, 64> &signature,
-                                                          span<std::byte> out) noexcept {
-  array<std::byte, 72> made{};
+template <std::size_t Half>
+[[nodiscard]] result<std::size_t> write_ecdsa(const array<std::byte, 2 * Half> &signature,
+                                              span<std::byte> out) noexcept {
+  static_assert(Half <= 48, "a longer one has a longer length");
+  array<std::byte, 2 * Half + 8> made{};
   std::size_t at = 2;
   for (std::size_t half = 0; half < 2; ++half) {
-    span<const std::byte> v = signature.as_span().subspan(half * 32U, 32);
+    span<const std::byte> v = signature.as_span().subspan(half * Half, Half);
     while (v.size() > 1 && v[0] == std::byte{0}) {
       v = v.subspan(1);
     }
@@ -369,6 +367,30 @@ template <std::size_t N>
   }
   out.first(at).copy_from(made.as_span().first(at));
   return at;
+}
+} // namespace detail
+
+/**
+ * @brief The 64 bytes of an ECDSA signature with P-256, as `signature.hpp` takes them, from the DER that X.509, TLS and
+ * most tools use: `SEQUENCE { r INTEGER, s INTEGER }`.
+ */
+[[nodiscard]] inline result<array<std::byte, 64>> read_ecdsa_p256(span<const std::byte> in) noexcept {
+  return detail::read_ecdsa<32>(in);
+}
+/** @brief The same for `ecdsa_p384_verifier`. */
+[[nodiscard]] inline result<array<std::byte, 96>> read_ecdsa_p384(span<const std::byte> in) noexcept {
+  return detail::read_ecdsa<48>(in);
+}
+
+/** @brief The other way: writes @p signature as DER into @p out, which takes up to 72 bytes, or 104 for P-384, and
+ * gives how many. */
+[[nodiscard]] inline result<std::size_t> write_ecdsa_p256(const array<std::byte, 64> &signature,
+                                                          span<std::byte> out) noexcept {
+  return detail::write_ecdsa<32>(signature, out);
+}
+[[nodiscard]] inline result<std::size_t> write_ecdsa_p384(const array<std::byte, 96> &signature,
+                                                          span<std::byte> out) noexcept {
+  return detail::write_ecdsa<48>(signature, out);
 }
 
 } // namespace reloco::der

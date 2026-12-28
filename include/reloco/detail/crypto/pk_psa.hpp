@@ -48,17 +48,17 @@ public:
     RELOCO_UNSAFE("a key of ours; every buffer is used for its size") {
       std::size_t size = 0;
       return load(secret, true) &&
-             (Kind == pk_kind::ecdsa_p256 ? ::psa_sign_hash : ::psa_sign_message)(
-                 key_, algorithm(), bytes(message), message.size(), writable(out), out.size(), &size) == PSA_SUCCESS &&
+             (is_ecdsa(Kind) ? ::psa_sign_hash : ::psa_sign_message)(key_, algorithm(), bytes(message), message.size(),
+                                                                     writable(out), out.size(), &size) == PSA_SUCCESS &&
              size == out.size();
     }
   }
   [[nodiscard]] bool verify(span<const std::byte> key, span<const std::byte> message,
                             span<const std::byte> signature) noexcept {
     RELOCO_UNSAFE("a key of ours; every buffer is read for its size") {
-      return load(key, false) &&
-             (Kind == pk_kind::ecdsa_p256 ? ::psa_verify_hash : ::psa_verify_message)(
-                 key_, algorithm(), bytes(message), message.size(), bytes(signature), signature.size()) == PSA_SUCCESS;
+      return load(key, false, message.size()) && (is_ecdsa(Kind) ? ::psa_verify_hash : ::psa_verify_message)(
+                                                     key_, algorithm(message.size()), bytes(message), message.size(),
+                                                     bytes(signature), signature.size()) == PSA_SUCCESS;
     }
   }
   [[nodiscard]] bool agree(span<const std::byte> secret, span<const std::byte> key, span<std::byte> out) noexcept {
@@ -72,10 +72,14 @@ public:
   }
 
 private:
-  [[nodiscard]] static ::psa_algorithm_t algorithm() noexcept {
-    return Kind == pk_kind::ecdsa_p256 ? PSA_ALG_ECDSA(PSA_ALG_SHA_256)
-           : Kind == pk_kind::x25519   ? PSA_ALG_ECDH
-                                       : PSA_ALG_PURE_EDDSA;
+  static constexpr std::size_t digest_size = pk_secret_size(Kind); // that goes with the curve
+  /** @brief For ECDSA with a digest of so many bytes. */
+  [[nodiscard]] static ::psa_algorithm_t algorithm(std::size_t digest = digest_size) noexcept {
+    return is_ecdsa(Kind)            ? PSA_ALG_ECDSA(digest == 32   ? PSA_ALG_SHA_256
+                                                     : digest == 48 ? PSA_ALG_SHA_384
+                                                                    : PSA_ALG_SHA_512)
+           : Kind == pk_kind::x25519 ? PSA_ALG_ECDH
+                                     : PSA_ALG_PURE_EDDSA;
   }
   void drop() noexcept {
     if (key_ != PSA_KEY_ID_NULL) {
@@ -83,21 +87,20 @@ private:
       key_ = PSA_KEY_ID_NULL;
     }
   }
-  [[nodiscard]] bool load(span<const std::byte> key, bool secret) noexcept {
+  [[nodiscard]] bool load(span<const std::byte> key, bool secret, std::size_t digest = digest_size) noexcept {
     drop();
-    constexpr ::psa_ecc_family_t family = Kind == pk_kind::ecdsa_p256 ? PSA_ECC_FAMILY_SECP_R1
-                                          : Kind == pk_kind::x25519   ? PSA_ECC_FAMILY_MONTGOMERY
-                                                                      : PSA_ECC_FAMILY_TWISTED_EDWARDS;
+    constexpr ::psa_ecc_family_t family = is_ecdsa(Kind)            ? PSA_ECC_FAMILY_SECP_R1
+                                          : Kind == pk_kind::x25519 ? PSA_ECC_FAMILY_MONTGOMERY
+                                                                    : PSA_ECC_FAMILY_TWISTED_EDWARDS;
     RELOCO_UNSAFE("psa_crypto_init may be called again, and key is read for its size") {
       ::psa_key_attributes_t about = PSA_KEY_ATTRIBUTES_INIT;
       ::psa_set_key_type(&about, secret ? PSA_KEY_TYPE_ECC_KEY_PAIR(family) : PSA_KEY_TYPE_ECC_PUBLIC_KEY(family));
-      ::psa_set_key_bits(&about, Kind == pk_kind::ecdsa_p256 ? 256U : 255U);
+      ::psa_set_key_bits(&about, Kind == pk_kind::ecdsa_p256 ? 256U : Kind == pk_kind::ecdsa_p384 ? 384U : 255U);
       ::psa_set_key_usage_flags(&about, Kind == pk_kind::x25519 ? PSA_KEY_USAGE_DERIVE
-                                        : Kind == pk_kind::ecdsa_p256
-                                            ? secret ? PSA_KEY_USAGE_SIGN_HASH : PSA_KEY_USAGE_VERIFY_HASH
-                                        : secret ? PSA_KEY_USAGE_SIGN_MESSAGE
-                                                 : PSA_KEY_USAGE_VERIFY_MESSAGE);
-      ::psa_set_key_algorithm(&about, algorithm());
+                                        : is_ecdsa(Kind) ? secret ? PSA_KEY_USAGE_SIGN_HASH : PSA_KEY_USAGE_VERIFY_HASH
+                                        : secret         ? PSA_KEY_USAGE_SIGN_MESSAGE
+                                                         : PSA_KEY_USAGE_VERIFY_MESSAGE);
+      ::psa_set_key_algorithm(&about, algorithm(digest));
       return ::psa_crypto_init() == PSA_SUCCESS &&
              ::psa_import_key(&about, bytes(key), key.size(), &key_) == PSA_SUCCESS;
     }

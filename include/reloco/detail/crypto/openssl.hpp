@@ -60,8 +60,9 @@ public:
       mac_ = ::EVP_MAC_CTX_new(hmac);
       ::EVP_MAC_free(hmac);
       ::OSSL_PARAM what[2] = {
-          ::OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST,
-                                             const_cast<char *>(kind == hash_kind::sha1 ? "SHA1" : "SHA256"), 0),
+          ::OSSL_PARAM_construct_utf8_string(
+              OSSL_MAC_PARAM_DIGEST,
+              const_cast<char *>(hash_choice<const char *>(kind, "SHA1", "SHA256", "SHA384", "SHA512")), 0),
           ::OSSL_PARAM_construct_end()};
       return mac_ != nullptr &&
              ::EVP_MAC_init(mac_, reinterpret_cast<const unsigned char *>(key.data()), key.size(), what) == 1;
@@ -104,7 +105,9 @@ public:
 
 private:
   [[nodiscard]] static const ::EVP_MD *algorithm(hash_kind kind) noexcept {
-    RELOCO_UNSAFE("gives a constant of the library") { return kind == hash_kind::sha1 ? ::EVP_sha1() : ::EVP_sha256(); }
+    RELOCO_UNSAFE("each gives a constant of the library") {
+      return hash_choice(kind, ::EVP_sha1(), ::EVP_sha256(), ::EVP_sha384(), ::EVP_sha512());
+    }
   }
 
   ::EVP_MD_CTX *hash_{nullptr};

@@ -18,8 +18,16 @@
  * This is one step and not all: it does not look at the time, the name, critical extensions, or whether the certificate
  * was revoked, and it does not go on to the issuer of the issuer. For TLS use the TLS library.
  *
- * ECDSA with P-256 and SHA-256, and Ed25519, as far as the crypto library chosen for `signature.hpp` has them;
- * everything else is `unsupported_operation`.
+ * It knows ECDSA with P-256 and P-384 and Ed25519, as far as the crypto library chosen for `signature.hpp` has them,
+ * and RSA with keys of 2048 to 4096 bits if you give it a `rsa_verifier`, which may be some KiB large:
+ *
+ * @code
+ * static reloco::rsa_verifier rsa;                         // rsa.hpp
+ * auto ok = reloco::x509_check_issued(*theirs, *ours, rsa);
+ * @endcode
+ *
+ * The hash is SHA-256, SHA-384 or SHA-512; for RSA with PSS the same everywhere, and the salt as long as the digest.
+ * Everything else is `unsupported_operation`.
  *
  * @warning Without a `RELOCO_CRYPTO_*` macro, reloco's own code does this. It is NOT meant for security: nobody
  * reviewed it, and it is not hardened. Whatever needs to be secure must choose a proper crypto library instead of that
@@ -27,63 +35,160 @@
  */
 
 #include "der.hpp"
+#include "detail/compat.hpp"
+#include "detail/crypto/rsa_kind.hpp"
+#include "digest.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "signature.hpp"
 #include "x509.hpp"
 
 #include <cstddef>
+#include <type_traits>
 
 namespace reloco {
 
 namespace detail::x509 {
-/** @brief With the crypto library, if it can do that. */
-template <pk_kind Kind>
-[[nodiscard]] RELOCO_NOINLINE result<void> check(const pk_public_key<Kind> &key, span<const std::byte> message,
-                                                 const reloco::signature &s) noexcept {
+/** @brief ECDSA with the crypto library, if it can do that. */
+template <pk_kind Kind, typename Digest>
+[[nodiscard]] RELOCO_NOINLINE result<void> check_ecdsa(const x509_certificate &c, const x509_public_key &key,
+                                                       const Digest &digest) noexcept {
   if constexpr (pk_engine<Kind>::verifies) {
-    verifier<Kind> v(key);
-    return v.verify(message, s);
+    constexpr bool p384 = Kind == pk_kind::ecdsa_p384;
+    result<pk_public_key<Kind>> point = reloco::unexpected(error::security_violation);
+    result<array<std::byte, pk_signature_size(Kind)>> s = reloco::unexpected(error::security_violation);
+    if constexpr (p384) {
+      point = key.p384();
+      s = der::read_ecdsa_p384(c.signature());
+    } else {
+      point = key.p256();
+      s = der::read_ecdsa_p256(c.signature());
+    }
+    if (!point || !s) {
+      return reloco::unexpected(error::security_violation);
+    }
+    verifier<Kind> v(*point);
+    return v.verify_digest(digest, *s);
   } else {
+    (void)c;
     (void)key;
-    (void)message;
-    (void)s;
+    (void)digest;
     return reloco::unexpected(error::unsupported_operation);
   }
+}
+template <pk_kind Kind>
+[[nodiscard]] RELOCO_NOINLINE result<void> check_ed25519(const x509_certificate &c,
+                                                         const x509_public_key &key) noexcept {
+  if constexpr (pk_engine<Kind>::verifies) {
+    const auto point = key.ed25519();
+    reloco::signature s{};
+    if (!point || c.signature().size() != s.size()) {
+      return reloco::unexpected(error::security_violation);
+    }
+    s.as_span().copy_from(c.signature());
+    verifier<Kind> v(*point);
+    return v.verify(c.signed_part(), s);
+  } else {
+    (void)c;
+    (void)key;
+    return reloco::unexpected(error::unsupported_operation);
+  }
+}
+
+/** @brief The digest of what was signed, on its own stack. */
+template <hash_kind Kind>
+[[nodiscard]] RELOCO_NOINLINE result<array<std::byte, hash_size(Kind)>> digest_of(const x509_certificate &c) noexcept {
+  hasher<Kind, false> h;
+  return h.update(c.signed_part()).finish();
+}
+
+/** @brief Stands for no `rsa_verifier`. */
+struct no_rsa {};
+
+template <hash_kind Hash, typename Rsa>
+[[nodiscard]] RELOCO_NOINLINE result<void> check_digest(const x509_certificate &c, const x509_public_key &key, bool pss,
+                                                        Rsa &rsa) noexcept {
+  const auto digest = digest_of<Hash>(c);
+  if (!digest) {
+    return reloco::unexpected(digest.error());
+  }
+  if (key.kind() == x509_key_kind::ec_p256) {
+    return check_ecdsa<pk_kind::ecdsa_p256>(c, key, *digest);
+  }
+  if (key.kind() == x509_key_kind::ec_p384) {
+    return check_ecdsa<pk_kind::ecdsa_p384>(c, key, *digest);
+  }
+  if constexpr (std::is_same_v<Rsa, no_rsa>) {
+    (void)pss;
+    (void)rsa;
+    return reloco::unexpected(error::unsupported_operation);
+  } else {
+    const auto numbers = key.rsa();
+    if (!numbers) {
+      return reloco::unexpected(error::security_violation);
+    }
+    const auto ok = rsa.verify_digest(*numbers, pss ? rsa_padding::pss : rsa_padding::pkcs1, *digest, c.signature());
+    return !ok && ok.error() == error::invalid_argument ? reloco::unexpected(error::unsupported_operation) : ok;
+  }
+}
+
+template <typename Rsa>
+[[nodiscard]] result<void> check(const x509_certificate &c, const x509_public_key &key, Rsa &rsa) noexcept {
+  using kind = x509_signature_kind;
+  const kind k = c.signature_kind();
+  if (k == kind::ed25519 && key.kind() == x509_key_kind::ed25519) {
+    return check_ed25519<pk_kind::ed25519>(c, key);
+  }
+  const bool ecdsa = key.kind() == x509_key_kind::ec_p256 || key.kind() == x509_key_kind::ec_p384;
+  const bool is_rsa = key.kind() == x509_key_kind::rsa && !std::is_same_v<Rsa, no_rsa>;
+  const bool pss = k == kind::rsa_pss_sha256 || k == kind::rsa_pss_sha384 || k == kind::rsa_pss_sha512;
+  if ((ecdsa && k == kind::ecdsa_sha256) || (is_rsa && (k == kind::rsa_sha256 || k == kind::rsa_pss_sha256))) {
+    return check_digest<hash_kind::sha256>(c, key, pss, rsa);
+  }
+  if ((ecdsa && k == kind::ecdsa_sha384) || (is_rsa && (k == kind::rsa_sha384 || k == kind::rsa_pss_sha384))) {
+    return check_digest<hash_kind::sha384>(c, key, pss, rsa);
+  }
+  if ((ecdsa && k == kind::ecdsa_sha512) || (is_rsa && (k == kind::rsa_sha512 || k == kind::rsa_pss_sha512))) {
+    return check_digest<hash_kind::sha512>(c, key, pss, rsa);
+  }
+  return reloco::unexpected(error::unsupported_operation);
+}
+
+[[nodiscard]] inline bool may_issue(const x509_certificate &c, const x509_certificate &issuer) noexcept {
+  return c.issuer() == issuer.subject() && issuer.is_authority() && issuer.allows(x509_usage::sign_certificates);
 }
 } // namespace detail::x509
 
 /** @brief Whether the owner of @p key signed @p c: `security_violation` if not, `unsupported_operation` if this cannot
  * tell. */
 [[nodiscard]] inline result<void> x509_check_signature(const x509_certificate &c, const x509_public_key &key) noexcept {
-  if (c.signature_kind() == x509_signature_kind::ecdsa_sha256 && key.kind() == x509_key_kind::ec_p256) {
-    const auto point = key.p256();
-    const auto s = der::read_ecdsa_p256(c.signature());
-    if (!point || !s) {
-      return reloco::unexpected(error::security_violation);
-    }
-    return detail::x509::check<detail::pk_kind::ecdsa_p256>(*point, c.signed_part(), *s);
-  }
-  if (c.signature_kind() == x509_signature_kind::ed25519 && key.kind() == x509_key_kind::ed25519) {
-    const auto point = key.ed25519();
-    signature s{};
-    if (!point || c.signature().size() != s.size()) {
-      return reloco::unexpected(error::security_violation);
-    }
-    s.as_span().copy_from(c.signature());
-    return detail::x509::check<detail::pk_kind::ed25519>(*point, c.signed_part(), s);
-  }
-  return reloco::unexpected(error::unsupported_operation);
+  detail::x509::no_rsa none;
+  return detail::x509::check(c, key, none);
+}
+/** @brief The same, also for RSA: @p rsa is a `rsa_verifier`. */
+template <typename Rsa>
+[[nodiscard]] result<void> x509_check_signature(const x509_certificate &c, const x509_public_key &key,
+                                                Rsa &rsa) noexcept {
+  return detail::x509::check(c, key, rsa);
 }
 
 /** @brief Whether @p issuer issued @p c: it has that name, it may issue certificates, and the signature is by its key.
  */
 [[nodiscard]] inline result<void> x509_check_issued(const x509_certificate &c,
                                                     const x509_certificate &issuer) noexcept {
-  if (c.issuer() != issuer.subject() || !issuer.is_authority() || !issuer.allows(x509_usage::sign_certificates)) {
+  if (!detail::x509::may_issue(c, issuer)) {
     return reloco::unexpected(error::security_violation);
   }
   return x509_check_signature(c, issuer.public_key());
+}
+/** @brief The same, also for RSA: @p rsa is a `rsa_verifier`. */
+template <typename Rsa>
+[[nodiscard]] result<void> x509_check_issued(const x509_certificate &c, const x509_certificate &issuer,
+                                             Rsa &rsa) noexcept {
+  if (!detail::x509::may_issue(c, issuer)) {
+    return reloco::unexpected(error::security_violation);
+  }
+  return x509_check_signature(c, issuer.public_key(), rsa);
 }
 
 } // namespace reloco

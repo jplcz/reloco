@@ -41,8 +41,8 @@ public:
     if (!load_secret(secret)) {
       return false;
     }
-    if constexpr (Kind == pk_kind::ecdsa_p256) {
-      array<std::byte, spki.size() + 65U> der{};
+    if constexpr (is_ecdsa(Kind)) {
+      array<std::byte, spki.size() + pk_public_size(Kind)> der{};
       RELOCO_UNSAFE("written for its size, which is asked for first") {
         unsigned char *to = reinterpret_cast<unsigned char *>(der.data());
         if (::i2d_PUBKEY(key_, nullptr) != static_cast<int>(der.size()) ||
@@ -67,8 +67,8 @@ public:
     }
     RELOCO_UNSAFE("key_ is a key; every buffer is used for its size, and what is made is freed by drop") {
       auto *const to = reinterpret_cast<unsigned char *>(out.data());
-      if constexpr (Kind == pk_kind::ecdsa_p256) {
-        array<unsigned char, 80> der{};
+      if constexpr (is_ecdsa(Kind)) {
+        array<unsigned char, 112> der{};
         std::size_t size = der.size();
         context_ = ::EVP_PKEY_CTX_new(key_, nullptr);
         if (context_ == nullptr || ::EVP_PKEY_sign_init(context_) != 1 ||
@@ -83,7 +83,7 @@ public:
         const ::BIGNUM *r = nullptr;
         const ::BIGNUM *s = nullptr;
         ::ECDSA_SIG_get0(signature_, &r, &s);
-        return ::BN_bn2binpad(r, to, 32) == 32 && ::BN_bn2binpad(s, to + 32, 32) == 32;
+        return ::BN_bn2binpad(r, to, half) == half && ::BN_bn2binpad(s, to + half, half) == half;
       } else {
         std::size_t size = out.size();
         digest_ = ::EVP_MD_CTX_new();
@@ -98,16 +98,16 @@ public:
       return false;
     }
     RELOCO_UNSAFE("key_ is a key; every buffer is read for its size, and what is made is freed by drop") {
-      if constexpr (Kind == pk_kind::ecdsa_p256) {
+      if constexpr (is_ecdsa(Kind)) {
         signature_ = ::ECDSA_SIG_new();
-        ::BIGNUM *const r = ::BN_bin2bn(bytes(signature), 32, nullptr);
-        ::BIGNUM *const s = ::BN_bin2bn(bytes(signature) + 32, 32, nullptr);
+        ::BIGNUM *const r = ::BN_bin2bn(bytes(signature), half, nullptr);
+        ::BIGNUM *const s = ::BN_bin2bn(bytes(signature) + half, half, nullptr);
         if (signature_ == nullptr || r == nullptr || s == nullptr || ::ECDSA_SIG_set0(signature_, r, s) != 1) {
           ::BN_free(r);
           ::BN_free(s);
           return false;
         }
-        array<unsigned char, 80> der{};
+        array<unsigned char, 112> der{};
         const int size = ::i2d_ECDSA_SIG(signature_, nullptr);
         if (size <= 0 || static_cast<std::size_t>(size) > der.size()) {
           return false;
@@ -142,14 +142,29 @@ public:
 
 private:
   static constexpr int id = Kind == pk_kind::ed25519 ? EVP_PKEY_ED25519 : EVP_PKEY_X25519; // of raw keys
-  /** @brief What comes before a point in a SubjectPublicKeyInfo: "an EC key, of prime256v1". */
-  static constexpr array<unsigned char, 26> spki{0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48,
-                                                 0xCE, 0x3D, 0x02, 0x01, 0x06, 0x08, 0x2A, 0x86, 0x48,
-                                                 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00};
+  static constexpr int half = static_cast<int>(pk_secret_size(Kind));                      // of a signature
+  /** @brief What comes before a point in a SubjectPublicKeyInfo: "an EC key, of prime256v1", or secp384r1. */
+  [[nodiscard]] static constexpr auto make_spki() noexcept {
+    if constexpr (Kind == pk_kind::ecdsa_p384) {
+      return array<unsigned char, 23>{0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02,
+                                      0x01, 0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22, 0x03, 0x62, 0x00};
+    } else {
+      return array<unsigned char, 26>{0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
+                                      0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00};
+    }
+  }
+  static constexpr auto spki = make_spki();
   /** @brief What comes before and after the number in an ECPrivateKey without its public key. */
-  static constexpr array<unsigned char, 7> sec1_head{0x30, 0x31, 0x02, 0x01, 0x01, 0x04, 0x20};
-  static constexpr array<unsigned char, 12> sec1_tail{0xA0, 0x0A, 0x06, 0x08, 0x2A, 0x86,
-                                                      0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07};
+  static constexpr array<unsigned char, 7> sec1_head{0x30, Kind == pk_kind::ecdsa_p384 ? 0x3E : 0x31, 0x02, 0x01, 0x01,
+                                                     0x04, static_cast<unsigned char>(half)};
+  [[nodiscard]] static constexpr auto make_sec1_tail() noexcept {
+    if constexpr (Kind == pk_kind::ecdsa_p384) {
+      return array<unsigned char, 9>{0xA0, 0x07, 0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22};
+    } else {
+      return array<unsigned char, 12>{0xA0, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07};
+    }
+  }
+  static constexpr auto sec1_tail = make_sec1_tail();
 
   void drop() noexcept {
     RELOCO_UNSAFE("each is null or made here, and freed here only; the library wipes private keys") {
@@ -167,13 +182,13 @@ private:
   }
   [[nodiscard]] bool load_secret(span<const std::byte> secret) noexcept {
     drop();
-    if constexpr (Kind == pk_kind::ecdsa_p256) {
-      array<unsigned char, sec1_head.size() + pk_secret_size + sec1_tail.size()> der{};
+    if constexpr (is_ecdsa(Kind)) {
+      array<unsigned char, sec1_head.size() + pk_secret_size(Kind) + sec1_tail.size()> der{};
       der.as_span().first(sec1_head.size()).copy_from(sec1_head.as_span());
       for (std::size_t i = 0; i < secret.size(); ++i) {
         der[sec1_head.size() + i] = std::to_integer<unsigned char>(secret[i]);
       }
-      der.as_span().subspan(sec1_head.size() + pk_secret_size).copy_from(sec1_tail.as_span());
+      der.as_span().subspan(sec1_head.size() + pk_secret_size(Kind)).copy_from(sec1_tail.as_span());
       RELOCO_UNSAFE("der is read for its size; the key is freed by drop") {
         const unsigned char *from = der.data();
         key_ = unsafe_unbound(::d2i_PrivateKey(EVP_PKEY_EC, nullptr, &from, static_cast<long>(der.size()))); // a copy
@@ -188,8 +203,8 @@ private:
   }
   [[nodiscard]] bool load_public(span<const std::byte> key) noexcept {
     drop();
-    if constexpr (Kind == pk_kind::ecdsa_p256) {
-      array<unsigned char, spki.size() + 65U> der{};
+    if constexpr (is_ecdsa(Kind)) {
+      array<unsigned char, spki.size() + pk_public_size(Kind)> der{};
       der.as_span().first(spki.size()).copy_from(spki.as_span());
       for (std::size_t i = 0; i < key.size(); ++i) {
         der[spki.size() + i] = std::to_integer<unsigned char>(key[i]);

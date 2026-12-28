@@ -187,7 +187,7 @@ template <pk_kind Kind> void refuses_changes() {
     std::mt19937 random(7);
     for (std::size_t round = 0; round < 12; ++round) {
       bytes message = noise(random, 1 + round * 9);
-      reloco::detail::signer<Kind> me(view(noise(random, 32)));
+      reloco::detail::signer<Kind> me(view(noise(random, reloco::detail::signer<Kind>::secret_size)));
       const auto key = me.public_key();
       ASSERT_TRUE(key);
       const auto signature = me.sign(view(message));
@@ -217,6 +217,7 @@ template <pk_kind Kind> void refuses_changes() {
 }
 TEST(Signature, Ed25519RefusesChanges) { refuses_changes<pk_kind::ed25519>(); }
 TEST(Signature, EcdsaRefusesChanges) { refuses_changes<pk_kind::ecdsa_p256>(); }
+TEST(Signature, EcdsaP384RefusesChanges) { refuses_changes<pk_kind::ecdsa_p384>(); }
 
 // RFC 6979, A.2.5: P-256 with SHA-256, "sample"
 constexpr string_view p256_secret = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721";
@@ -224,6 +225,74 @@ constexpr string_view p256_key = "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61
                                  "7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299";
 constexpr string_view p256_signature = "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716"
                                        "f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8";
+
+// A.2.6: P-384 with SHA-384, and with the digest of another size
+constexpr string_view p384_secret =
+    "6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5";
+constexpr string_view p384_key =
+    "04ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e06aae5286b300c64def8f0ea9055866064a254515480bc13"
+    "8015d9b72d7d57244ea8ef9ac0c621896708a59367f9dfb9f54ca84b3f1c9db1288b231c3ae0d4fe7344fd2533264720";
+constexpr string_view p384_signature =
+    "94edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe46"
+    "99ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8";
+constexpr string_view p384_signature_256 =
+    "21b13d1e013c7fa1392d03c5f99af8b30c570c6f98d4ea8e354b63a21d3daa33bde1e888e63355d92fa2b3c36d8fb2cd"
+    "f3aa443fb107745bf4bd77cb3891674632068a10ca67e3d45db2266fa7d1feebefdc63eccd1ac42ec0cb8668a4fa0ab0";
+constexpr string_view p256_signature_384 = "0eafea039b20e9b42309fb1d89e213057cbf973dc0cfc8f129edddc800ef7719"
+                                           "4861f0491e6998b9455193e34e7b0d284ddd7149a74b95b9261f13abde940954";
+
+template <pk_kind Kind> void ecdsa_p384() {
+  if constexpr (reloco::detail::pk_engine<Kind>::verifies) {
+    const bytes message = unhex("73616d706c65");
+    reloco::detail::verifier<Kind> them(fixed<97>(unhex(p384_key)));
+    auto good = fixed<96>(unhex(p384_signature));
+    EXPECT_TRUE(them.verify(view(message), good));
+    const auto digest = reloco::sha384(view(message));
+    ASSERT_TRUE(digest);
+    EXPECT_TRUE(them.verify_digest(*digest, good));
+    good[50] ^= std::byte{1};
+    EXPECT_FALSE(them.verify_digest(*digest, good));
+  } else {
+    GTEST_SKIP() << "the library has no P-384";
+  }
+  if constexpr (reloco::detail::pk_engine<Kind>::signs) {
+    const bytes message = unhex("73616d706c65");
+    reloco::detail::signer<Kind> me(view(unhex(p384_secret)));
+    const auto key = me.public_key();
+    ASSERT_TRUE(key);
+    EXPECT_EQ(copy(*key), unhex(p384_key));
+    reloco::detail::verifier<Kind> them(*key);
+    const auto made = me.sign(view(message));
+    ASSERT_TRUE(made);
+    EXPECT_TRUE(them.verify(view(message), *made));
+    for (const string_view bad : {"000000000000000000000000000000000000000000000000"
+                                  "000000000000000000000000000000000000000000000000",
+                                  "ffffffffffffffffffffffffffffffffffffffffffffffff"
+                                  "c7634d81f4372ddf581a0db248b0a77aecec196accc52973"}) {
+      reloco::detail::signer<Kind> none(view(unhex(bad)));
+      EXPECT_FALSE(none.public_key());
+    }
+  }
+}
+TEST(Signature, EcdsaP384) { ecdsa_p384<pk_kind::ecdsa_p384>(); }
+
+template <pk_kind P256, pk_kind P384> void ecdsa_digests() {
+  const bytes message = unhex("73616d706c65");
+  const auto short_one = reloco::sha256(view(message));
+  const auto long_one = reloco::sha384(view(message));
+  ASSERT_TRUE(short_one && long_one);
+  if constexpr (reloco::detail::pk_engine<P256>::verifies) {
+    reloco::detail::verifier<P256> them(fixed<65>(unhex(p256_key)));
+    EXPECT_TRUE(them.verify_digest(*long_one, fixed<64>(unhex(p256_signature_384))));
+    EXPECT_FALSE(them.verify_digest(*short_one, fixed<64>(unhex(p256_signature_384))));
+  }
+  if constexpr (reloco::detail::pk_engine<P384>::verifies) {
+    reloco::detail::verifier<P384> them(fixed<97>(unhex(p384_key)));
+    EXPECT_TRUE(them.verify_digest(*short_one, fixed<96>(unhex(p384_signature_256))));
+    EXPECT_FALSE(them.verify_digest(*long_one, fixed<96>(unhex(p384_signature_256))));
+  }
+}
+TEST(Signature, EcdsaWithOtherDigests) { ecdsa_digests<pk_kind::ecdsa_p256, pk_kind::ecdsa_p384>(); }
 
 template <pk_kind Kind> void ecdsa_verifies() {
   if constexpr (reloco::detail::pk_engine<Kind>::verifies) {
@@ -234,7 +303,7 @@ template <pk_kind Kind> void ecdsa_verifies() {
     const auto digest = reloco::sha256(view(message));
     ASSERT_TRUE(digest);
     EXPECT_TRUE(them.verify_digest(*digest, good));
-    EXPECT_FALSE(them.verify_digest({}, good));
+    EXPECT_FALSE(them.verify_digest(reloco::sha256_digest{}, good));
 
     auto zero_s = good;
     zero_s.as_span().subspan(32).fill(std::byte{0});

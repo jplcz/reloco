@@ -289,6 +289,32 @@ template <pk_kind Kind> void p256_messages() {
     EXPECT_EQ(copy(reloco::cose_verify1(*m, them).value_or({})), content);
   }
 }
+template <pk_kind Kind> void p384_messages() {
+  if constexpr (reloco::detail::pk_engine<Kind>::signs) {
+    bytes long_secret = secret;
+    long_secret.resize(48, std::byte{7});
+    reloco::detail::signer<Kind> me(view(long_secret));
+    const auto key = me.public_key();
+    ASSERT_TRUE(key.has_value());
+    bytes out(content.size() + reloco::cose_overhead());
+    const auto sent = reloco::cose_sign1(me, view(content), room(out));
+    ASSERT_TRUE(sent.has_value());
+    const auto m = cose_message::parse(*sent);
+    ASSERT_TRUE(m.has_value());
+    EXPECT_EQ(m->algorithm(), cose_algorithm::es384);
+    EXPECT_EQ(m->signature().size(), 96U);
+    reloco::detail::verifier<Kind> them(*key);
+    EXPECT_EQ(copy(reloco::cose_verify1(*m, them).value_or({})), content);
+    bytes changed = copy(*sent);
+    changed.at(changed.size() - 1) ^= std::byte{1};
+    const auto bad = cose_message::parse(view(changed));
+    ASSERT_TRUE(bad.has_value());
+    EXPECT_EQ(reloco::cose_verify1(*bad, them).error(), error::security_violation);
+  } else {
+    GTEST_SKIP() << "the library cannot sign with P-384";
+  }
+}
+TEST(Cose, EcdsaP384) { p384_messages<pk_kind::ecdsa_p384>(); }
 TEST(Cose, EcdsaP256) { p256_messages<pk_kind::ecdsa_p256>(); }
 
 TEST(Cose, Mac) {
@@ -440,6 +466,18 @@ TEST(Cose, Keys) {
   ASSERT_TRUE(k.has_value());
   EXPECT_EQ(k->p256().value_or({}), ec);
   EXPECT_EQ(reloco::write_cose_key(ec, out.as_span().first(70)).error(), error::capacity_exceeded);
+
+  reloco::array<std::byte, 120> longer{};
+  reloco::ecdsa_p384_public_key large{};
+  large[0] = std::byte{4};
+  large[48] = std::byte{1};
+  large[96] = std::byte{2};
+  written = reloco::write_cose_key(large, longer.as_span());
+  ASSERT_TRUE(written.has_value());
+  k = reloco::cose_key::parse(*written);
+  ASSERT_TRUE(k.has_value());
+  EXPECT_EQ(k->p384().value_or({}), large);
+  EXPECT_EQ(k->p256().error(), error::unsupported_operation);
 }
 
 TEST(Cwt, Claims) {

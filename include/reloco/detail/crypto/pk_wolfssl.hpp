@@ -43,11 +43,17 @@ using wolfssl_p256_key = ::ecc_key;
 #else
 using wolfssl_p256_key = wolfssl_no_key;
 #endif
+#if defined(HAVE_ECC) && (defined(HAVE_ECC384) || defined(HAVE_ALL_CURVES))
+using wolfssl_p384_key = ::ecc_key;
+#else
+using wolfssl_p384_key = wolfssl_no_key;
+#endif
 
 template <pk_kind Kind> class wolfssl_pk_engine {
-  using key_type =
-      std::conditional_t<Kind == pk_kind::ed25519, wolfssl_ed25519_key,
-                         std::conditional_t<Kind == pk_kind::x25519, wolfssl_x25519_key, wolfssl_p256_key>>;
+  using key_type = std::conditional_t<
+      Kind == pk_kind::ed25519, wolfssl_ed25519_key,
+      std::conditional_t<Kind == pk_kind::x25519, wolfssl_x25519_key,
+                         std::conditional_t<Kind == pk_kind::ecdsa_p384, wolfssl_p384_key, wolfssl_p256_key>>>;
 
 public:
   static constexpr const char *name = "wolfSSL";
@@ -66,9 +72,9 @@ public:
         return false;
       }
       auto size = static_cast<::word32>(out.size());
-      if constexpr (Kind == pk_kind::ecdsa_p256) {
+      if constexpr (is_ecdsa(Kind)) {
         return ::wc_ecc_import_private_key_ex(bytes(secret), static_cast<::word32>(secret.size()), nullptr, 0, &key_,
-                                              ::ECC_SECP256R1) == 0 &&
+                                              curve) == 0 &&
                ::wc_ecc_make_pub_ex(&key_, nullptr, &random_) == 0 &&
                ::wc_ecc_export_x963(&key_, writable(out), &size) == 0 && size == out.size();
       } else {
@@ -86,20 +92,19 @@ public:
       const auto secret_size = static_cast<::word32>(secret.size());
       const auto key_size = static_cast<::word32>(key.size());
       const auto message_size = static_cast<::word32>(message.size());
-      if constexpr (Kind == pk_kind::ecdsa_p256) {
-        array<::byte, 80> der{};
+      if constexpr (is_ecdsa(Kind)) {
+        array<::byte, 112> der{};
         auto size = static_cast<::word32>(der.size());
-        if (::wc_ecc_import_private_key_ex(bytes(secret), secret_size, bytes(key), key_size, &key_, ::ECC_SECP256R1) !=
-                0 ||
+        if (::wc_ecc_import_private_key_ex(bytes(secret), secret_size, bytes(key), key_size, &key_, curve) != 0 ||
             ::wc_ecc_sign_hash(bytes(message), message_size, der.data(), &size, &random_, &key_) != 0) {
           return false;
         }
-        array<::byte, 33> part{};
-        array<::byte, 33> other{};
+        array<::byte, 49> part{};
+        array<::byte, 49> other{};
         auto r = static_cast<::word32>(part.size());
         auto s = static_cast<::word32>(other.size());
         return ::wc_ecc_sig_to_rs(der.data(), size, part.data(), &r, other.data(), &s) == 0 &&
-               number(part.as_span().first(r), out.first(32)) && number(other.as_span().first(s), out.subspan(32));
+               number(part.as_span().first(r), out.first(half)) && number(other.as_span().first(s), out.subspan(half));
       } else {
         const ::byte none = 0; // the library takes no null
         auto size = static_cast<::word32>(out.size());
@@ -119,13 +124,12 @@ public:
       int good = 0;
       const auto key_size = static_cast<::word32>(key.size());
       const auto message_size = static_cast<::word32>(message.size());
-      if constexpr (Kind == pk_kind::ecdsa_p256) {
-        array<::byte, 80> der{};
+      if constexpr (is_ecdsa(Kind)) {
+        array<::byte, 112> der{};
         auto size = static_cast<::word32>(der.size());
-        return ::wc_ecc_import_x963_ex(bytes(key), key_size, &key_, ::ECC_SECP256R1) == 0 &&
-               ::wc_ecc_check_key(&key_) == 0 &&
-               ::wc_ecc_rs_raw_to_sig(bytes(signature.first(32)), 32, bytes(signature.subspan(32)), 32, der.data(),
-                                      &size) == 0 &&
+        return ::wc_ecc_import_x963_ex(bytes(key), key_size, &key_, curve) == 0 && ::wc_ecc_check_key(&key_) == 0 &&
+               ::wc_ecc_rs_raw_to_sig(bytes(signature.first(half)), half, bytes(signature.subspan(half)), half,
+                                      der.data(), &size) == 0 &&
                ::wc_ecc_verify_hash(der.data(), size, bytes(message), message_size, &good, &key_) == 0 && good == 1;
       } else {
         const ::byte none = 0; // the library takes no null
@@ -152,10 +156,13 @@ public:
   }
 
 private:
+  static constexpr ::word32 half = static_cast<::word32>(pk_secret_size(Kind)); // of a signature
+  static constexpr int curve = Kind == pk_kind::ecdsa_p384 ? ::ECC_SECP384R1 : ::ECC_SECP256R1;
+
   void drop() noexcept {
     RELOCO_UNSAFE("what is freed was initialized, and is freed once; the library wipes private keys") {
       if (key_made_) {
-        if constexpr (Kind == pk_kind::ecdsa_p256) {
+        if constexpr (is_ecdsa(Kind)) {
           (void)::wc_ecc_free(&key_);
         } else if constexpr (Kind == pk_kind::ed25519) {
           ::wc_ed25519_free(&key_);
@@ -173,7 +180,7 @@ private:
   [[nodiscard]] bool begin() noexcept {
     drop();
     RELOCO_UNSAFE("members, which do not move, not initialized or freed") {
-      if constexpr (Kind == pk_kind::ecdsa_p256) {
+      if constexpr (is_ecdsa(Kind)) {
         key_made_ = ::wc_ecc_init(&key_) == 0;
       } else if constexpr (Kind == pk_kind::ed25519) {
         key_made_ = ::wc_ed25519_init(&key_) == 0;
@@ -185,14 +192,14 @@ private:
       }
       random_made_ = ::wc_InitRng(&random_) == 0;
 #if defined(ECC_TIMING_RESISTANT)
-      if constexpr (Kind == pk_kind::ecdsa_p256) {
+      if constexpr (is_ecdsa(Kind)) {
         return random_made_ && ::wc_ecc_set_rng(&key_, &random_) == 0;
       }
 #endif
       return random_made_;
     }
   }
-  /** @brief Copies a number to 32 bytes, with zeros before it. */
+  /** @brief Copies a number to @p out, with zeros before it. */
   [[nodiscard]] static bool number(span<const ::byte> in, span<std::byte> out) noexcept {
     while (in.size() > out.size() && in[0] == 0) {
       in = in.subspan(1);

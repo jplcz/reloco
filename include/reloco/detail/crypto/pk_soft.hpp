@@ -25,7 +25,7 @@ namespace reloco::detail {
 template <pk_kind Kind> class soft_pk_engine {
 public:
   static constexpr const char *name = "reloco";
-  static constexpr bool verifies = Kind != pk_kind::ecdsa_p256;
+  static constexpr bool verifies = !is_ecdsa(Kind);
   static constexpr bool signs = verifies;
 
   [[nodiscard]] bool public_key(span<const std::byte> secret, span<std::byte> out) noexcept {

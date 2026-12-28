@@ -20,7 +20,7 @@
  *
  * | Message | Make | Check | With |
  * |---|---|---|---|
- * | `COSE_Sign1` | `cose_sign1` | `cose_verify1` | Ed25519 (`EdDSA`), ECDSA with P-256 (`ES256`): `signature.hpp` |
+ * | `COSE_Sign1` | `cose_sign1` | `cose_verify1` | Ed25519 (`EdDSA`), ECDSA (`ES256`, `ES384`): `signature.hpp` |
  * | `COSE_Mac0` | `cose_mac0` | `cose_verify_mac0` | HMAC with SHA-256, whole or 64 bits of it: `digest.hpp` |
  * | `COSE_Encrypt0` | `cose_encrypt0` | `cose_decrypt0` | AES-GCM, ChaCha20-Poly1305: `aead.hpp` |
  *
@@ -64,6 +64,7 @@ enum class cose_algorithm : std::int64_t {
   hmac_256 = 5,
   chacha20 = 24, ///< With Poly1305.
   es256 = -7,
+  es384 = -35,
   eddsa = -8,
 };
 
@@ -82,6 +83,11 @@ template <> struct cose_algorithm_of<ecdsa_p256_signer> {
   using hasher = sha256_hasher;
 };
 template <> struct cose_algorithm_of<ecdsa_p256_verifier> : cose_algorithm_of<ecdsa_p256_signer> {};
+template <> struct cose_algorithm_of<ecdsa_p384_signer> {
+  static constexpr cose_algorithm value = cose_algorithm::es384;
+  using hasher = sha384_hasher;
+};
+template <> struct cose_algorithm_of<ecdsa_p384_verifier> : cose_algorithm_of<ecdsa_p384_signer> {};
 template <> struct cose_algorithm_of<aes_128_gcm> {
   static constexpr cose_algorithm value = cose_algorithm::a128gcm;
 };
@@ -282,7 +288,8 @@ private:
     switch (label) {
     case 1: // alg: what is not protected does not count
       if (v && is_protected) {
-        algorithm_ = *v == -9    ? cose_algorithm::es256 // the names that also fix the curve (RFC 9864)
+        algorithm_ = *v == -9    ? cose_algorithm::es256
+                     : *v == -51 ? cose_algorithm::es384 // the names that also fix the curve (RFC 9864)
                      : *v == -19 ? cose_algorithm::eddsa
                                  : static_cast<cose_algorithm>(*v);
       }
@@ -336,7 +343,7 @@ private:
   return payload + aad + header + 40;
 }
 /** @brief How much longer than its payload a message with a key id of @p key_id bytes is at most. */
-[[nodiscard]] constexpr std::size_t cose_overhead(std::size_t key_id = 0) noexcept { return key_id + 128; }
+[[nodiscard]] constexpr std::size_t cose_overhead(std::size_t key_id = 0) noexcept { return key_id + 160; }
 
 namespace detail::cose {
 
@@ -422,8 +429,8 @@ payload_of(const cose_message &m, cose_kind kind, cose_algorithm algorithm,
 }
 
 template <typename Signer>
-[[nodiscard]] RELOCO_NOINLINE result<reloco::signature> sign(Signer &key, const signed_part &part,
-                                                             span<std::byte> work) noexcept {
+[[nodiscard]] RELOCO_NOINLINE result<typename Signer::signature_type> sign(Signer &key, const signed_part &part,
+                                                                           span<std::byte> work) noexcept {
   using hasher = typename cose_algorithm_of<Signer>::hasher;
   if constexpr (std::is_void_v<hasher>) {
     const auto all = part.in(work);
@@ -664,10 +671,10 @@ template <typename Cipher>
   return text;
 }
 
-/** @brief A public key as COSE sends it (`COSE_Key`): Ed25519 or P-256. */
+/** @brief A public key as COSE sends it (`COSE_Key`): Ed25519, P-256 or P-384. */
 class RELOCO_POINTER cose_key {
 public:
-  /** @brief `bad_message` if @p bytes are none; another kind of key can be read, but gives neither of the two. */
+  /** @brief `bad_message` if @p bytes are none; another kind of key can be read, but gives none of them. */
   [[nodiscard]] static result<cose_key> parse(span<const std::byte> bytes RELOCO_LIFETIMEBOUND) noexcept {
     result<cose_key> out{cose_key()};
     if (auto ok = out->fill(bytes); !ok) {
@@ -690,21 +697,24 @@ public:
     return out;
   }
   /** @brief As `ed25519`. A point that has only the sign of y is `bad_message`. */
-  [[nodiscard]] result<ecdsa_p256_public_key> p256() const noexcept {
-    if (type_ != 2 || curve_ != 1) {
-      return reloco::unexpected(error::unsupported_operation);
-    }
-    if (x_.size() != 32 || y_.size() != 32) {
-      return reloco::unexpected(error::bad_message);
-    }
-    ecdsa_p256_public_key out{};
-    out[0] = std::byte{4};
-    out.as_span().subspan(1, 32).copy_from(x_);
-    out.as_span().subspan(33, 32).copy_from(y_);
-    return out;
-  }
+  [[nodiscard]] result<ecdsa_p256_public_key> p256() const noexcept { return point<32>(1); }
+  [[nodiscard]] result<ecdsa_p384_public_key> p384() const noexcept { return point<48>(2); }
 
 private:
+  template <std::size_t Half>
+  [[nodiscard]] result<array<std::byte, 1 + 2 * Half>> point(std::int64_t curve) const noexcept {
+    if (type_ != 2 || curve_ != curve) {
+      return reloco::unexpected(error::unsupported_operation);
+    }
+    if (x_.size() != Half || y_.size() != Half) {
+      return reloco::unexpected(error::bad_message);
+    }
+    array<std::byte, 1 + 2 * Half> out{};
+    out[0] = std::byte{4};
+    out.as_span().subspan(1, Half).copy_from(x_);
+    out.as_span().subspan(1 + Half, Half).copy_from(y_);
+    return out;
+  }
   [[nodiscard]] RELOCO_NOINLINE result<void>
   fill(span<const std::byte> bytes RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     cbor_item_reader all(bytes);
@@ -757,16 +767,34 @@ private:
   }
   return w.integer(-1).integer(6).integer(-2).bytes(key.as_span()).finish();
 }
-[[nodiscard]] inline result<span<const std::byte>> write_cose_key(const ecdsa_p256_public_key &key,
-                                                                  span<std::byte> out RELOCO_LIFETIMEBOUND,
-                                                                  span<const std::byte> key_id = {}) noexcept {
+namespace detail::cose {
+[[nodiscard]] inline result<span<const std::byte>> write_point(std::int64_t curve, span<const std::byte> key,
+                                                               span<std::byte> out RELOCO_LIFETIMEBOUND,
+                                                               span<const std::byte> key_id) noexcept {
   cbor_item_writer w(out);
   w.map(key_id.empty() ? 4 : 5).integer(1).integer(2);
   if (!key_id.empty()) {
     w.integer(2).bytes(key_id);
   }
-  w.integer(-1).integer(1).integer(-2).bytes(key.as_span().subspan(1, 32));
-  return w.integer(-3).bytes(key.as_span().subspan(33, 32)).finish();
+  const std::size_t half = key.size() / 2;
+  return w.integer(-1)
+      .integer(curve)
+      .integer(-2)
+      .bytes(key.subspan(1, half))
+      .integer(-3)
+      .bytes(key.last(half))
+      .finish();
+}
+} // namespace detail::cose
+[[nodiscard]] inline result<span<const std::byte>> write_cose_key(const ecdsa_p256_public_key &key,
+                                                                  span<std::byte> out RELOCO_LIFETIMEBOUND,
+                                                                  span<const std::byte> key_id = {}) noexcept {
+  return detail::cose::write_point(1, key.as_span(), out, key_id);
+}
+[[nodiscard]] inline result<span<const std::byte>> write_cose_key(const ecdsa_p384_public_key &key,
+                                                                  span<std::byte> out RELOCO_LIFETIMEBOUND,
+                                                                  span<const std::byte> key_id = {}) noexcept {
+  return detail::cose::write_point(2, key.as_span(), out, key_id);
 }
 
 } // namespace reloco

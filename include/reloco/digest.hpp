@@ -5,7 +5,8 @@
 #pragma once
 
 /** @file digest.hpp
- * @brief SHA-256 and SHA-1 hashes, and HMAC with them, by the crypto library of your choice or by reloco itself.
+ * @brief SHA-256, SHA-384, SHA-512 and SHA-1 hashes, and HMAC with them, by the crypto library of your choice or by
+ * reloco itself.
  *
  * @code
  * auto hash = reloco::sha256(bytes);                       // result<sha256_digest>, an array of 32 bytes
@@ -63,6 +64,8 @@ namespace reloco {
 
 using sha1_digest = array<std::byte, 20>;
 using sha256_digest = array<std::byte, 32>;
+using sha384_digest = array<std::byte, 48>;
+using sha512_digest = array<std::byte, 64>;
 
 namespace detail {
 
@@ -72,7 +75,8 @@ public:
   using digest_type = array<std::byte, hash_size(Kind)>;
 
   template <bool K = Keyed, std::enable_if_t<!K, int> = 0> hasher() noexcept : ok_(engine_.begin(Kind)) {}
-  /** @brief An HMAC with @p key, which is copied. Keys longer than 64 bytes are hashed first, as HMAC asks. */
+  /** @brief An HMAC with @p key, which is copied. Keys longer than 64 bytes, or 128 for SHA-384 and SHA-512, are hashed
+   * first, as HMAC asks. */
   template <bool K = Keyed, std::enable_if_t<K, int> = 0> explicit hasher(span<const std::byte> key) noexcept {
     // Some libraries refuse an empty key. A zero byte is the same key: HMAC fills it up with zeros.
     const array<std::byte, 1> zero{};
@@ -106,7 +110,7 @@ public:
   }
 
 private:
-  hash_engine engine_{};
+  hash_engine_for<Kind> engine_{};
   bool ok_{false};
   bool finished_{false};
 };
@@ -114,12 +118,24 @@ private:
 } // namespace detail
 
 using sha256_hasher = detail::hasher<detail::hash_kind::sha256, false>;
+using sha384_hasher = detail::hasher<detail::hash_kind::sha384, false>;
+using sha512_hasher = detail::hasher<detail::hash_kind::sha512, false>;
 using sha1_hasher = detail::hasher<detail::hash_kind::sha1, false>;
 using hmac_sha256_hasher = detail::hasher<detail::hash_kind::sha256, true>;
+using hmac_sha384_hasher = detail::hasher<detail::hash_kind::sha384, true>;
+using hmac_sha512_hasher = detail::hasher<detail::hash_kind::sha512, true>;
 using hmac_sha1_hasher = detail::hasher<detail::hash_kind::sha1, true>;
 
 [[nodiscard]] inline result<sha256_digest> sha256(span<const std::byte> data) noexcept {
   sha256_hasher h;
+  return h.update(data).finish();
+}
+[[nodiscard]] inline result<sha384_digest> sha384(span<const std::byte> data) noexcept {
+  sha384_hasher h;
+  return h.update(data).finish();
+}
+[[nodiscard]] inline result<sha512_digest> sha512(span<const std::byte> data) noexcept {
+  sha512_hasher h;
   return h.update(data).finish();
 }
 /** @brief Broken: only where a protocol asks for it. */
@@ -129,6 +145,14 @@ using hmac_sha1_hasher = detail::hasher<detail::hash_kind::sha1, true>;
 }
 [[nodiscard]] inline result<sha256_digest> hmac_sha256(span<const std::byte> key, span<const std::byte> data) noexcept {
   hmac_sha256_hasher h(key);
+  return h.update(data).finish();
+}
+[[nodiscard]] inline result<sha384_digest> hmac_sha384(span<const std::byte> key, span<const std::byte> data) noexcept {
+  hmac_sha384_hasher h(key);
+  return h.update(data).finish();
+}
+[[nodiscard]] inline result<sha512_digest> hmac_sha512(span<const std::byte> key, span<const std::byte> data) noexcept {
+  hmac_sha512_hasher h(key);
   return h.update(data).finish();
 }
 [[nodiscard]] inline result<sha1_digest> hmac_sha1(span<const std::byte> key, span<const std::byte> data) noexcept {

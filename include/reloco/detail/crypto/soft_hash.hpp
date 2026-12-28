@@ -5,8 +5,8 @@
 #pragma once
 
 /** @file soft_hash.hpp
- * @brief SHA-1 and SHA-256 (FIPS 180-4) and HMAC (RFC 2104) in plain C++: the engine of `digest.hpp` where no
- * crypto library is chosen. It has no data-dependent branch or table.
+ * @brief SHA-1, SHA-256, SHA-384 and SHA-512 (FIPS 180-4) and HMAC (RFC 2104) in plain C++: the engine of `digest.hpp`
+ * where no crypto library is chosen. It has no data-dependent branch or table.
  *
  * @warning This code is NOT meant for security. Nobody reviewed it, and it is not hardened against side channels or
  * faults. It is there for tests, for bringing up a system, and for uses where nothing depends on it being secure. A
@@ -18,6 +18,7 @@
 #include "../../secure_wipe.hpp"
 #include "../../span.hpp"
 #include "hash_kind.hpp"
+#include "soft_sha512.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -166,14 +167,14 @@ private:
   hash_kind kind_{hash_kind::sha256};
 };
 
-/** @brief The built-in engine. */
-class soft_engine {
+/** @brief The built-in engine, with `soft_hash`, or `soft_sha512` for the larger ones. */
+template <typename Hash> class basic_soft_engine {
 public:
   static constexpr const char *name = "built-in";
-  soft_engine() noexcept = default;
-  soft_engine(const soft_engine &) = delete;
-  soft_engine &operator=(const soft_engine &) = delete;
-  ~soft_engine() {
+  basic_soft_engine() noexcept = default;
+  basic_soft_engine(const basic_soft_engine &) = delete;
+  basic_soft_engine &operator=(const basic_soft_engine &) = delete;
+  ~basic_soft_engine() {
     if (keyed_) {
       hash_.wipe();
       secure_wipe(key_);
@@ -223,10 +224,12 @@ private:
       key_[i] ^= with;
     }
   }
-  soft_hash hash_{};
-  soft_hash::block_type key_{};
+  Hash hash_{};
+  typename Hash::block_type key_{};
   hash_kind kind_{hash_kind::sha256};
   bool keyed_{false};
 };
+using soft_engine = basic_soft_engine<soft_hash>;
+using soft_engine_512 = basic_soft_engine<soft_sha512>;
 
 } // namespace reloco::detail
