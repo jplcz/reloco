@@ -38,6 +38,7 @@
 - `password.hpp`: stored passwords with scrypt or PBKDF2, and keys from passwords, by the chosen crypto library.
 - `rsa.hpp`: checking RSA signatures (PKCS #1 and PSS), also those of certificates, by the chosen crypto library.
 - `digest.hpp`: SHA-384 and SHA-512.
+- `flash_log.hpp`: a log in flash memory that survives a loss of power, the newest records in place of the oldest.
 - `suit.hpp`: signed manifests for updates (IETF SUIT), which say what image is for which device.
 - `cose.hpp` and `cwt.hpp`: signed, authenticated and encrypted messages and tokens in CBOR; `cbor_item.hpp` under them.
 - `big_uint.hpp`: exact arithmetic with integers of any size, and modulo an odd number.

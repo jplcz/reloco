@@ -676,6 +676,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_big_uint.cpp
         tests/test_cose.cpp
         tests/test_suit.cpp
+        tests/test_flash_log.cpp
         tests/test_rsa.cpp
         tests/test_password.cpp
         tests/test_delta.cpp

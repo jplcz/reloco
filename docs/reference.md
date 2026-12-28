@@ -134,6 +134,7 @@ where, not a tutorial.
 | `firmware_update.hpp` | `firmware_slots<Flash, Verifier>`, `make_firmware_header`, `read_firmware_header` | Two signed images in flash, resumed downloads, and a way back if the new one does not work |
 | `delta.hpp` | `make_delta`, `delta_patcher`, `delta_memory` | Sends only what changed between two versions of an image, and applies it in a fixed amount of memory, also after an interruption |
 | `flash_settings.hpp` | `save_setting`, `load_setting`, `for_each_setting` | Typed settings in a `flash_store` |
+| `flash_log.hpp` | `flash_log<Flash>`, `flash_log_position` | A log in flash memory: numbered records that survive a loss of power, the newest in place of the oldest when it is full |
 | `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
 | `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for floating and fixed point |
 | `matrix.hpp` | `matrix<T, R, C>`, `column<T, N>`, `solve`, `inverse` | Small matrices of a fixed size, for floating and fixed point |

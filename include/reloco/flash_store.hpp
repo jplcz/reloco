@@ -45,6 +45,7 @@
 #include "array.hpp"
 #include "crc.hpp"
 #include "detail/assert.hpp"
+#include "detail/flash_access.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
@@ -60,14 +61,6 @@
 
 namespace reloco {
 
-/** @brief How a flash memory is divided. */
-struct flash_geometry {
-  std::size_t sector_size{0};  ///< The bytes that are erased together.
-  std::size_t sector_count{0}; ///< 2 at least. The store uses all of them.
-  std::size_t program_size{1}; ///< The bytes that are programmed together; `program` gets multiples of it.
-  std::byte erased{0xFF};      ///< What erased memory reads as.
-};
-
 /**
  * @brief Named values in a flash memory; see the file comment.
  *
@@ -75,10 +68,12 @@ struct flash_geometry {
  * any size at any offset; if error correction finds damage, it fails with `error::bad_message`, which the store takes
  * for a damaged value and goes on. Any other error is passed on.
  */
-template <typename Flash> class flash_store {
+template <typename Flash> class flash_store : detail::flash_access<Flash> {
+  using base = detail::flash_access<Flash>;
+
 public:
   static constexpr std::size_t max_name = 64;
-  static constexpr std::size_t max_program_size = 32;
+  static constexpr std::size_t max_program_size = base::max_program_size;
 
   /** @brief Looks for the newest values. Reads only; `invalid_argument` if the geometry cannot be used. */
   [[nodiscard]] static result<flash_store> open(Flash flash) noexcept {
@@ -218,76 +213,26 @@ private:
     [[nodiscard]] std::size_t value_at() const noexcept { return at + header_size + name_size; }
   };
 
-  /** @brief Programs a stream of bytes in whole units, each once. */
-  class RELOCO_POINTER writer {
-  public:
-    writer(flash_store &store RELOCO_LIFETIMEBOUND, std::size_t at) noexcept : store_(store), at_(at) {}
+  using base::each_piece;
+  using base::equals;
+  using base::flash_;
+  using base::is_blank;
+  using base::load_u32;
+  using base::padded;
+  using base::read;
+  using base::shape_;
+  using base::store_u32;
+  using writer = typename base::writer;
 
-    [[nodiscard]] result<void> put(span<const std::byte> data) noexcept {
-      while (!data.empty()) {
-        const std::size_t n = std::min(data.size(), unit_.size() - size_);
-        unit_.as_span().subspan(size_, n).copy_from(data.first(n));
-        size_ += n;
-        data = data.subspan(n);
-        if (size_ == unit_.size()) {
-          if (auto r = flush(); !r) {
-            return r;
-          }
-        }
-      }
-      return {};
-    }
-    [[nodiscard]] result<void> copy(std::size_t from, std::size_t size) noexcept {
-      array<std::byte, max_program_size> part{};
-      for (std::size_t done = 0; done < size;) {
-        const span<std::byte> piece = part.as_span().first(std::min(size - done, part.size()));
-        if (auto r = store_.flash_.read(from + done, piece); !r) {
-          return r;
-        }
-        if (auto r = put(piece); !r) {
-          return r;
-        }
-        done += piece.size();
-      }
-      return {};
-    }
-    /** @brief Fills the last unit up. */
-    [[nodiscard]] result<void> finish() noexcept {
-      while (size_ % store_.shape_.program_size != 0) {
-        unit_[size_] = store_.shape_.erased;
-        ++size_;
-      }
-      return size_ == 0 ? result<void>() : flush();
-    }
-
-  private:
-    [[nodiscard]] result<void> flush() noexcept {
-      auto r = store_.flash_.program(at_, span<const std::byte>(unit_.as_span()).first(size_));
-      at_ += size_;
-      size_ = 0;
-      return r;
-    }
-
-    flash_store &store_;
-    std::size_t at_;
-    std::size_t size_{0};
-    array<std::byte, max_program_size> unit_{}; // a multiple of any program size
-  };
-
-  explicit flash_store(Flash flash) noexcept : flash_(std::move(flash)), shape_(flash_.geometry()) {}
+  explicit flash_store(Flash flash) noexcept : base(std::move(flash)) {}
 
   // ---- sizes ----
 
   [[nodiscard]] bool usable() const noexcept {
-    const std::size_t unit = shape_.program_size;
-    if (unit == 0 || unit > max_program_size || (unit & (unit - 1U)) != 0 || shape_.sector_count < 2 ||
-        shape_.sector_size % unit != 0) {
+    if (!this->is_possible()) {
       return false;
     }
     return shape_.sector_size >= body_offset() + 2U * reserve(); // so that any name can have a value
-  }
-  [[nodiscard]] std::size_t padded(std::size_t size) const noexcept {
-    return (size + shape_.program_size - 1U) & ~(shape_.program_size - 1U);
   }
   [[nodiscard]] std::size_t body_offset() const noexcept { return padded(header_size); }
   [[nodiscard]] std::size_t record_size(std::size_t name, std::size_t value) const noexcept {
@@ -301,33 +246,11 @@ private:
 
   // ---- reading ----
 
-  static void store_u32(span<std::byte> out, std::uint32_t v) noexcept {
-    for (std::size_t i = 0; i < 4; ++i) {
-      out[i] = static_cast<std::byte>(v >> (8U * i) & 0xFFU);
-    }
-  }
-  [[nodiscard]] static std::uint32_t load_u32(span<const std::byte> in) noexcept {
-    std::uint32_t v = 0;
-    for (std::size_t i = 0; i < 4; ++i) {
-      v |= std::to_integer<std::uint32_t>(in[i]) << (8U * i);
-    }
-    return v;
-  }
   /** @brief Ends the 12 bytes with the CRC of the first 8. */
   static void seal(header_bytes &bytes) noexcept {
     store_u32(bytes.as_span().subspan(8), crc32::compute(bytes.as_span().first(8)));
   }
 
-  /** @brief Reads; false if the memory says that this is damaged. */
-  [[nodiscard]] result<bool> read(std::size_t at, span<std::byte> out) noexcept {
-    if (auto r = flash_.read(at, out); !r) {
-      if (r.error() == error::bad_message) {
-        return false;
-      }
-      return reloco::unexpected(r.error());
-    }
-    return true;
-  }
   /** @brief Reads 12 bytes that `seal` ended; false if they are not. */
   [[nodiscard]] result<bool> read_sealed(std::size_t at, header_bytes &out) noexcept {
     const auto good = read(at, out.as_span());
@@ -337,31 +260,6 @@ private:
     return load_u32(out.as_span().subspan(8)) == crc32::compute(out.as_span().first(8));
   }
 
-  /** @brief Calls @p f(bytes) for pieces of the memory while it returns true; whether it always did, and all of it
-   * could be read. */
-  template <typename F> [[nodiscard]] result<bool> each_piece(std::size_t at, std::size_t size, F &&f) noexcept {
-    array<std::byte, 32> part{};
-    while (size != 0) {
-      const span<std::byte> piece = part.as_span().first(std::min(size, part.size()));
-      const auto good = read(at, piece);
-      if (!good || !*good) {
-        return good;
-      }
-      if (!f(span<const std::byte>(piece))) {
-        return false;
-      }
-      at += piece.size();
-      size -= piece.size();
-    }
-    return true;
-  }
-  [[nodiscard]] result<bool> equals(std::size_t at, span<const std::byte> wanted) noexcept {
-    return each_piece(at, wanted.size(), [&wanted](span<const std::byte> piece) noexcept {
-      const bool same = std::equal(piece.begin(), piece.end(), wanted.begin());
-      wanted = wanted.subspan(piece.size());
-      return same;
-    });
-  }
   [[nodiscard]] result<bool> intact(const record &r) noexcept {
     crc32 sum;
     const auto good = each_piece(r.name_at(), r.name_size + r.value_size, [&sum](span<const std::byte> piece) noexcept {
@@ -532,11 +430,7 @@ private:
       end += record_size((*r)->name_size, (*r)->value_size);
     }
     // If something was being written when the power went, nothing more can be written in this sector.
-    const auto blank = each_piece(head_ * shape_.sector_size + end, shape_.sector_size - end,
-                                  [erased = shape_.erased](span<const std::byte> piece) noexcept {
-                                    return std::all_of(piece.begin(), piece.end(),
-                                                       [erased](std::byte b) noexcept { return b == erased; });
-                                  });
+    const auto blank = is_blank(head_ * shape_.sector_size + end, shape_.sector_size - end);
     if (!blank) {
       return reloco::unexpected(blank.error());
     }
@@ -682,8 +576,6 @@ private:
     return r;
   }
 
-  Flash flash_;
-  flash_geometry shape_;
   std::size_t head_{0};       // the newest sector
   std::uint32_t sequence_{0}; // its number; 0 before the first
   std::size_t live_{0};       // how many sectors have values: all but one at most

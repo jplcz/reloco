@@ -81,6 +81,7 @@
 #include <reloco/firmware_update.hpp>
 #include <reloco/fixed_int.hpp>
 #include <reloco/fixed_point.hpp>
+#include <reloco/flash_log.hpp>
 #include <reloco/flash_settings.hpp>
 #include <reloco/flash_store.hpp>
 #include <reloco/flat_hash_map.hpp>
