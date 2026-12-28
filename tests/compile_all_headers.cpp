@@ -270,6 +270,7 @@
 
 #include <reloco/alignment.hpp>
 #include <reloco/atomic_ring_buffer.hpp>
+#include <reloco/big_uint.hpp>
 #include <reloco/binary_heap.hpp>
 #include <reloco/boost_intrusive_adapter.hpp>
 // The boost_intrusive_safe_* overlays hard-require Boost, which is an optional dependency.

@@ -34,6 +34,7 @@
 - `uuid.hpp`: reading, writing and making UUIDs.
 - `model.hpp`: tests lock-free code in every order of its threads (Rust's `loom`); `sync_atomic.hpp` for code that it
   should check.
+- `big_uint.hpp`: exact arithmetic with integers of any size, and modulo an odd number.
 - WebSocket compression (`permessage-deflate`), if both sides agree to it; `deflate_message` and `inflate_message`.
 
 ### Changed
