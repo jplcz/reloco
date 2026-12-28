@@ -8,6 +8,7 @@
 - `dfu.hpp`: new firmware over USB (DFU 1.1), and DFU files.
 - `j1939.hpp` and `canopen.hpp`: SAE J1939, and a CANopen device and SDO client, on CAN.
 - `heatshrink.hpp`: compression that needs little memory to unpack, in the format of the heatshrink library.
+- `hpke.hpp`: encryption for a public key (RFC 9180), by a crypto library of your choice.
 - `sse.hpp` and `io/sse.hpp`: server-sent events, for servers and clients.
 
 ### Fixed

@@ -106,6 +106,7 @@
 #include <reloco/hint.hpp>
 #include <reloco/histogram.hpp>
 #include <reloco/hkdf.hpp>
+#include <reloco/hpke.hpp>
 #include <reloco/id_allocator.hpp>
 #include <reloco/ihex.hpp>
 #include <reloco/inflate.hpp>

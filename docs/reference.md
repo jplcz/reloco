@@ -135,6 +135,7 @@ where, not a tutorial.
 | `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256`, and the same for P-384 | ASN.1 DER, read value by value |
 | `x509.hpp`, `x509_verify.hpp` | `x509_certificate`, `x509_public_key`, `x509_check_issued` | Certificates: what they say, whom they are for, and who issued them |
 | `key_exchange.hpp` | `x25519` | A shared secret with whoever has the other key; the built-in one is not meant for security |
+| `hpke.hpp` | `hpke_sender<Aead>`, `hpke_receiver<Aead>` | Encryption for whoever has a secret key (RFC 9180); without a crypto library it is not meant for security |
 | `firmware_update.hpp` | `firmware_slots<Flash, Verifier>`, `make_firmware_header`, `read_firmware_header` | Two signed images in flash, resumed downloads, and a way back if the new one does not work |
 | `delta.hpp` | `make_delta`, `delta_patcher`, `delta_memory` | Sends only what changed between two versions of an image, and applies it in a fixed amount of memory, also after an interruption |
 | `merkle_tree.hpp` | `merkle_shape`, `merkle_writer`, `merkle_reader` | A tree of hashes over a large image, so that each block is checked when it is read; the format is that of Linux dm-verity |
@@ -4862,6 +4863,7 @@ auto ok = reloco::read_proto(bytes, p, alloc);           // result<void>
 `zstd_decoder::decompress(in, out)` takes a whole frame. `begin()` and `next(in, window)` take it block by block with
 a window of the caller, which has to have `zstd_window_size(info)` bytes; for a small device, compress with a small one
 (`zstd --zstd=wlog=14`). The decoder has about 10 KiB of tables: keep it off the stack. No dictionaries.
+
 ## `heatshrink.hpp`
 
 `include/reloco/heatshrink.hpp`
@@ -4870,6 +4872,20 @@ a window of the caller, which has to have `zstd_window_size(info)` bytes; for a 
 as a whole, for which no window is needed. Both sides must use the same `heatshrink_format`. The data has no check: add a
 CRC or a signature.
 
+## `hpke.hpp`
+
+`include/reloco/hpke.hpp`
+
+```cpp
+auto start = to_device.begin(device_public_key, random_bytes, {info});   // sent first
+auto tag = to_device.seal(image, header);                                // in place
+```
+
+HPKE with X25519, HKDF-SHA256 and a cipher of `aead.hpp`, all four modes. Anybody can encrypt for a public key, so sign what
+you send, or use one of the modes with a key or secret of the sender.
+
+**Without a crypto library, reloco's own code does this, which is not meant for security.** Choose a proper library instead
+of that fallback.
 
 ## `signature.hpp` / `key_exchange.hpp`
 
