@@ -13,6 +13,7 @@
 #include "../compat.hpp"
 #include "kdf_parameters.hpp"
 
+#include <CommonCrypto/CommonCryptoError.h>
 #include <CommonCrypto/CommonKeyDerivation.h>
 
 #include <cstddef>

@@ -5,7 +5,9 @@
 #include <reloco/base64.hpp>
 #include <reloco/der.hpp>
 #include <reloco/x509.hpp>
+#if !defined(RELOCO_CRYPTO_COMMONCRYPTO) // which has no signatures
 #include <reloco/x509_verify.hpp>
+#endif
 
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -221,6 +223,7 @@ TEST(X509, Certificate) {
   EXPECT_TRUE(c->is_valid_at(c->not_after()));
 }
 
+#if !defined(RELOCO_CRYPTO_COMMONCRYPTO)
 TEST(X509, Signatures) {
   const blob ca_bytes = decode(ca_base64);
   const blob leaf_bytes = decode(leaf_base64);
@@ -246,6 +249,7 @@ TEST(X509, Signatures) {
     EXPECT_TRUE(reloco::x509_check_issued(*ed, *ed));
   }
 }
+#endif
 
 TEST(X509, DamagedOnesDoNotRead) {
   const blob bytes = decode(leaf_base64);

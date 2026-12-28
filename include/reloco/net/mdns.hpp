@@ -435,8 +435,8 @@ address_of(span<const std::byte> message, const dns::record &r, std::uint32_t sc
     for (std::size_t i = 0; i < o.size(); ++i) {
       o[i] = std::to_integer<std::uint8_t>(message[r.data + i]);
     }
-    const bool near = o[0] == 0xFE && (o[1] & 0xC0U) == 0x80U; // good on this interface only
-    return socket_address(ipv6_address(o), 0, near ? scope : 0);
+    const bool link_local = o[0] == 0xFE && (o[1] & 0xC0U) == 0x80U; // good on this interface only
+    return socket_address(ipv6_address(o), 0, link_local ? scope : 0);
   }
   return nullopt;
 }
