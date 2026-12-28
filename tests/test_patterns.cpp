@@ -232,16 +232,23 @@ TEST(Regex, ComparedWithStd) {
   int found = 0;
   for (int i = 0; i < 3000; ++i) {
     std::string e;
+    std::string same; // for std::regex: POSIX has no empty alternatives, and libc++ refuses them
     for (std::uint32_t n = random(4) + 1; n != 0; --n) {
-      add(e, parts[random(10)]);
-      add(e, times[random(9)]);
-      add(e, n > 1 && random(5) == 0 ? "|" : "");
+      const string_view part = parts[random(10)];
+      const string_view more = times[random(9)];
+      const string_view next = n > 1 && random(5) == 0 ? "|" : "";
+      add(e, part);
+      add(e, more);
+      add(e, next);
+      add(same, part == "(a|bc|)" ? string_view("((a|bc)?)") : part);
+      add(same, more);
+      add(same, next);
     }
     std::string t;
     for (std::uint32_t n = random(9); n != 0; --n) {
       t += string_view("abc")[random(3)];
     }
-    const std::regex other(e, std::regex::extended);
+    const std::regex other(same, std::regex::extended);
     // The first and longest by trying all parts: libstdc++ does not always find the longest.
     std::string where = "none";
     for (std::size_t from = 0; from <= t.size() && where == "none"; ++from) {

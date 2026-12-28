@@ -163,6 +163,9 @@ construction_helpers::try_construct(allocator_ref alloc, T *storage, Args &&...a
     static_assert(std::is_nothrow_move_constructible_v<T>, "reloco requires noexcept move-construction.");
     new (storage) T(std::move(*res));
     return {};
+  } else if constexpr (sizeof...(Args) == 0 && std::is_member_object_pointer_v<T>) {
+    new (storage) T(nullptr); // MSVC makes T() all zero bytes, which is not its null
+    return {};
   } else {
 #if RELOCO_HAS_EXCEPTIONS
     // Boundary adapter: converts std/user exceptions into reloco::error.
