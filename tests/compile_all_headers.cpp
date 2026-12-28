@@ -36,6 +36,7 @@
 #include <reloco/cache_line.hpp>
 #include <reloco/call_location.hpp>
 #include <reloco/cancellation.hpp>
+#include <reloco/canopen.hpp>
 #include <reloco/cbor.hpp>
 #include <reloco/cbor_item.hpp>
 #include <reloco/channel.hpp>
@@ -170,6 +171,7 @@
 #include <reloco/io/websocket.hpp>
 #include <reloco/isotp.hpp>
 #include <reloco/iterator.hpp>
+#include <reloco/j1939.hpp>
 #include <reloco/json.hpp>
 #include <reloco/json_serialize.hpp>
 #include <reloco/json_stream.hpp>

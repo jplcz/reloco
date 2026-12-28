@@ -122,6 +122,8 @@ where, not a tutorial.
 | `modbus.hpp` | `modbus::rtu`, `modbus::tcp`, `read_holding_registers`…, `serve`, `registers_in`, `bits_in` | Modbus requests, answers and frames, for both sides, without I/O |
 | `isotp.hpp` | `isotp_link<MaxMessage>`, `can_frame` | Messages of up to 4095 bytes over CAN (ISO 15765-2) |
 | `uds.hpp` | `uds::read_data`…, `check_answer`, `refusal_in`, `answer_writer`, `trouble_codes` | Vehicle diagnostics (ISO 14229), for the tester and the device, without I/O |
+| `j1939.hpp` | `j1939::node<MaxMessage>`, `make_id`, `read_id`, `name` | SAE J1939 on CAN, for trucks, tractors and ships: addresses, parameter groups and messages of up to 1785 bytes |
+| `canopen.hpp` | `canopen::node<Objects, MaxObject>`, `object_table`, `value<T>`, `sdo_client` | CANopen: a device with its objects, PDOs and heartbeat, and a client that reads and writes those of others |
 | `posix/can_socket.hpp` | `posix::can_socket`, `can_filter` | A CAN bus on Linux (SocketCAN) |
 | `sntp.hpp` | `sntp::request`, `read_answer`, `clock` | The time from a server (SNTP), without I/O |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
@@ -4804,6 +4806,29 @@ One end of a conversation over CAN: `send` takes a message, `transmit(now)` give
 answer)` gives what the device says to it, `permission_denied` if it refuses (`refusal_in` tells why) and `try_again` if it
 needs longer. In a device, `answer_writer` reads the request and writes the answer: `finish(content)` or `refuse(why)`. On
 a reactor, use [`io/uds.hpp`](io-reactor.md#can-iso-tp-and-diagnostics).
+
+## `j1939.hpp`
+
+`include/reloco/j1939.hpp`
+
+`start(now)` claims an address, `send(header, data)` takes a message, `transmit(now)` gives the next frame for the bus, and
+`receive(frame, now)` takes one that came and gives a message when it is complete. Longer messages go in packets, to one
+device or to all. No I/O, no clock and no allocation.
+
+## `canopen.hpp`
+
+`include/reloco/canopen.hpp`
+
+```cpp
+canopen::value<std::uint16_t> temperature;
+const reloco::array<canopen::object, 2> all{canopen::object::constant(0x1000, 0, device_type),
+                                            canopen::object::variable(0x2000, 0, temperature, canopen::access::read_only)};
+canopen::object_table objects(all.as_span());
+canopen::node<canopen::object_table> node(objects, options);
+```
+
+The node answers SDO requests, sends its heartbeat, and sends and takes PDOs; `sdo_client` is the other end. Both work like
+the node of `j1939.hpp`. What the PDOs contain is fixed by the program. There are no SDO block transfers.
 
 ## `sntp.hpp`
 

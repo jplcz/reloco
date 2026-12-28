@@ -689,6 +689,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_flash_files.cpp
         tests/test_heatshrink.cpp
         tests/test_dfu.cpp
+        tests/test_j1939.cpp
+        tests/test_canopen.cpp
         tests/test_rsa.cpp
         tests/test_password.cpp
         tests/test_delta.cpp
