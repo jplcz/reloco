@@ -2223,6 +2223,35 @@ static const Expr *accessedObject(Facts &facts, const Expr *e) {
   return static_cast<int>(facts.memberResult(md)) & static_cast<int>(Facts::ResultFrom::object) ? object : nullptr;
 }
 
+// Whether @p e is the local @p vd or a part of its own memory: past members, and with @p facts past accessors to what
+// it holds (`opt->key`, `(*opt).key`), also through a reference to that (`auto &h = *opt; h.key`), and in either branch
+// of a choice (`(c ? out.a : out.b) = k`).
+static bool partOfLocal(Facts *facts, const Expr *e, const VarDecl *vd) {
+  for (int depth = 0; e && depth < 12; ++depth) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
+      const Expr *base = me->getBase()->IgnoreParenImpCasts();
+      if (me->isArrow() && !llvm::isa<CXXOperatorCallExpr>(base))
+        return false; // through a pointer: not the local's own memory
+      e = base;
+      continue;
+    }
+    if (const auto *choice = llvm::dyn_cast<ConditionalOperator>(e))
+      return partOfLocal(facts, choice->getTrueExpr(), vd) || partOfLocal(facts, choice->getFalseExpr(), vd);
+    if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
+      const auto *v = llvm::dyn_cast<VarDecl>(dre->getDecl());
+      if (v == vd)
+        return true;
+      if (!v || !v->isLocalVarDecl() || !v->getType()->isLValueReferenceType() || !v->getInit())
+        return false;
+      e = v->getInit();
+      continue;
+    }
+    e = facts && llvm::isa<CallExpr>(e) ? accessedObject(*facts, e) : nullptr;
+  }
+  return false;
+}
+
 // The local variable's value: its initialiser and every assignment to it, or to a member of it (`e.key = k`: the
 // local then carries what `k` borrows), in its function. With @p facts, also what is stored through its accessors.
 static void localValues(Facts *facts, const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &out) {
@@ -2243,31 +2272,7 @@ static void localValues(Facts *facts, const VarDecl *vd, llvm::SmallVectorImpl<c
         if (t->isArithmeticType() || t->isEnumeralType())
           return false;
       }
-      // Down to the variable: past members, and past accessors to what it holds (`opt->key = k`, `(*opt).key = k`,
-      // also through a reference to that: `auto &h = *opt; h.key = k`).
-      for (int depth = 0; depth < 12; ++depth) {
-        if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
-          const Expr *base = me->getBase()->IgnoreParenImpCasts();
-          if (me->isArrow() && !llvm::isa<CXXOperatorCallExpr>(base))
-            return false; // through a pointer: not the local's own memory
-          e = base;
-          continue;
-        }
-        if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
-          const auto *v = llvm::dyn_cast<VarDecl>(dre->getDecl());
-          if (v == vd)
-            return true;
-          if (!v || !v->isLocalVarDecl() || !v->getType()->isLValueReferenceType() || !v->getInit())
-            return false;
-          e = v->getInit()->IgnoreParenImpCasts();
-          continue;
-        }
-        const Expr *object = facts && llvm::isa<CallExpr>(e) ? accessedObject(*facts, e) : nullptr;
-        if (!object)
-          return false;
-        e = object->IgnoreParenImpCasts();
-      }
-      return false;
+      return partOfLocal(facts, e, vd);
     }
     bool VisitBinaryOperator(BinaryOperator *b) {
       if (b->isAssignmentOp() && target(b->getLHS()))
@@ -2297,17 +2302,7 @@ void Facts::localStores(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &
     Facts *facts;
     const VarDecl *vd;
     llvm::SmallVectorImpl<const Expr *> *out;
-    // The local, or a member of it reached without a pointer.
-    bool local(const Expr *e) const {
-      e = e->IgnoreParenImpCasts();
-      while (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
-        if (me->isArrow())
-          return false;
-        e = me->getBase()->IgnoreParenImpCasts();
-      }
-      const auto *dre = llvm::dyn_cast<DeclRefExpr>(e);
-      return dre && dre->getDecl() == vd;
-    }
+    bool local(const Expr *e) const { return partOfLocal(facts, e, vd); }
     // The argument refers to the local: its address for a pointer parameter, itself for a reference one. Through
     // const as well: interior mutability stores there (the callee's body tells).
     bool refersToLocal(const QualType param, const Expr *arg) const {
@@ -2326,7 +2321,10 @@ void Facts::localStores(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &
         if (vd->getType()->isReferenceType())
           return true;
         const Expr *object = mc->getImplicitObjectArgument();
-        if (!object || object->getType()->isPointerType() || !local(object))
+        // (An arrow of a class, `opt->set(in)`, gives a pointer to what the local holds.)
+        if (!object ||
+            (object->getType()->isPointerType() && !llvm::isa<CXXOperatorCallExpr>(object->IgnoreParenImpCasts())) ||
+            !local(object))
           return true;
         for (unsigned i = 0; i < std::min<unsigned>(c->getNumArgs(), fd->getNumParams()); ++i)
           if (facts->storesParam(fd, i, false))
@@ -2398,6 +2396,32 @@ static bool objectLent(Facts &facts, const FunctionDecl *fd, unsigned i, const E
          facts.paramFlows(fd, i, true);
 }
 
+// Whether a copy of the class value @p e can still refer to the origin itself, not only carry what the origin borrows:
+// a computed value (`view(x)`), or a local or a part of one, which holds borrows of its own. A copy made from anything
+// else (the parameter, what a reference refers to) is only a copy.
+static bool copyKeepsBorrow(const Expr *e) {
+  for (int depth = 0; e && depth < 12; ++depth) {
+    e = strip(e);
+    if (const auto *c = llvm::dyn_cast<CallExpr>(e);
+        c && c->isGLValue() && c->getNumArgs() == 1 && isStd(c->getDirectCallee(), "move")) {
+      e = c->getArg(0);
+      continue;
+    }
+    if (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && !me->isArrow() && e->isGLValue()) {
+      if (me->getMemberDecl()->getType()->isReferenceType())
+        return false;
+      e = me->getBase();
+      continue;
+    }
+    if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
+      const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
+      return vd && vd->isLocalVarDecl() && vd->hasLocalStorage() && !vd->getType()->isReferenceType();
+    }
+    return e->isPRValue();
+  }
+  return false;
+}
+
 bool Facts::flows(const Expr *e, const Origin &o, int depth) {
   if (!e || depth > 16)
     return false;
@@ -2458,8 +2482,10 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     llvm::SmallVector<const Expr *, 4> values;
     localValues(this, vd, values);
     localStores(vd, values);
+    // What is assigned to a variable is copied into it.
+    const bool copied = !o.throughCopies && !vd->getType()->isReferenceType();
     for (const Expr *v : values)
-      if (flows(v, o, depth + 1))
+      if ((!copied || !v->isGLValue() || !v->getType()->isRecordType() || copyKeepsBorrow(v)) && flows(v, o, depth + 1))
         return true;
     return false;
   }
@@ -2534,7 +2560,8 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     for (unsigned i = 0; i < ce->getNumArgs(); ++i) {
       // A copy of the origin is not the origin; a value that points into it (`value_ptr(this)`) still is, also
       // when a by-value class parameter takes it: such a parameter passes on what its value carries.
-      if (!o.throughCopies && copyLike)
+      // So is a copy of a local that holds such a value (`view out; out.text = view(x); return out;`).
+      if (!o.throughCopies && copyLike && !copyKeepsBorrow(ce->getArg(i)))
         continue;
       // A pointer or a view handed over refers to the origin by its value: a copy of it, kept, still does.
       const QualType at = ce->getArg(i)->getType().getNonReferenceType();

@@ -390,3 +390,55 @@ void bad_override_projection_returns_part_of_its_argument() {
   const auto r = m.name(at);
   sink(r ? 1 : 0);
 }
+
+// case: good stored_through_an_accessor_of_the_result run
+namespace a1_through_accessor {
+struct RELOCO_POINTER view {
+  reloco::string_view text;
+  void set(reloco::string_view t RELOCO_LIFETIME_CAPTURE_BY_THIS) { text = t; }
+};
+// The borrow reaches the result through `->`, through a reference to it, or in one branch of a choice.
+inline reloco::optional<view> arrow(const std::string &s RELOCO_LIFETIMEBOUND) {
+  reloco::optional<view> out{view()};
+  out->set(reloco::string_view(s));
+  return out;
+}
+inline view reference(const std::string &s RELOCO_LIFETIMEBOUND) {
+  view out;
+  view &r = out;
+  r.set(reloco::string_view(s));
+  return out;
+}
+struct RELOCO_POINTER pair {
+  reloco::string_view a;
+  reloco::string_view b;
+};
+inline pair choice(const std::string &s RELOCO_LIFETIMEBOUND, bool first) {
+  pair out;
+  (first ? out.a : out.b) = reloco::string_view(s);
+  return out;
+}
+} // namespace a1_through_accessor
+void good_stored_through_an_accessor_of_the_result() {
+  const std::string keep(40, 'x');
+  const auto v = a1_through_accessor::arrow(keep);
+  sink(static_cast<int>(v->text.size() + a1_through_accessor::reference(keep).text.size() +
+                        a1_through_accessor::choice(keep, true).a.size()));
+}
+
+// case: bad stored_through_an_accessor_without_hint run
+namespace a1_through_accessor_bad {
+struct RELOCO_POINTER view {
+  reloco::string_view text;
+  void set(reloco::string_view t RELOCO_LIFETIME_CAPTURE_BY_THIS) { text = t; }
+};
+inline reloco::optional<view> arrow(const std::string &s) { // expect: reloco-annotation
+  reloco::optional<view> out{view()};
+  out->set(reloco::string_view(s));
+  return out;
+}
+} // namespace a1_through_accessor_bad
+void bad_stored_through_an_accessor_without_hint() {
+  const auto v = a1_through_accessor_bad::arrow(std::string(40, 'x')); // expect: reloco-borrow @dies
+  sink(static_cast<int>(v->text[0]));                                  // expect: reloco-borrow @dies
+}
