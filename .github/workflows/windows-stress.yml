@@ -85,7 +85,7 @@ jobs:
           FLAGS: ${{ matrix.flags }}
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_FLAGS_RELEASE="-O2 -Ob2 -DNDEBUG -Z7 ${FLAGS}" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O2 -Ob2 -DNDEBUG -Z7 -bigobj ${FLAGS}" \
             -DCMAKE_EXE_LINKER_FLAGS_RELEASE="-DEBUG -INCREMENTAL:NO -OPT:REF -OPT:ICF ${RUNNER_TEMP//\\//}/crash-dump.obj" \
             -DCMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST
           cmake --build build --target jplcz_reloco_io_tls_cxx20_tests
