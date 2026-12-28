@@ -117,6 +117,7 @@ where, not a tutorial.
 | `net/socket.hpp` | `net::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The sockets of the system being built for: `posix/socket.hpp` or `windows/socket.hpp` |
 | `http.hpp` | `http::parse_request`, `parse_response`, `find_head`, `framing_of`, `body_decoder`, `head_writer`, `chunk_header` | HTTP/1.1 messages, parsed and written in the caller's memory |
 | `websocket.hpp` | `websocket::message_reader`, `check_request`, `write_response`, `write_request`, `check_response`, `frame_prefix`, `close_data` | WebSocket handshake, frames, messages and compression in the caller's memory |
+| `sse.hpp` | `sse_parser`, `sse_event`, `write_sse_event`, `sse_comment` | Server-sent events (`text/event-stream`), without I/O |
 | `mqtt.hpp` | `mqtt::session<InFlight, Incoming>`, `mqtt::event`, `topic_matches`, `for_each_user_property` | The client's side of MQTT 3.1.1 and 5, without I/O |
 | `coap.hpp` | `coap::message`, `message_writer`, `token`, `block_option` | CoAP messages (RFC 7252), without I/O |
 | `modbus.hpp` | `modbus::rtu`, `modbus::tcp`, `read_holding_registers`…, `serve`, `registers_in`, `bits_in` | Modbus requests, answers and frames, for both sides, without I/O |
@@ -264,6 +265,7 @@ where, not a tutorial.
 | `io/http.hpp` | `io::async_read_head`, `async_read_body`, `append_chunk`, `http_head_format` | HTTP/1.1 messages from a descriptor or a stream |
 | `io/tls.hpp`, `io/tls_openssl.hpp`, `io/tls_mbedtls.hpp`, `io/tls_botan.hpp`, `io/tls_schannel.hpp`, `io/tls_keychain.hpp` | `io::tls_stream`, `io::async_handshake`, `io::openssl_tls`, `io::mbedtls_tls`, `io::botan_tls`, `io::schannel_tls`, `io::keychain_client` | TLS on any stream, by OpenSSL, Mbed TLS, Botan, Windows or a session type of your own; include the header of the library you link |
 | `io/https.hpp` | `io::tls_dialer`, `io::serve_https`, `io::https_connection_of` | `https` for `http_client`, and an HTTPS server |
+| `io/sse.hpp` | `io::sse_reader`, `sse_headers`, `is_sse` | Server-sent events on HTTP connections |
 | `io/websocket.hpp` | `io::async_read_message`, `append_message`, `append_compressed_message` | WebSocket messages from a descriptor or a stream |
 | `io/mqtt.hpp` | `io::mqtt_client`, `mqtt_run`, `run_mqtt` | An MQTT client over TCP or TLS |
 | `io/coap.hpp` | `io::coap_exchange`, `coap_request`, `coap_server` | CoAP over UDP: a request until it is answered, and a server |

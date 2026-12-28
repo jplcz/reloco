@@ -688,6 +688,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_default_values.cpp
         tests/test_flash_files.cpp
         tests/test_heatshrink.cpp
+        tests/test_sse.cpp
         tests/test_dfu.cpp
         tests/test_j1939.cpp
         tests/test_canopen.cpp
@@ -901,6 +902,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_http.cpp
         tests/test_io_http_client.cpp
         tests/test_io_http_server.cpp
+        tests/test_sse.cpp
         tests/test_io_blocking.cpp
         tests/test_io_child.cpp
         tests/test_io_file_watch.cpp

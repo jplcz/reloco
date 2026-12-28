@@ -162,6 +162,7 @@
 #include <reloco/io/server.hpp>
 #include <reloco/io/signals.hpp>
 #include <reloco/io/sockets.hpp>
+#include <reloco/io/sse.hpp>
 #include <reloco/io/stream.hpp>
 #include <reloco/io/task_group.hpp>
 #include <reloco/io/tls.hpp>
@@ -249,6 +250,7 @@
 #include <reloco/sparse_set.hpp>
 #include <reloco/spin_lock.hpp>
 #include <reloco/srecord.hpp>
+#include <reloco/sse.hpp>
 #include <reloco/stack_allocator.hpp>
 #include <reloco/stailq.hpp>
 #include <reloco/state_machine.hpp>

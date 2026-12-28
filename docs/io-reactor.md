@@ -886,6 +886,21 @@ auto got = co_await client.fetch(request, stop);              // result<http_res
 For `https`, see the next part. A dialer of your own can make any other kind of connection; the file comment says what it
 needs.
 
+### Server-sent events
+
+`<reloco/io/sse.hpp>` reads and writes the events that a server sends in a response that does not end:
+
+```cpp
+co_await co_await c.begin_response(200, io::sse_headers.as_span());                    // the server
+co_await co_await c.write(co_await reloco::write_sse_event(room.as_span(), event));
+
+io::sse_reader events(r, connection, parser);                                          // the client
+while (auto e = co_await co_await events.next()) use(e->type, e->data);
+```
+
+When the connection ends, wait for `parser.retry()` and connect again with `parser.last_id()` as `Last-Event-ID`. In C++17,
+`start_next` takes a handler.
+
 ### TLS and HTTPS
 
 `<reloco/io/tls.hpp>` has `tls_stream`, which encrypts any stream. The TLS library is your choice: include the header for
