@@ -277,6 +277,22 @@ namespace detail {
 // that wants a different clock source) must define this to its own tag
 // type and specialize reloco::instant_clock_traits for it -- see this
 // file's own doc comment above for a worked FreeBSD kernel example.
+#if defined(RELOCO_MODEL_CHECK)
+#include "detail/model/engine.hpp"
+namespace reloco {
+/** @brief Under the model checker, time passes only when a wait times out. */
+struct model_clock_tag {};
+template <> struct instant_clock_traits<model_clock_tag> {
+  [[nodiscard]] static duration now() noexcept {
+    return duration::from_nanos(model::detail::with_engine([](const model::detail::engine &e) { return e.now(); },
+                                                           [] { return std::uint64_t{0}; }));
+  }
+};
+} // namespace reloco
+#undef RELOCO_INSTANT_CLOCK_TAG
+#define RELOCO_INSTANT_CLOCK_TAG ::reloco::model_clock_tag
+#endif
+
 #if !defined(RELOCO_INSTANT_CLOCK_TAG)
 #if RELOCO_DETAIL_INSTANT_HAS_WIN32_CLOCK
 #define RELOCO_INSTANT_CLOCK_TAG ::reloco::win32_clock_tag

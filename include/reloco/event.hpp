@@ -31,6 +31,7 @@
 #include "futex.hpp"
 #include "instant.hpp"
 #include "lifetime.hpp"
+#include "sync_atomic.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -69,7 +70,7 @@ public:
   mutable futex_word state_{0};
 
 private:
-  mutable std::atomic<std::uint32_t> waiters_{0};
+  mutable sync_atomic<std::uint32_t> waiters_{0};
 };
 
 } // namespace detail

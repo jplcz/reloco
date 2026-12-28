@@ -103,12 +103,13 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "function.hpp"
+#include "hint.hpp"
 #include "inline_string.hpp"
 #include "lifetime.hpp"
+#include "non_zero.hpp"
 #include "optional.hpp"
 #include "send_sync.hpp"
 #include "shared_ptr.hpp"
-#include "non_zero.hpp"
 #include "unique_ptr.hpp"
 #include "unsafe_cell.hpp"
 
@@ -275,7 +276,13 @@ namespace this_thread {
 
 [[nodiscard]] inline thread_id get_id() noexcept { return thread_id::current(); }
 
-inline void yield() noexcept { sched_yield(); }
+inline void yield() noexcept {
+#if defined(RELOCO_MODEL_CHECK)
+  hint::spin_loop();
+#else
+  sched_yield();
+#endif
+}
 
 } // namespace this_thread
 
@@ -402,7 +409,13 @@ namespace this_thread {
 
 [[nodiscard]] inline thread_id get_id() noexcept { return thread_id::current(); }
 
-inline void yield() noexcept { std::this_thread::yield(); }
+inline void yield() noexcept {
+#if defined(RELOCO_MODEL_CHECK)
+  hint::spin_loop();
+#else
+  std::this_thread::yield();
+#endif
+}
 
 } // namespace this_thread
 

@@ -890,6 +890,16 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     gtest_discover_tests(jplcz_reloco_io_coroutine_tests TEST_PREFIX "IoCoroutine.")
 
+    # model.hpp: reloco's lock-free types in every order of their threads. RELOCO_MODEL_CHECK replaces the atomics and
+    # locks of the whole program, so these tests are one of their own.
+    add_executable(jplcz_reloco_model_tests tests/test_model.cpp)
+    target_link_libraries(jplcz_reloco_model_tests PRIVATE jplcz_reloco GTest::gtest_main)
+    target_compile_definitions(jplcz_reloco_model_tests PRIVATE RELOCO_MODEL_CHECK)
+    jplcz_reloco_enable_warnings(jplcz_reloco_model_tests)
+    set_target_properties(jplcz_reloco_model_tests PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    gtest_discover_tests(jplcz_reloco_model_tests)
+
     # Bounds-proven kernel framework (C++20+). The same sources are built at each RELOCO_KERNEL_CHECKS level, so the
     # unchecked (level 0) path is proven to behave identically to the checked one.
     foreach(KERNEL_CHECKS_LEVEL 0 1)

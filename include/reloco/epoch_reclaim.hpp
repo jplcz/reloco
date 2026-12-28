@@ -46,6 +46,7 @@
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "send_sync.hpp"
+#include "sync_atomic.hpp"
 #include "unique_ptr.hpp"
 
 #include <atomic>
@@ -96,7 +97,7 @@ private:
   void leave() const noexcept;
 
   // 0 while the thread holds no guard; otherwise the epoch it saw as it pinned, times 2, plus 1.
-  alignas(cache_line_size) mutable std::atomic<std::size_t> pinned_{0};
+  alignas(cache_line_size) mutable sync_atomic<std::size_t> pinned_{0};
   cell<std::size_t> guards_{0}; // used only by the thread that has the handle
   const epoch_collector &collector_;
   RELOCO_UNSAFE("the list of participants, changed only under the collector's lock")
@@ -274,7 +275,7 @@ private:
     }
   }
 
-  alignas(cache_line_size) mutable std::atomic<std::size_t> epoch_{0}; // changed only under the lock
+  alignas(cache_line_size) mutable sync_atomic<std::size_t> epoch_{0}; // changed only under the lock
   alignas(cache_line_size) guarded_mutex<lists> state_{lists{}};
   allocator_ref alloc_;
 };
@@ -472,7 +473,7 @@ private:
   }
 
   const epoch_collector &collector_;
-  mutable std::atomic<node_type *> node_{nullptr};
+  mutable sync_atomic<node_type *> node_{nullptr};
 };
 
 inline detail::epoch_participant::epoch_participant(const epoch_collector &collector) noexcept : collector_(collector) {

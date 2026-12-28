@@ -61,6 +61,7 @@
 #include "rvalue_safety.hpp"
 #include "send_sync.hpp"
 #include "shared_ref.h"
+#include "sync_atomic.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -92,8 +93,8 @@ namespace detail {
  * zero, so the control block never outlives the last owner of either kind.
  */
 struct RELOCO_EXPORT sp_control_block {
-  std::atomic<std::size_t> shared_count_{1};
-  std::atomic<std::size_t> weak_count_{1};
+  sync_atomic<std::size_t> shared_count_{1};
+  sync_atomic<std::size_t> weak_count_{1};
   /** Weak references owned by the object itself (`enable_shared_from_this`), excluded from `weak_count()`. */
   std::size_t hidden_weak_{0};
 

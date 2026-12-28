@@ -114,7 +114,49 @@
 #endif
 #endif
 
-#if !defined(RELOCO_FUTEX_BACKEND_CUSTOM)
+#if defined(RELOCO_MODEL_CHECK)
+
+#include "sync_atomic.hpp"
+
+namespace reloco {
+
+// The futex of the model checker (model.hpp); without a running engine, a wait only yields, which counts as spurious.
+using futex_word = sync_atomic<std::uint32_t>;
+
+inline bool futex_wait_timeout(const futex_word &word, std::uint32_t expected, duration timeout) noexcept {
+  return model::detail::with_engine(
+      [&](model::detail::engine &e) {
+        const model::detail::value_bytes now = word.newest(e);
+        return e.futex_wait(model::detail::address_of(word), sizeof(word), now, futex_word::packed(expected), true,
+                            timeout.as_nanos());
+      },
+      [] {
+        std::this_thread::yield(); // std-interop-ok: a program under the model checker is hosted
+        return true;
+      });
+}
+inline void futex_wait(const futex_word &word, std::uint32_t expected) noexcept {
+  model::detail::with_engine(
+      [&](model::detail::engine &e) {
+        const model::detail::value_bytes now = word.newest(e);
+        (void)e.futex_wait(model::detail::address_of(word), sizeof(word), now, futex_word::packed(expected), false, 0);
+      },
+      [] {
+        std::this_thread::yield(); // std-interop-ok: a program under the model checker is hosted
+      });
+}
+inline void futex_wake_one(futex_word &word) noexcept {
+  model::detail::with_engine([&](model::detail::engine &e) { e.wake_up(model::detail::address_of(word), false); },
+                             [] {});
+}
+inline void futex_wake_all(futex_word &word) noexcept {
+  model::detail::with_engine([&](model::detail::engine &e) { e.wake_up(model::detail::address_of(word), true); },
+                             [] {});
+}
+
+} // namespace reloco
+
+#elif !defined(RELOCO_FUTEX_BACKEND_CUSTOM)
 
 namespace reloco {
 

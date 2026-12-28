@@ -33,6 +33,10 @@
 
 #include <atomic>
 
+#if defined(RELOCO_MODEL_CHECK)
+#include "detail/model/engine.hpp"
+#endif
+
 #if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
 #include <intrin.h>
 #endif
@@ -46,7 +50,13 @@ namespace hint {
  * file-level documentation above.
  */
 inline void spin_loop() noexcept {
-#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+#if defined(RELOCO_MODEL_CHECK)
+  model::detail::with_engine([](model::detail::engine &e) { e.yield(); },
+                             [] {
+                               std::this_thread::yield(); // std-interop-ok: a modelled program is hosted
+                             });
+
+#elif defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
   _mm_pause();
 
 #elif defined(__i386__) || defined(__x86_64__)

@@ -54,6 +54,7 @@
 #include "lifetime.hpp"
 #include "send_sync.hpp"
 #include "span.hpp"
+#include "sync_atomic.hpp"
 #include <atomic>
 #include <cstddef>
 #include <new>
@@ -86,7 +87,7 @@ RELOCO_FAULT_TAG(mpmc_pop_release);
 
 template <typename T> struct mpmc_queue_cell {
   /** @brief The cell's sequence minus its index: 0 initially, so zeroed memory is an empty queue. */
-  std::atomic<std::size_t> sequence{0};
+  sync_atomic<std::size_t> sequence{0};
   RELOCO_UNSAFE("raw storage: holds an object only while the cell's sequence says it is full")
   alignas(T) std::byte storage[sizeof(T)]{};
 };
@@ -244,8 +245,8 @@ protected:
   [[nodiscard]] cell_type *cells() const noexcept RELOCO_LIFETIMEBOUND { return cells_; }
 
 private:
-  alignas(cache_line_size) mutable std::atomic<std::size_t> enqueue_pos_{0};
-  alignas(cache_line_size) mutable std::atomic<std::size_t> dequeue_pos_{0};
+  alignas(cache_line_size) mutable sync_atomic<std::size_t> enqueue_pos_{0};
+  alignas(cache_line_size) mutable sync_atomic<std::size_t> dequeue_pos_{0};
   alignas(cache_line_size) cell_type *cells_{nullptr};
   std::size_t mask_{0};
 };

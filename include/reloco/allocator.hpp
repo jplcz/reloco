@@ -40,6 +40,10 @@
 #include <type_traits>
 #include <utility>
 
+#if defined(RELOCO_MODEL_CHECK)
+#include "detail/model/engine.hpp" // told of all memory, to find uses after its end
+#endif
+
 namespace reloco {
 
 /**
@@ -278,7 +282,15 @@ public:
       std::size_t bytes, std::size_t alignment) const noexcept { RELOCO_UNSAFE("callers free the block exactly once, through this allocator") {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
+#if defined(RELOCO_MODEL_CHECK)
+    auto made = vtbl_->allocate(ctx_.get(), bytes, alignment);
+    if (made) {
+      model::detail::memory_allocated(reinterpret_cast<std::uintptr_t>(made->ptr), made->size);
+    }
+    return made;
+#else
     return vtbl_->allocate(ctx_.get(), bytes, alignment);
+#endif
   }
 }
 
@@ -301,6 +313,9 @@ public:
   RELOCO_FREES(0)
   RELOCO_UNSAFE("callers pass a live block this allocator returned, and do not use it afterwards")
   void deallocate(void *ptr, std::size_t bytes) const noexcept { RELOCO_UNSAFE("callers pass a live block this allocator returned, and do not use it afterwards") {
+#if defined(RELOCO_MODEL_CHECK)
+    model::detail::memory_deallocated(reinterpret_cast<std::uintptr_t>(ptr), bytes);
+#endif
     if (vtbl_)
       vtbl_->deallocate(ctx_.get(), ptr, bytes);
   }
@@ -347,7 +362,17 @@ public:
                                    std::size_t alignment) const noexcept { RELOCO_UNSAFE("callers pass a live block this allocator returned, and use only the returned one afterwards") {
     if (!can_reallocate())
       return reloco::unexpected(error::unsupported_operation);
+#if defined(RELOCO_MODEL_CHECK)
+    const auto from = reinterpret_cast<std::uintptr_t>(ptr);
+    auto moved = vtbl_->reallocate(ctx_.get(), ptr, old_size, new_size, alignment);
+    if (moved && reinterpret_cast<std::uintptr_t>(moved->ptr) != from) {
+      model::detail::memory_deallocated(from, old_size);
+      model::detail::memory_allocated(reinterpret_cast<std::uintptr_t>(moved->ptr), moved->size);
+    }
+    return moved;
+#else
     return vtbl_->reallocate(ctx_.get(), ptr, old_size, new_size, alignment);
+#endif
   }
 }
 

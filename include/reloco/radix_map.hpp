@@ -39,6 +39,7 @@
 #include "mutex.hpp"
 #include "optional.hpp"
 #include "send_sync.hpp"
+#include "sync_atomic.hpp"
 #include "unique_lock.hpp"
 #include "value_ref.hpp"
 
@@ -63,7 +64,7 @@ struct radix_node : epoch_retired {
   unsigned shift{0};   // of the key, for this node's place; constant once the node can be reached
   std::size_t used{0}; // places in use; only for writers
   RELOCO_UNSAFE("null, or what this place links: owned by the map, and freed through its collector")
-  array<std::atomic<epoch_retired *>, places> slots{};
+  array<sync_atomic<epoch_retired *>, places> slots{};
 
   [[nodiscard]] bool covers(std::size_t key) const noexcept {
     return shift + bits >= key_bits || key >> (shift + bits) == 0;
@@ -322,7 +323,7 @@ private:
         at = above;
       }
       for (; at->shift != 0;) {
-        std::atomic<detail::epoch_retired *> &slot = at->slots[at->place_of(key)];
+        sync_atomic<detail::epoch_retired *> &slot = at->slots[at->place_of(key)];
         detail::epoch_retired *below = slot.load(std::memory_order_relaxed);
         if (below == nullptr) {
           if (!spare.has()) {
@@ -336,7 +337,7 @@ private:
         }
         at = static_cast<node *>(below);
       }
-      std::atomic<detail::epoch_retired *> &slot = at->slots[at->place_of(key)];
+      sync_atomic<detail::epoch_retired *> &slot = at->slots[at->place_of(key)];
       detail::epoch_retired *const old = slot.load(std::memory_order_relaxed);
       if (old != nullptr && !replace) {
         return put_state::exists;
@@ -360,7 +361,7 @@ private:
         return false;
       }
       for (;;) {
-        std::atomic<detail::epoch_retired *> &slot = at->slots[at->place_of(key)];
+        sync_atomic<detail::epoch_retired *> &slot = at->slots[at->place_of(key)];
         detail::epoch_retired *const below = slot.load(std::memory_order_relaxed);
         if (below == nullptr) {
           return false;
@@ -438,8 +439,8 @@ private:
   }
 
   const epoch_collector &collector_;
-  mutable std::atomic<node *> root_{nullptr}; // changed only under lock_
-  mutable std::atomic<std::size_t> size_{0};
+  mutable sync_atomic<node *> root_{nullptr}; // changed only under lock_
+  mutable sync_atomic<std::size_t> size_{0};
   RELOCO_UNSAFE("a lock: it synchronizes itself") mutable mutex lock_ {};
 };
 

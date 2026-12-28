@@ -38,6 +38,7 @@
 #include "lifetime.hpp"
 #include "send_sync.hpp"
 #include "span.hpp"
+#include "sync_atomic.hpp"
 #include <atomic>
 #include <cstring>
 #include <new>
@@ -73,11 +74,11 @@ template <typename T> class RELOCO_EXPORT RELOCO_POINTER spsc_ring_buffer {
 
 protected:
   // ---- PRODUCER CACHE LINE ----
-  alignas(cache_line_size) std::atomic<std::size_t> write_idx_{0};
+  alignas(cache_line_size) sync_atomic<std::size_t> write_idx_{0};
   std::size_t cached_read_idx_{0};
 
   // ---- CONSUMER CACHE LINE ----
-  alignas(cache_line_size) std::atomic<std::size_t> read_idx_{0};
+  alignas(cache_line_size) sync_atomic<std::size_t> read_idx_{0};
   std::size_t cached_write_idx_{0};
 
   // ---- SHARED CONSTANT STATE ----

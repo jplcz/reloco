@@ -57,6 +57,7 @@
 #include <cstdint>
 #include <reloco/detail/assert.hpp>
 #include <reloco/lifetime.hpp>
+#include <reloco/sync_atomic.hpp>
 #include <type_traits>
 
 namespace reloco {
@@ -69,7 +70,7 @@ using epoch_t = uint32_t;
  */
 class epoch_trackable {
 protected:
-  std::atomic<epoch_t> m_epoch{1};
+  sync_atomic<epoch_t> m_epoch{1};
 
 public:
   /**

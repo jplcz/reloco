@@ -76,9 +76,8 @@ template <typename T> result<T> oneshot_take(oneshot_state<T> &s) noexcept {
   if (!s.value.has_value()) {
     return reloco::unexpected(error::container_empty);
   }
-  result<T> out(std::move(*s.value));
-  s.value.reset();
-  return out;
+  optional<T> value = s.value.take();
+  return result<T>(std::move(*value));
 }
 
 /** @brief Whether a receiver must keep waiting: nothing sent yet, and the sender may still send. */

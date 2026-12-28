@@ -51,6 +51,7 @@
 #include "relocatable.hpp"
 #include "rvalue_safety.hpp"
 #include "send_sync.hpp"
+#include "sync_atomic.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -98,7 +99,7 @@ public:
   [[nodiscard]] std::size_t get() const noexcept { return count_.load(std::memory_order_relaxed); }
 
 private:
-  std::atomic<std::size_t> count_{0};
+  sync_atomic<std::size_t> count_{0};
 };
 
 /**

@@ -334,6 +334,10 @@ unsafe extern "C++" namespace std {
     fn deallocate(&mut self, p: Owned<_>, ..);
   }
 }
+// reloco's model checker: what stands for std::atomic in a program with RELOCO_MODEL_CHECK (sync_atomic.hpp).
+unsafe extern "C++" namespace reloco::model {
+  class atomic: sync_primitive, Send, Sync;
+}
 unsafe extern "C++" namespace std::pmr {
   impl<C> C {
     fn deallocate(&mut self, p: Owned<_>, ..);

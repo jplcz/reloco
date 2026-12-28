@@ -35,6 +35,7 @@
 
 #include "futex.hpp"
 #include "lifetime.hpp"
+#include "sync_atomic.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -89,7 +90,7 @@ public:
 
 private:
   std::size_t threshold_ = 0;
-  mutable std::atomic<std::size_t> arrived_ = 0;
+  mutable sync_atomic<std::size_t> arrived_ = 0;
   mutable futex_word generation_ = 0;
 };
 

@@ -119,7 +119,9 @@
 #include "lifetime.hpp"
 #include "unique_lock.hpp"
 
-#if !defined(RELOCO_MUTEX_BACKEND_CUSTOM)
+#if defined(RELOCO_MODEL_CHECK)
+#include "detail/model/mutex.hpp"
+#elif !defined(RELOCO_MUTEX_BACKEND_CUSTOM)
 
 #if !defined(RELOCO_MUTEX_BACKEND_STD) && !defined(RELOCO_MUTEX_BACKEND_PTHREAD)
 #if RELOCO_HAS_INCLUDE(<pthread.h>)
@@ -686,7 +688,9 @@ private:
 // The backend sets the mutex types' layout under the same mangled names: every RELOCO_SHARED module must agree
 // (detail/abi_check.hpp).
 #include "detail/abi_check.hpp"
-#if defined(RELOCO_MUTEX_BACKEND_CUSTOM)
+#if defined(RELOCO_MODEL_CHECK)
+// header-only
+#elif defined(RELOCO_MUTEX_BACKEND_CUSTOM)
 RELOCO_DETAIL_ABI_CHECK(mutex_backend_custom);
 #elif defined(RELOCO_MUTEX_BACKEND_PTHREAD)
 RELOCO_DETAIL_ABI_CHECK(mutex_backend_pthread);

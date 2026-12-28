@@ -32,6 +32,7 @@
 #include "lifetime.hpp"
 #include "send_sync.hpp"
 #include "shared_ptr.hpp"
+#include "sync_atomic.hpp"
 #include "thread.hpp"
 #include "unsafe_cell.hpp"
 
@@ -117,7 +118,7 @@ public:
 private:
   struct alignas(cache_line_size) slot {
     unsafe_cell<shared_ptr<T>> value{};
-    mutable std::atomic<std::size_t> readers{0};
+    mutable sync_atomic<std::size_t> readers{0};
   };
 
   // Called with the writers' lock held.
@@ -143,7 +144,7 @@ private:
   }
 
   array<slot, 2> slots_{};
-  alignas(cache_line_size) mutable std::atomic<std::size_t> active_{0};
+  alignas(cache_line_size) mutable sync_atomic<std::size_t> active_{0};
   struct turn {};
   guarded_mutex<turn> writer_{turn{}};
 };

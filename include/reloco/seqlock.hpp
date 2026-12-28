@@ -4,6 +4,7 @@
 #include <reloco/guarded_mutex.hpp>
 #include <reloco/hint.hpp>
 #include <reloco/lifetime.hpp>
+#include <reloco/sync_atomic.hpp>
 #include <type_traits>
 
 namespace reloco {
@@ -78,7 +79,7 @@ public:
    */
   [[nodiscard]] write_guard write_lock() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_ACQUIRE() {
     mutex_.lock();
-    seq_.fetch_add(1, std::memory_order_acquire); // Signal readers: Sequence is now ODD
+    begin_write();
     return write_guard(this);
   }
 
@@ -88,7 +89,7 @@ public:
   [[nodiscard]] result<write_guard> try_write_lock() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_TRY_ACQUIRE(true) {
     if (!mutex_.try_lock())
       return reloco::unexpected(error::busy);
-    seq_.fetch_add(1, std::memory_order_acquire);
+    begin_write();
     return write_guard(this);
   }
 
@@ -120,7 +121,7 @@ public:
       if (start_seq_ % 2 != 0)
         return false; // Writer was active when we started
 
-      std::atomic_thread_fence(std::memory_order_acquire);
+      sync_fence(std::memory_order_acquire);
 
       // Did a writer acquire the lock while we were copying?
       RELOCO_UNSAFE("cell_ is the seqlock this transaction was built from, which it borrows for its life") {
@@ -149,13 +150,20 @@ public:
   }
 
 private:
+  // Tells readers that a write goes on, before any of it can be seen. The fence does that: an acquire on the addition
+  // would let the payload become visible before the odd sequence (on Arm and RISC-V), and a reader take a torn copy.
+  void begin_write() const noexcept {
+    seq_.fetch_add(1, std::memory_order_relaxed);
+    sync_fence(std::memory_order_release);
+  }
+
   // Payload is TSA-guarded to ensure WRITERS never access it without the mutex.
   // Readers bypass this statically via NO_THREAD_SAFETY_ANALYSIS.
   RELOCO_UNSAFE("written only under mutex_ with seq_ odd; readers copy it and keep the copy only if seq_ was even and "
                 "unchanged around the read")
   mutable T payload_ RELOCO_GUARDED_BY(this);
 
-  mutable std::atomic<uint32_t> seq_{0};
+  mutable sync_atomic<uint32_t> seq_{0};
   RELOCO_UNSAFE("a lock: the guards lock and unlock it through shared access, and its own operations synchronize")
   mutable MutexT mutex_;
 };

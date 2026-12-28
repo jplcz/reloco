@@ -51,8 +51,12 @@ public:
 
   /** @brief One backoff step: spins for the current burst, then doubles it (capped at `max_spins`). */
   void spin() noexcept {
+#if defined(RELOCO_MODEL_CHECK)
+    hint::spin_loop(); // each lets the others go on, so one is as good as many
+#else
     for (std::uint32_t i = 0; i < spins_; ++i)
       hint::spin_loop();
+#endif
     if (spins_ < max_spins_)
       spins_ = (spins_ > max_spins_ / 2) ? max_spins_ : spins_ * 2;
   }

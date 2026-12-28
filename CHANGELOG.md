@@ -32,6 +32,8 @@
 - `metrics.hpp`: counters, gauges, and the text format of Prometheus.
 - `write_toml`.
 - `uuid.hpp`: reading, writing and making UUIDs.
+- `model.hpp`: tests lock-free code in every order of its threads (Rust's `loom`); `sync_atomic.hpp` for code that it
+  should check.
 - WebSocket compression (`permessage-deflate`), if both sides agree to it; `deflate_message` and `inflate_message`.
 
 ### Changed
@@ -45,6 +47,7 @@
 
 ### Fixed
 
+- `seqlock.hpp`: on processors that reorder stores, such as Arm, a reader could take a torn copy for a good one.
 - On epoll, a read and a write could not wait for the same descriptor at once: the second failed with `already_exists`.
 - On epoll and kqueue, an operation object kept after its descriptor was closed could stop another one that had got the
   same descriptor number, or fail when it was started again.

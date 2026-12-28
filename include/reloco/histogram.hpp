@@ -31,6 +31,7 @@
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "send_sync.hpp"
+#include "sync_atomic.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -167,7 +168,7 @@ private:
   }
 
   RELOCO_UNSAFE("atomics, which change only through their own operations; the array around them never does")
-  mutable array<std::atomic<Count>, bucket_count> counts_{};
+  mutable array<sync_atomic<Count>, bucket_count> counts_{};
 };
 
 } // namespace reloco

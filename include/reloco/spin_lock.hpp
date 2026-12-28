@@ -94,6 +94,7 @@
 #include "detail/compat.hpp"
 #include "hint.hpp"
 #include "lifetime.hpp"
+#include "sync_atomic.hpp"
 
 #include <atomic>
 
@@ -146,7 +147,7 @@ public:
   [[nodiscard]] bool is_locked() const noexcept { return locked_.load(std::memory_order_relaxed); }
 
 private:
-  mutable std::atomic<bool> locked_{false}; // changed through shared access (Rust: `AtomicBool`, `&self`)
+  mutable sync_atomic<bool> locked_{false}; // changed through shared access (Rust: `AtomicBool`, `&self`)
 };
 
 } // namespace reloco

@@ -38,6 +38,7 @@
 #include "lifetime.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
+#include "sync_atomic.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -58,7 +59,7 @@ public:
   [[nodiscard]] std::size_t value() const noexcept { return value_.load(std::memory_order_relaxed); }
 
 private:
-  mutable std::atomic<std::size_t> value_{0};
+  mutable sync_atomic<std::size_t> value_{0};
 };
 
 /** @brief A number that goes up and down: a temperature, or how many of something there are. */
@@ -75,7 +76,7 @@ public:
   [[nodiscard]] std::ptrdiff_t value() const noexcept { return value_.load(std::memory_order_relaxed); }
 
 private:
-  mutable std::atomic<std::ptrdiff_t> value_{0};
+  mutable sync_atomic<std::ptrdiff_t> value_{0};
 };
 
 /** @brief Counts one in a gauge as long as it lives. */

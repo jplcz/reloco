@@ -37,6 +37,7 @@
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
+#include "sync_atomic.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -47,7 +48,7 @@
 namespace reloco {
 
 /** @brief One word of the bitmap: a set bit is an id in use, or one beyond the last. */
-using id_word = std::atomic<std::size_t>;
+using id_word = sync_atomic<std::size_t>;
 
 inline constexpr std::size_t id_word_bits = static_cast<std::size_t>(std::numeric_limits<std::size_t>::digits);
 
@@ -186,8 +187,8 @@ private:
     return nullopt;
   }
 
-  mutable std::atomic<std::size_t> first_free_{0}; // probably, no word before this one has a free id
-  mutable std::atomic<std::size_t> next_{0};
+  mutable sync_atomic<std::size_t> first_free_{0}; // probably, no word before this one has a free id
+  mutable sync_atomic<std::size_t> next_{0};
 };
 
 } // namespace detail
