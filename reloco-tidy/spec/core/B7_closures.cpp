@@ -306,3 +306,30 @@ void bad_closure_handed_on_keeps_what_its_calls_return() {
   other.push(5);              // expect: reloco-borrow @a
   sink(h.kept[0]);
 }
+
+namespace b7_nested {
+struct clock_t {
+  int time = 0;
+  int now() const { return time; }
+};
+// Calls what it is given with a value of its own, as a time limit around a wait does, and goes on using the clock.
+template <typename F> int with_value(const clock_t &c, F &&f) {
+  int own = 1;
+  return f(own) + c.now();
+}
+inline int read(const clock_t &c, const int &n) { return c.time + n; }
+inline int advance(clock_t &c, const int &n) { return c.time += n; }
+} // namespace b7_nested
+
+// case: good generic_closure_in_a_generic_closure_reads
+// Both closures only read `c`, as their instantiations show; what the template of the inner one calls is not known.
+int good_generic_closure_in_a_generic_closure_reads(const b7_nested::clock_t &c) {
+  return with_value(c, [&](auto &s) { return with_value(c, [&](auto &t) { return read(c, t); }) + read(c, s); });
+}
+
+// case: bad generic_closure_in_a_generic_closure_writes
+int bad_generic_closure_in_a_generic_closure_writes(b7_nested::clock_t &c) {
+  return with_value(c, [&](auto &s) {                                 // expect: reloco-borrow @w
+    return with_value(c, [&](auto &t) { return advance(c, t); }) + s; // expect: reloco-borrow @w
+  });
+}

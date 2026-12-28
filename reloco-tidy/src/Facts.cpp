@@ -1368,6 +1368,16 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
         return false;
       return at(obj, depth + 1);
     }
+    // A generic lambda in the body: what its instantiations do, as its template leaves its calls unresolved.
+    bool TraverseLambdaExpr(LambdaExpr *le) {
+      if (!le->isGenericLambda())
+        return RecursiveASTVisitor<V>::TraverseLambdaExpr(le);
+      for (Expr *init : le->capture_inits())
+        if (init && !TraverseStmt(init))
+          return false;
+      found |= facts->lambdaWritesCapture(le, root);
+      return !found;
+    }
     bool VisitCXXConstructExpr(CXXConstructExpr *c) {
       const CXXConstructorDecl *ctor = c->getConstructor();
       for (unsigned i = 0; i < c->getNumArgs() && i < ctor->getNumParams() && !found; ++i)
