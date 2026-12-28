@@ -58,7 +58,13 @@ jobs:
           Set-Location $env:RUNNER_TEMP
           Set-Content crash.cpp @'
           #include <thread>
-          int main() { std::thread([] { *(volatile int *)nullptr = 1; }).join(); }
+          void crash() { *(volatile int *)nullptr = 1; }
+          int main() {
+            std::thread a(crash), b(crash), c(crash);
+            a.join();
+            b.join();
+            c.join();
+          }
           '@
           cl -nologo -EHsc -Z7 crash.cpp crash-dump.obj
 
