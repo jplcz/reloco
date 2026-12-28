@@ -140,6 +140,7 @@
 #include <reloco/io/iocp_platform.hpp>
 #include <reloco/io/kqueue_platform.hpp>
 #include <reloco/io/manual_platform.hpp>
+#include <reloco/io/mdns.hpp>
 #include <reloco/io/memory_stream.hpp>
 #include <reloco/io/modbus.hpp>
 #include <reloco/io/mqtt.hpp>
@@ -188,6 +189,7 @@
 #include <reloco/mutex.hpp>
 #include <reloco/net/address.hpp>
 #include <reloco/net/dns.hpp>
+#include <reloco/net/mdns.hpp>
 #include <reloco/net/socket.hpp>
 #include <reloco/obfuscated_string.hpp>
 #include <reloco/once.hpp>

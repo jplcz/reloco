@@ -616,8 +616,23 @@ const io::tcp_dialer dialer(r, *names);                                         
 ```
 
 Give it where a `blocking_pool` would go; `resolve` (in C++17, `dns_lookup`) gives only the addresses. It knows search
-domains, several servers with timeouts, aliases, and TCP for long answers. It does not know mDNS (`.local`),
+domains, several servers with timeouts, aliases, and TCP for long answers. It does not know mDNS (`.local`: see below),
 `nsswitch.conf` or DNSSEC, and remembers nothing. Elsewhere than on POSIX, fill in a `net::dns::resolver_config`.
+
+#### Names and services on the local network
+
+`<reloco/io/mdns.hpp>` speaks mDNS and DNS-SD, as Bonjour and Avahi do, without a server:
+
+```cpp
+const auto socket = io::mdns_socket();                                          // one for each runner and interface
+net::mdns::responder offer({"lamp", addresses}, services);                      // {"Lamp", "_http._tcp", 80}
+io::mdns_runner<io::reactor, net::mdns::responder> runner(r);
+runner.start(*socket, offer, random, [](auto &) noexcept {}, on_end);           // lamp.local, until runner.leave()
+```
+
+`net::mdns::browser` finds the services of a type, and `net::mdns::host_query` the addresses of a name; run them the same
+way, or with `co_await io::mdns_run(...)`. A name that another host has already gets a number: ask `host_name` and
+`instance_name`. Anybody on the network can answer, so what is found is a hint and no proof of who it is.
 
 ### Unix sockets
 
