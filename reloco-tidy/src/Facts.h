@@ -51,6 +51,11 @@ public:
   // off, to tell a hint the code does not need from one it does.
   bool honorHints = true;
 
+  // What an indirect call returns is taken to borrow its arguments, as nothing says otherwise. Off, only what a body or
+  // a declaration shows counts: the annotation check asks for a hint on proof, not on that assumption (a rule given as
+  // a function pointer, whose type cannot say that its result borrows the text and not the stream).
+  bool indirectFlows = true;
+
   // A function whose facts entry the analysis sets aside, to derive what its body does (BodyFacts.h): what the
   // entry states is what is checked against the result, so it cannot be an input. Other functions keep theirs.
   const clang::FunctionDecl *setAside = nullptr;
@@ -375,6 +380,7 @@ private:
     return v;
   }
   // A cutoff: the answer is what the signature allows, not what the code does.
+  // Only for a question that recall() does not know: one in progress is a recursion, however deep it comes back.
   template <class V> V cutoff(V v) {
     ++approx_;
     return v;

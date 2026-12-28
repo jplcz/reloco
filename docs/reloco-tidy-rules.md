@@ -70,7 +70,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 
 | Rule | Summary | Checks | Cases | Holding |
 |---|---|---|---|---|
-| [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe, annotation | 9 bad, 11 good | 20 of 20 |
+| [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe, annotation | 9 bad, 14 good | 23 of 23 |
 | [A2](#library-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object (or the next store that replaces it). | borrow, send-sync, static-string, uninit, unsafe, annotation | 27 bad, 23 good | 50 of 50 |
 | [A3](#library-a3-borrowing-type) | A class with a field that refers to memory it does not own (a pointer, reference, view, or a class with such a field) is a borrower: its objects may not outlive what the field refers to, and copying one copies the borrow. | borrow, send-sync, static-string, uninit, unsafe, annotation | 4 bad, 3 good | 7 of 7 |
 | [A4](#library-a4-interior-mutability) | A class may change through a shared borrow (a const member) only through state that cannot invalidate a borrow anyone holds: atomics, locks, and cells that hand out no references (reloco::cell). | borrow, send-sync, static-string, uninit, unsafe | 17 bad, 14 good | 31 of 31 |
@@ -1506,7 +1506,7 @@ void good_accessor_with_hint() {
 }
 ```
 
-All cases: bad: `accessor_without_hint`, `second_parameter_returned`, `hint_on_wrong_parameter`, `carrier_factory_without_hint`, `c_str_of_temporary`, `override_returns_what_its_trait_does_not_mark`, `view_result_into_its_own_buffer`, `override_projection_returns_part_of_its_argument`, `stored_through_an_accessor_without_hint`; good: `accessor_with_hint`, `both_parameters_hinted`, `returns_a_copy`, `carrier_factory_with_hint`, `c_str_of_local`, `trait_result_borrows_only_the_object`, `view_hands_on_its_reference_member`, `result_filled_through_an_out_parameter`, `view_copied_out_of_a_temporary_optional`, `override_projection_compares_its_argument`, `stored_through_an_accessor_of_the_result`.
+All cases: bad: `accessor_without_hint`, `second_parameter_returned`, `hint_on_wrong_parameter`, `carrier_factory_without_hint`, `c_str_of_temporary`, `override_returns_what_its_trait_does_not_mark`, `view_result_into_its_own_buffer`, `override_projection_returns_part_of_its_argument`, `stored_through_an_accessor_without_hint`; good: `accessor_with_hint`, `both_parameters_hinted`, `returns_a_copy`, `carrier_factory_with_hint`, `c_str_of_local`, `trait_result_borrows_only_the_object`, `view_hands_on_its_reference_member`, `result_filled_through_an_out_parameter`, `view_copied_out_of_a_temporary_optional`, `override_projection_compares_its_argument`, `stored_through_an_accessor_of_the_result`, `promise_makes_the_handle_of_its_frame`, `recursion_reached_through_many_calls`, `rule_given_as_a_function_pointer`.
 
 <a id="library-a2-stored-borrow"></a>
 

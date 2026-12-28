@@ -32,6 +32,8 @@ class AnnotationCheck : public clang::tidy::ClangTidyCheck {
 public:
   AnnotationCheck(llvm::StringRef name, clang::tidy::ClangTidyContext *context) : ClangTidyCheck(name, context) {
     facts_.honorHints = false; // what the code needs, apart from what is written
+    proven_.honorHints = false;
+    proven_.indirectFlows = false;
   }
   void registerMatchers(clang::ast_matchers::MatchFinder *finder) override;
   void check(const clang::ast_matchers::MatchFinder::MatchResult &result) override;
@@ -83,6 +85,7 @@ private:
   void record(const clang::CXXRecordDecl *rd);
 
   Facts facts_;
+  Facts proven_; // facts_ without assumptions about indirect calls, with caches of its own
   llvm::DenseSet<const clang::Decl *> namedChecked_; // functions and classes whose named lifetimes were checked
   llvm::DenseSet<const clang::Attr *> badIndex_;     // RELOCO_FREES indexes past the parameters, reported once
   llvm::DenseSet<const clang::Decl *> unboundRefused_; // RELOCO_UNBOUND_RESULT on safe functions, reported once

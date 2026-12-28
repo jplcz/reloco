@@ -377,8 +377,9 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     b.inner |= inner;
     b.unseen |= unseen;
     b.flows |= flows;
-    note((ref ? itself : carried) && !inner, flows && !inner, Facts::paramBound(fd, i), b.needed, b.justified,
-         b.written, b.seen);
+    const bool written = Facts::paramBound(fd, i);
+    const bool needed = (ref ? itself : carried) && !inner && (written || ctor || proven_.paramFlows(fd, i, ref));
+    note(needed, flows && !inner, written, b.needed, b.justified, b.written, b.seen);
     storeHints(fd, md, i, member, ctor, h);
   }
   if (!frameKeeps)
@@ -1083,7 +1084,10 @@ void AnnotationCheck::onEndOfTranslationUnit() {
             << first << into << into->getName();
     }
     const Hint &t = h.boundThis;
-    if (t.seen && t.needed && !t.written)
+    // The compiler alone calls a promise's get_return_object, and hands its result to the caller while the promise
+    // lives on in the frame: with the hint, clang takes that for the address of a local.
+    const bool ofPromise = first->getDeclName().isIdentifier() && first->getName() == "get_return_object";
+    if (t.seen && t.needed && !t.written && !ofPromise)
       diag(first->getLocation(), "the result refers to the object: mark %0 lifetimebound (RELOCO_LIFETIMEBOUND "
                                  "after the parameter list) so clang sees the borrow")
           << first;

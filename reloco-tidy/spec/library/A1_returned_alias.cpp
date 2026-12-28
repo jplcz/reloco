@@ -24,8 +24,11 @@
 #include <reloco/string_view.hpp>
 #include <reloco/vector.hpp>
 
+#include <coroutine>
+#include <exception>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using rules::sink;
@@ -441,4 +444,110 @@ inline reloco::optional<view> arrow(const std::string &s) { // expect: reloco-an
 void bad_stored_through_an_accessor_without_hint() {
   const auto v = a1_through_accessor_bad::arrow(std::string(40, 'x')); // expect: reloco-borrow @dies
   sink(static_cast<int>(v->text[0]));                                  // expect: reloco-borrow @dies
+}
+
+// case: good promise_makes_the_handle_of_its_frame run
+// get_return_object refers to the promise, which lives on in the coroutine's frame after the compiler has handed the
+// result to the caller. It takes no hint: clang would see the address of a local in every such coroutine.
+namespace a1_owned {
+struct owned {
+  struct promise_type {
+    owned get_return_object() noexcept {
+      return owned{std::coroutine_handle<promise_type>::from_promise(*this)};
+    }
+    std::suspend_never initial_suspend() noexcept { return {}; }
+    std::suspend_always final_suspend() noexcept { return {}; }
+    void return_void() noexcept {}
+    void unhandled_exception() noexcept { std::terminate(); }
+  };
+  explicit owned(std::coroutine_handle<promise_type> h) noexcept : handle(h) {}
+  owned(const owned &) = delete;
+  owned &operator=(const owned &) = delete;
+  owned(owned &&o) noexcept : handle(std::exchange(o.handle, {})) {}
+  owned &operator=(owned &&) = delete;
+  ~owned() { destroy(); }
+  [[nodiscard]] bool finished() const noexcept { return handle.done(); }
+  void destroy() noexcept {
+    if (handle) {
+      RELOCO_UNSAFE("handle is the frame this owns, suspended at its end") { handle.destroy(); }
+      handle = {};
+    }
+  }
+  std::coroutine_handle<promise_type> handle;
+};
+inline owned count(int &n RELOCO_LIFETIMEBOUND) {
+  ++n;
+  co_return;
+}
+} // namespace a1_owned
+void good_promise_makes_the_handle_of_its_frame() {
+  int n = 0;
+  { const a1_owned::owned o = a1_owned::count(n); }
+  sink(n);
+}
+
+// case: good recursion_reached_through_many_calls run
+// Rules that call each other in a long circle, with a second cursor lent to each: the way back is long, and at each
+// call only the argument asked about matters. What they return is a copy of what a cursor carries, not the cursor.
+// (The caller comes first: what is known of the rules is then worked out from here.)
+namespace a1_circle {
+struct RELOCO_POINTER cursor {
+  reloco::string_view text;
+  [[nodiscard]] reloco::string_view rest() const noexcept { return text; }
+};
+reloco::string_view parse(cursor &c, cursor &t) noexcept;
+} // namespace a1_circle
+void good_recursion_reached_through_many_calls() {
+  const std::string text(40, 'x');
+  reloco::string_view rest;
+  {
+    a1_circle::cursor c{reloco::string_view(text)};
+    a1_circle::cursor t{reloco::string_view(text)};
+    rest = a1_circle::parse(c, t);
+  }
+  sink(static_cast<int>(rest.size()));
+}
+namespace a1_circle {
+reloco::string_view r1(cursor &c, cursor &t, int n) noexcept;
+inline reloco::string_view parse(cursor &c, cursor &t) noexcept { return r1(c, t, 3); }
+inline reloco::string_view r8(cursor &c, cursor &t, int n) noexcept {
+  if (n == 0) {
+    return t.rest();
+  }
+  return n == 1 ? c.rest() : r1(c, t, n - 1);
+}
+inline reloco::string_view r7(cursor &c, cursor &t, int n) noexcept { return r8(c, t, n); }
+inline reloco::string_view r6(cursor &c, cursor &t, int n) noexcept { return r7(c, t, n); }
+inline reloco::string_view r5(cursor &c, cursor &t, int n) noexcept { return r6(c, t, n); }
+inline reloco::string_view r4(cursor &c, cursor &t, int n) noexcept { return r5(c, t, n); }
+inline reloco::string_view r3(cursor &c, cursor &t, int n) noexcept { return r4(c, t, n); }
+inline reloco::string_view r2(cursor &c, cursor &t, int n) noexcept { return r3(c, t, n); }
+inline reloco::string_view r1(cursor &c, cursor &t, int n) noexcept { return r2(c, t, n); }
+} // namespace a1_circle
+
+// case: good rule_given_as_a_function_pointer run
+// Nothing shows what an indirect call returns, and the pointer's type cannot say it: a generic function that passes
+// the result on is not asked for a hint, which would be wrong for each rule that returns a copy.
+namespace a1_indirect {
+struct RELOCO_POINTER stream {
+  reloco::string_view text;
+  std::size_t at = 0;
+};
+template <typename Rule> reloco::string_view attempt(stream &s, Rule &&rule) {
+  const stream saved = s;
+  reloco::string_view result = rule(s);
+  if (result.empty()) {
+    s = saved;
+  }
+  return result;
+}
+inline reloco::string_view word(stream &s) {
+  ++s.at;
+  return s.text;
+}
+} // namespace a1_indirect
+void good_rule_given_as_a_function_pointer() {
+  const std::string text(40, 'x');
+  a1_indirect::stream s{reloco::string_view(text)};
+  sink(static_cast<int>(a1_indirect::attempt(s, a1_indirect::word).size()));
 }

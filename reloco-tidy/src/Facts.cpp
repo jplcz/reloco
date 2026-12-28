@@ -1057,11 +1057,11 @@ bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
       return *declared;
     return false; // nothing shows it frees
   }
-  if (depth_ > maxDepth)
-    return cutoff(false);
   const auto key = std::make_pair(def, i);
   if (auto known = recall(releases_, key))
     return *known;
+  if (depth_ > maxDepth)
+    return cutoff(false);
   const unsigned before = enter(releases_, key, false);
   ++depth_;
   Origin o;
@@ -2570,8 +2570,8 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
       // A forwarding constructor (`expected(U &&)`) binds it to a materialized temporary: still a computed value.
       const bool pointerValue =
           (at->isPointerType() || (ard && ard->hasAttr<PointerAttr>())) && strip(ce->getArg(i))->isPRValue();
-      if ((copyLike || paramFlows(ctor, i, !o.throughCopies && !byValueClass(ctor, i) && !pointerValue)) &&
-          flows(ce->getArg(i), o, depth + 1))
+      if (flows(ce->getArg(i), o, depth + 1) &&
+          (copyLike || paramFlows(ctor, i, !o.throughCopies && !byValueClass(ctor, i) && !pointerValue)))
         return true;
       if (!copyLike && objectLent(*this, ctor, i, ce->getArg(i), o))
         return true;
@@ -2624,8 +2624,15 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     for (unsigned i = 0; i < mc->getNumArgs(); ++i) {
       if (objectLent(*this, md, i, mc->getArg(i), o))
         return true;
+      // The argument first: what the function does with one that does not carry the origin is not asked, as each
+      // such question leads through the functions it calls and may end at the depth limit.
+      const bool closure = llvm::isa<LambdaExpr>(mc->getArg(i)->IgnoreImplicit());
+      if (!closure && !flows(mc->getArg(i), o, depth + 1))
+        continue;
       if (!paramFlows(md, i, !o.throughCopies && !byValueClass(md, i)))
         continue;
+      if (!closure)
+        return true;
       if (const std::optional<bool> called = closureCallFlows(md, i, mc->getArg(i), o, depth)) {
         if (*called)
           return true;
@@ -2650,13 +2657,18 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     }
     if (isStd(fd, "move") || isStd(fd, "forward") || isStd(fd, "addressof"))
       return !args.empty() && flows(args[0], o, depth + 1);
-    if (!o.opaqueFlows && (!fd || (!definitionOf(fd) && !hinted(fd))))
+    if ((!fd && !indirectFlows) || (!o.opaqueFlows && (!fd || (!definitionOf(fd) && !hinted(fd)))))
       return false;
     for (unsigned i = 0; i < args.size(); ++i) {
       if (objectLent(*this, fd, i, args[i], o))
         return true;
+      const bool closure = llvm::isa<LambdaExpr>(args[i]->IgnoreImplicit()); // the argument first, as above
+      if (!closure && !flows(args[i], o, depth + 1))
+        continue;
       if (fd && !paramFlows(fd, i, !o.throughCopies && !byValueClass(fd, i)))
         continue;
+      if (!closure)
+        return true;
       if (const std::optional<bool> called = fd ? closureCallFlows(fd, i, args[i], o, depth) : std::nullopt) {
         if (*called)
           return true;
@@ -3171,11 +3183,11 @@ bool Facts::constructsThrough(const FunctionDecl *fd, unsigned j, unsigned k, bo
   const FunctionDecl *def = definitionOf(fd);
   if (!def)
     return false;
-  if (depth_ > maxDepth)
-    return cutoff(false);
   const auto key = std::make_pair(def, (j * 64 + k) * 2 + (itself ? 1 : 0));
   if (auto known = recall(constructs_, key))
     return *known;
+  if (depth_ > maxDepth)
+    return cutoff(false);
   const unsigned before = enter(constructs_, key, false);
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
@@ -3396,12 +3408,12 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself, bool sa
   // the object to what it is given, except to a pinned link, which unlinks itself (`p: Pin<&Node>`).
   if (!def)
     return paramCapturedByThis(fd, i) || (llvm::isa<CXXConstructorDecl>(fd) && !hinted(fd) && !pinned);
-  if (depth_ > maxDepth)
-    return cutoff(false);
   // Keys apart from storesParamInto's and storesThisInto's (top bits): bit 29 for safeOnly.
   const auto key = std::make_pair(def, (safeOnly ? 0x20000000u : 0u) | (i * 2 + (itself ? 1 : 0)));
   if (auto known = recall(stores_, key))
     return *known;
+  if (depth_ > maxDepth)
+    return cutoff(false);
   const unsigned before = enter(stores_, key, false);
   ++depth_;
   Origin o;
@@ -3450,12 +3462,12 @@ bool Facts::storesParamInto(const FunctionDecl *fd, unsigned i, unsigned j, bool
   const FunctionDecl *def = definitionOf(fd);
   if (!def) // its hints are its signature
     return paramCapturedByParam(fd, i, j);
-  if (depth_ > maxDepth)
-    return cutoff(false);
   // Keys apart from storesParam's (which stay below 2^16): the top bit set.
   const auto key = std::make_pair(def, 0x80000000u | ((i * 64 + j) * 2 + (itself ? 1 : 0)));
   if (auto known = recall(stores_, key))
     return *known;
+  if (depth_ > maxDepth)
+    return cutoff(false);
   const unsigned before = enter(stores_, key, false);
   ++depth_;
   Origin o;
@@ -3478,12 +3490,12 @@ bool Facts::storesThisInto(const FunctionDecl *fd, unsigned j, bool itself) {
   const FunctionDecl *def = definitionOf(fd);
   if (!def)
     return thisCapturedByParam(fd, j);
-  if (depth_ > maxDepth)
-    return cutoff(false);
   // Keys apart from storesParam's and storesParamInto's: the top two bits set.
   const auto key = std::make_pair(def, 0xC0000000u | (j * 2 + (itself ? 1 : 0)));
   if (auto known = recall(stores_, key))
     return *known;
+  if (depth_ > maxDepth)
+    return cutoff(false);
   const unsigned before = enter(stores_, key, false);
   ++depth_;
   Origin o;
@@ -3543,11 +3555,11 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
                ? paramBound(fd, i) || (itself ? namedParamOuter(fd, i) : namedParamFlows(fd, i))
                : true;
   }
-  if (depth_ > maxDepth)
-    return cutoff(true);
   const auto key = std::make_pair(def, i * 2 + (itself ? 1 : 0));
   if (auto known = recall(flows_, key))
     return *known;
+  if (depth_ > maxDepth)
+    return cutoff(true);
   const unsigned before = enter(flows_, key, false); // recursion through itself adds nothing
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
@@ -3800,11 +3812,11 @@ int Facts::paramLevel(const FunctionDecl *fd, unsigned i) {
     return namedParamInner(fd, i) ? innerLevel(fd, i) : shallow;
   if (llvm::isa_and_nonnull<CoroutineBodyStmt>(def->getBody()))
     return shallow;
-  if (depth_ > maxDepth)
-    return cutoff(shallow);
   const auto key = std::make_pair(def, i);
   if (auto known = recall(levels_, key))
     return *known;
+  if (depth_ > maxDepth)
+    return cutoff(shallow);
   // A recursion through itself passes on what this call returns, so the other returns decide (as in flows()).
   const unsigned before = enter(levels_, key, noLevel);
   ++depth_;
@@ -3840,11 +3852,11 @@ int Facts::captureLevel(const CXXMethodDecl *md, const ValueDecl *var) {
   const Stmt *body = md ? bodyOf(md) : nullptr;
   if (!body || llvm::isa<CoroutineBodyStmt>(body))
     return 0; // nothing seen: the variable itself, as the closure's loan on it says
-  if (depth_ > maxDepth)
-    return cutoff(0);
   const auto key = std::make_pair(md->getCanonicalDecl(), var);
   if (auto known = recall(captureLevels_, key))
     return *known;
+  if (depth_ > maxDepth)
+    return cutoff(0);
   // A recursion through itself passes on what this call returns, so the other returns decide (as in flows()).
   const unsigned before = enter(captureLevels_, key, noLevel);
   ++depth_;
@@ -3994,11 +4006,11 @@ bool Facts::memberResultInner(const CXXMethodDecl *md) {
   const Stmt *body = bodyOf(md);
   if (!body || llvm::isa<CoroutineBodyStmt>(body))
     return false;
-  if (depth_ > maxDepth)
-    return cutoff(false);
   const CXXMethodDecl *key = md->getCanonicalDecl();
   if (auto known = recall(memberInner_, key))
     return *known;
+  if (depth_ > maxDepth)
+    return cutoff(false);
   // A recursion through itself assumes the deepest answer: its returns pass on what this call returns, so the
   // other returns decide (the fixpoint, as a recursive Rust function is checked against its own signature).
   const unsigned before = enter(memberInner_, key, true);
@@ -4184,11 +4196,11 @@ Facts::Slot Facts::paramSlot(const FunctionDecl *fd, unsigned i) {
   const FunctionDecl *def = definitionOf(fd);
   if (!def)
     return {};
-  if (depth_ > maxDepth)
-    return cutoff(Slot{});
   const auto key = std::make_pair(def, i);
   if (auto known = recall(paramSlot_, key))
     return *known;
+  if (depth_ > maxDepth)
+    return cutoff(Slot{});
   const unsigned before = enter(paramSlot_, key, Slot{}); // recursion through itself tells nothing
   ++depth_;
   const ParmVarDecl *p = def->getParamDecl(i);
