@@ -17,7 +17,7 @@
  * @endcode
  *
  * The secret has to be one that nobody can guess: for passwords, which people can, use a slow function made for them
- * (Argon2, scrypt) from a crypto library. The hash comes from the library chosen for `digest.hpp`.
+ * (scrypt: `password.hpp`). The hash comes from the library chosen for `digest.hpp`.
  *
  * @warning Without a `RELOCO_CRYPTO_*` macro, reloco's own code does this. It is NOT meant for security: nobody
  * reviewed it, and it is not hardened. Whatever needs to be secure must choose a proper crypto library instead of that

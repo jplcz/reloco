@@ -175,6 +175,7 @@ where, not a tutorial.
 | `digest.hpp` | `sha256`, `sha1`, `hmac_sha256`, `hmac_sha1` and their hashers, `crypto_library` | Digests and HMAC, by your crypto library (reloco's own code is not for security) |
 | `aead.hpp` | `aes_128_gcm`, `aes_256_gcm`, `chacha20_poly1305`, `nonce_sequence` | Encryption that notices changes, by your crypto library (reloco's own code is not for security) |
 | `hkdf.hpp` | `hkdf_sha256`, `hkdf_extract`, `hkdf_expand` | Keys from a shared secret (RFC 5869) |
+| `password.hpp` | `hash_password`, `verify_password`, `needs_rehash`, `scrypt`, `pbkdf2_sha256` | Stores passwords so that a thief of the list cannot read them, and makes keys from passwords, by the crypto library of your choice; the built-in code is **not meant for security** |
 | `cose.hpp` | `cose_sign1`, `cose_verify1`, `cose_mac0`, `cose_verify_mac0`, `cose_encrypt0`, `cose_decrypt0`, `cose_message`, `cose_key` | Signed, authenticated and encrypted messages in CBOR (RFC 9052), by your crypto library (reloco's own code is not for security) |
 | `cwt.hpp` | `cwt_claims`, `write_cwt_claims` | Tokens in CBOR (RFC 8392): who somebody is and until when (reloco's own cryptography is not for security) |
 | `suit.hpp` | `suit_open`, `suit_manifest`, `suit_processor`, `suit_device`, `suit_sign`, `write_suit_update` | Signed manifests for updates (IETF SUIT): which image for which device, from where, how to check it; [guide](firmware-update.md) (reloco's own cryptography is not for security) |

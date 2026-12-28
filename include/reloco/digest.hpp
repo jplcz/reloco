@@ -42,7 +42,9 @@
  * |                                | `detail/crypto/engine.hpp`, and for `aead.hpp`             |
  * |                                | `crypto_custom_aead_engine` (`aead_engine.hpp`), and for   |
  * |                                | `signature.hpp` and `key_exchange.hpp`                     |
- * |                                | `crypto_custom_pk_engine` (`pk_engine.hpp`)                |
+ * |                                | `crypto_custom_pk_engine` (`pk_engine.hpp`), and for       |
+ * |                                | `password.hpp` `crypto_custom_kdf_engine`                  |
+ * |                                | (`kdf_engine.hpp`)                                         |
  */
 
 #include "array.hpp"

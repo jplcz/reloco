@@ -194,6 +194,7 @@
 #include <reloco/optional_ref.hpp>
 #include <reloco/packed_bits.hpp>
 #include <reloco/park.hpp>
+#include <reloco/password.hpp>
 #include <reloco/path.hpp>
 #include <reloco/per_cpu_provider.hpp>
 #include <reloco/per_cpu_slot.hpp>
