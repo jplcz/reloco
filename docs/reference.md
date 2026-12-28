@@ -134,6 +134,8 @@ where, not a tutorial.
 | `firmware_update.hpp` | `firmware_slots<Flash, Verifier>`, `make_firmware_header`, `read_firmware_header` | Two signed images in flash, resumed downloads, and a way back if the new one does not work |
 | `delta.hpp` | `make_delta`, `delta_patcher`, `delta_memory` | Sends only what changed between two versions of an image, and applies it in a fixed amount of memory, also after an interruption |
 | `merkle_tree.hpp` | `merkle_shape`, `merkle_writer`, `merkle_reader` | A tree of hashes over a large image, so that each block is checked when it is read; the format is that of Linux dm-verity |
+| `ihex.hpp`, `srecord.hpp` | `ihex_reader`, `ihex_writer`, `srecord_reader`, `srecord_writer` | Firmware images as text: Intel HEX and Motorola S-records, read and written piece by piece |
+| `uf2.hpp` | `uf2_receiver`, `read_uf2`, `write_uf2` | UF2, the files for a bootloader that looks like a USB drive |
 | `flash_settings.hpp` | `save_setting`, `load_setting`, `for_each_setting` | Typed settings in a `flash_store` |
 | `flash_log.hpp` | `flash_log<Flash>`, `flash_log_position` | A log in flash memory: numbered records that survive a loss of power, the newest in place of the oldest when it is full |
 | `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |
@@ -4859,6 +4861,23 @@ auto ok = reloco::x509_check_issued(*c, authority, rsa); // the same, also for a
 trust it is for the program, or for the library of its TLS: there is no search for a chain and no revocation.
 `der::read_ecdsa_p256` and `write_ecdsa_p256`, and the same for `p384`, turn signatures from the form of X.509 into that
 of `signature.hpp` and back.
+
+## Firmware files
+
+| Header | Format | Data in a record |
+|---|---|---|
+| `ihex.hpp` | Intel HEX, all kinds of records | up to 255 bytes; written with up to 32 |
+| `srecord.hpp` | Motorola S-records with addresses of 16, 24 or 32 bits | up to 252 bytes; written with up to 32 |
+| `uf2.hpp` | UF2 | up to 476 bytes |
+
+The readers of text take pieces of any size, as they come from a file or a serial line. `next(text)` says how much it
+read, and gives at most one piece of the image, valid until the next call. `is_done()` says whether the file had its end.
+What is damaged is `bad_message`, in `line()`.
+
+`uf2_receiver` is for the other side of a USB drive: it takes sectors in any order, ignores those that are not for this
+chip or were there before, and knows when the file is whole.
+
+The formats find typing errors, not forgery: check the image, for example with `firmware_update.hpp`.
 
 ## `firmware_update.hpp`
 

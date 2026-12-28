@@ -103,6 +103,7 @@
 #include <reloco/histogram.hpp>
 #include <reloco/hkdf.hpp>
 #include <reloco/id_allocator.hpp>
+#include <reloco/ihex.hpp>
 #include <reloco/inflate.hpp>
 #include <reloco/inline_flat_map.hpp>
 #include <reloco/inline_flat_set.hpp>
@@ -242,6 +243,7 @@
 #include <reloco/span.hpp>
 #include <reloco/sparse_set.hpp>
 #include <reloco/spin_lock.hpp>
+#include <reloco/srecord.hpp>
 #include <reloco/stack_allocator.hpp>
 #include <reloco/stailq.hpp>
 #include <reloco/state_machine.hpp>
@@ -266,6 +268,7 @@
 #include <reloco/tuple.hpp>
 #include <reloco/type_id.hpp>
 #include <reloco/typed_arena.hpp>
+#include <reloco/uf2.hpp>
 #include <reloco/uninit.hpp>
 #include <reloco/unique_polymorphic_ptr.hpp>
 #include <reloco/unique_ptr.hpp>
