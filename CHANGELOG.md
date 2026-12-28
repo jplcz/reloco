@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.12.0
+
 ### Added
 
 - `flash_store.hpp`: named settings in flash memory that survive a loss of power at any moment, with wear levelling.
