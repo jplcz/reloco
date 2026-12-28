@@ -772,6 +772,23 @@ server.start(stream, my_pump, on_end, shutdown);
 
 In C++17, `coap_exchange` and `modbus_call` do what the coroutines do, with a handler.
 
+### Serial ports
+
+`<reloco/io/serial_port.hpp>` makes a stream of a serial port, on Linux, macOS, the BSDs and Windows (with IOCP):
+
+```cpp
+auto port = io::serial_port::open("/dev/ttyUSB0", {19200, 8, serial_parity::even});     // or "COM3"
+if (!port) co_return port.error();
+io::serial_transport<reactor> line(std::move(*port));
+const io::modbus_client<modbus::rtu> client;
+auto a = co_await io::modbus_request(r, client, line, unit, modbus::read_holding_registers(100, 4));
+```
+
+- `set` changes speed and format later; `unsupported_operation` if the port cannot do that. On Linux, any speed will do
+  that the hardware has.
+- `set_dtr`, `set_rts`, `set_break` and `lines` are the control lines; `discard` drops what is in the queues.
+- A port is open once: another `open` gives `busy`.
+
 ### CAN, ISO-TP and diagnostics
 
 `<reloco/io/can.hpp>`, on Linux, has the frames of a CAN bus, and messages of up to 4095 bytes over them:

@@ -171,6 +171,7 @@ where, not a tutorial.
 | `crc.hpp` | `crc<Params, Mode>`, `crc_params<...>`, `crc_mode`, `crc8`, `crc16_ccitt_false`, `crc16_xmodem`, `crc16_modbus`, `crc32`, `crc32c`, `crc32_mpeg2`, `crc64_xz`, `crc64_ecma182` | `constexpr` CRC engine for any catalogue CRC of 8-64 bits, bitwise or table-driven, with incremental `update` and zlib-style `resume` |
 | `cobs.hpp` | `cobs_encode`, `cobs_decode`, `write_frame`, `frame_reader<Crc>` | Packets over a serial line: COBS and a CRC, back in step after lost bytes |
 | `serial_link.hpp` | `serial_link<MaxPacket, Window, Crc>` | Packets over a serial line that loses and damages bytes, each delivered once and in order |
+| `serial_settings.hpp`, `posix/serial_port.hpp`, `windows/serial_port.hpp` | `serial_settings`, `posix::serial_port`, `windows::serial_port` | Serial ports: speed, format, control lines (on a reactor: `io/serial_port.hpp`) |
 | `galois.hpp` | `gf256<Poly, Generator, Mode>`, `gf_mode` | Arithmetic in GF(2^8), with tables or without |
 | `reed_solomon.hpp` | `reed_solomon<Parity, Field, FirstRoot>` | Corrects damaged bytes, twice as many if it is known where they are |
 | `erasure_code.hpp` | `erasure_encode`, `erasure_update`, `erasure_rebuild`, `erasure_workspace` | Blocks that are lost come back from the others, as in RAID |
@@ -260,6 +261,7 @@ where, not a tutorial.
 | `io/mqtt.hpp` | `io::mqtt_client`, `mqtt_run`, `run_mqtt` | An MQTT client over TCP or TLS |
 | `io/coap.hpp` | `io::coap_exchange`, `coap_request`, `coap_server` | CoAP over UDP: a request until it is answered, and a server |
 | `io/modbus.hpp` | `io::modbus_client`, `modbus_call`, `modbus_request`, `modbus_server` | Modbus over TCP, a serial line or any other stream |
+| `io/serial_port.hpp` | `io::serial_port`, `io::serial_transport` | A serial port as a stream |
 | `io/can.hpp` | `io::can_open`, `async_receive_can`, `async_send_can`, `isotp_exchange`, `isotp_ask`, `isotp_server` | CAN frames, and messages over them (ISO-TP), on Linux |
 | `io/uds.hpp` | `io::uds_exchange`, `uds_options` | A tester's requests over a CAN bus |
 | `io/sntp.hpp` | `io::sntp_query`, `sntp_ask` | Asks a time server |

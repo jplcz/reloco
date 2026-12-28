@@ -152,6 +152,7 @@
 #include <reloco/io/reactor.hpp>
 #include <reloco/io/retry.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/io/serial_port.hpp>
 #include <reloco/io/server.hpp>
 #include <reloco/io/signals.hpp>
 #include <reloco/io/sockets.hpp>
@@ -210,6 +211,7 @@
 #include <reloco/poll.hpp>
 #include <reloco/poll_task.hpp>
 #include <reloco/pool_allocator.hpp>
+#include <reloco/posix/serial_port.hpp>
 #include <reloco/protobuf.hpp>
 #include <reloco/radix_map.hpp>
 #include <reloco/reed_solomon.hpp>
@@ -228,6 +230,7 @@
 #include <reloco/send_sync.hpp>
 #include <reloco/seqlock.hpp>
 #include <reloco/serial_link.hpp>
+#include <reloco/serial_settings.hpp>
 #include <reloco/set.hpp>
 #include <reloco/shared_ptr.hpp>
 #include <reloco/signature.hpp>
@@ -278,6 +281,7 @@
 #include <reloco/waker.hpp>
 #include <reloco/watch.hpp>
 #include <reloco/windows/error.hpp>
+#include <reloco/windows/serial_port.hpp>
 #include <reloco/windows/socket.hpp>
 #include <reloco/xxhash.hpp>
 
