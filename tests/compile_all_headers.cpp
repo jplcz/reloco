@@ -61,6 +61,7 @@
 #include <reloco/def_function_ref.hpp>
 #include <reloco/default_allocator.hpp>
 #include <reloco/deflate.hpp>
+#include <reloco/delta.hpp>
 #include <reloco/digest.hpp>
 #include <reloco/digraph.hpp>
 #include <reloco/duration.hpp>

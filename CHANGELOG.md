@@ -34,6 +34,7 @@
 - `uuid.hpp`: reading, writing and making UUIDs.
 - `model.hpp`: tests lock-free code in every order of its threads (Rust's `loom`); `sync_atomic.hpp` for code that it
   should check.
+- `delta.hpp`: patches between two versions of an image, applied in a fixed amount of memory.
 - `suit.hpp`: signed manifests for updates (IETF SUIT), which say what image is for which device.
 - `cose.hpp` and `cwt.hpp`: signed, authenticated and encrypted messages and tokens in CBOR; `cbor_item.hpp` under them.
 - `big_uint.hpp`: exact arithmetic with integers of any size, and modulo an odd number.

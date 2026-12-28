@@ -131,6 +131,7 @@ where, not a tutorial.
 | `x509.hpp`, `x509_verify.hpp` | `x509_certificate`, `x509_public_key`, `x509_check_issued` | Certificates: what they say, whom they are for, and who issued them |
 | `key_exchange.hpp` | `x25519` | A shared secret with whoever has the other key; the built-in one is not meant for security |
 | `firmware_update.hpp` | `firmware_slots<Flash, Verifier>`, `make_firmware_header`, `read_firmware_header` | Two signed images in flash, resumed downloads, and a way back if the new one does not work |
+| `delta.hpp` | `make_delta`, `delta_patcher`, `delta_memory` | Sends only what changed between two versions of an image, and applies it in a fixed amount of memory, also after an interruption |
 | `flash_settings.hpp` | `save_setting`, `load_setting`, `for_each_setting` | Typed settings in a `flash_store` |
 | `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
 | `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for floating and fixed point |

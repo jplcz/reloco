@@ -39,6 +39,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_big_uint` | `big_uint.hpp` | A quotient times the divisor, plus the rest, is the number again; text and bytes read again; `montgomery` gives what long division does |
 | `fuzz_cose` | `cbor_item.hpp`, `cose.hpp`, `cwt.hpp` | What they give lies in the input; an item has the size that `cbor.hpp` finds; claims come back after writing; a message is opened, and a changed one is not |
 | `fuzz_suit` | `suit.hpp` | Any signed manifest comes to an end within a bounded number of commands; nothing is done for a device before it was asked who it is; what an unsigned one gives is refused |
+| `fuzz_delta` | `delta.hpp` | A patch never writes more than the size that it names; the patch between two versions gives the second one, in any pieces, also from the middle on |
 | `fuzz_sntp` | `sntp.hpp` | Only documented errors; the time is off by at most half of the way there and back; the clock goes on from it exactly |
 | `fuzz_websocket` | `websocket.hpp`: `message_reader` (also with compression), `parse_frame_header`, `frame_prefix`, `apply_mask`, close data | However the stream is cut, the messages and the final error are the same; text is UTF-8 and nothing exceeds the storage; a fragmented message is read back |
 | `fuzz_text_codecs` | base64, hex, UTF-8/UTF-16 transcoding | Strict base64 has one encoding per byte string; too-small buffers fail cleanly and stay untouched; valid text round-trips |

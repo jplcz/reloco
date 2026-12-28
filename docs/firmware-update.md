@@ -7,6 +7,7 @@ Three headers work together, and each is useful on its own:
 | `firmware_update.hpp` | Two places for the program in flash memory: a new version starts on trial, and the old one comes back if it fails |
 | `suit.hpp` | A signed manifest (IETF SUIT) says what image is for which device, where to get it, and how to check it |
 | `cose.hpp` | The signatures under a manifest |
+| `delta.hpp` | Sends only what changed since the version that runs |
 
 > **Warning:** without a `RELOCO_CRYPTO_*` macro, reloco's own code does the cryptography. It is not meant for
 > security. Choose a proper crypto library for every product; see `digest.hpp`.
@@ -67,6 +68,23 @@ if (r && slots.finish(work)) {
 manifest's check of the digest reads, so it also finds errors of the flash memory.
 
 After the restart, the boot loader starts the new image as a trial. Once it works, the program calls `slots.confirm`.
+
+## Send only what changed
+
+`make_delta(old_image, new_image)` gives a patch, usually much smaller than the image. On the device, a `delta_patcher`
+puts the new image together from the one that runs and the patch, and writes it into the slot that is free:
+
+```cpp
+auto image = slots.info(running);                    // the image that runs starts at image->at in the flash
+flash_image old{flash, image->at};                   // yours: read(at, out) reads from there on
+auto already = slots.begin(running, new_header);     // how much is there, after an interruption
+reloco::delta_patcher patcher(work, *already);
+while (...) patcher.write(old, slots, piece);        // the patch, always from its start
+patcher.finish();
+slots.finish(work);                                  // checks the image against its signed header
+```
+
+The header is that of the new image, so its signature protects the result, whatever the patch was.
 
 ## What a manifest can say
 

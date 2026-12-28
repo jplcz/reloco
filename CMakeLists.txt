@@ -676,6 +676,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_big_uint.cpp
         tests/test_cose.cpp
         tests/test_suit.cpp
+        tests/test_delta.cpp
         tests/test_io_dns.cpp
         tests/test_toml_writer.cpp
         tests/test_toml.cpp
