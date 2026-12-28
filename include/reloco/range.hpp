@@ -39,6 +39,12 @@ enum class bound_kind { included, excluded, unbounded };
 template <typename T> struct bound {
   bound_kind kind;
   T value;
+
+  /** @brief The same kind and, unless that is `unbounded`, the same value. */
+  [[nodiscard]] friend constexpr bool operator==(const bound &a, const bound &b) noexcept {
+    return a.kind == b.kind && (a.kind == bound_kind::unbounded || a.value == b.value);
+  }
+  [[nodiscard]] friend constexpr bool operator!=(const bound &a, const bound &b) noexcept { return !(a == b); }
 };
 
 /** @brief Half-open range `[start, end)`. */
@@ -106,6 +112,12 @@ template <typename T> struct range {
   [[nodiscard]] constexpr iter_view iter() const noexcept {
     return is_empty() ? iter_view(start, start) : iter_view(start, end);
   }
+
+  /** @brief The same ends, as in Rust: two empty ranges may differ. */
+  [[nodiscard]] friend constexpr bool operator==(const range &a, const range &b) noexcept {
+    return a.start == b.start && a.end == b.end;
+  }
+  [[nodiscard]] friend constexpr bool operator!=(const range &a, const range &b) noexcept { return !(a == b); }
 };
 
 template <typename T> range(T, T) -> range<T>;
@@ -119,6 +131,13 @@ template <typename T> struct range_inclusive {
 
   [[nodiscard]] constexpr bool contains(const T &v) const noexcept { return !(v < start) && !(end < v); }
   [[nodiscard]] constexpr bool is_empty() const noexcept { return end < start; }
+
+  [[nodiscard]] friend constexpr bool operator==(const range_inclusive &a, const range_inclusive &b) noexcept {
+    return a.start == b.start && a.end == b.end;
+  }
+  [[nodiscard]] friend constexpr bool operator!=(const range_inclusive &a, const range_inclusive &b) noexcept {
+    return !(a == b);
+  }
 };
 
 template <typename T> range_inclusive(T, T) -> range_inclusive<T>;
@@ -129,6 +148,13 @@ template <typename T> struct range_from {
   constexpr explicit range_from(T s) noexcept : start(s) {}
   [[nodiscard]] constexpr bool contains(const T &v) const noexcept { return !(v < start); }
   [[nodiscard]] constexpr bool is_empty() const noexcept { return false; }
+
+  [[nodiscard]] friend constexpr bool operator==(const range_from &a, const range_from &b) noexcept {
+    return a.start == b.start;
+  }
+  [[nodiscard]] friend constexpr bool operator!=(const range_from &a, const range_from &b) noexcept {
+    return !(a == b);
+  }
 };
 
 template <typename T> range_from(T) -> range_from<T>;
@@ -139,6 +165,11 @@ template <typename T> struct range_to {
   constexpr explicit range_to(T e) noexcept : end(e) {}
   [[nodiscard]] constexpr bool contains(const T &v) const noexcept { return v < end; }
   [[nodiscard]] constexpr bool is_empty() const noexcept { return false; }
+
+  [[nodiscard]] friend constexpr bool operator==(const range_to &a, const range_to &b) noexcept {
+    return a.end == b.end;
+  }
+  [[nodiscard]] friend constexpr bool operator!=(const range_to &a, const range_to &b) noexcept { return !(a == b); }
 };
 
 template <typename T> range_to(T) -> range_to<T>;
@@ -149,6 +180,13 @@ template <typename T> struct range_to_inclusive {
   constexpr explicit range_to_inclusive(T e) noexcept : end(e) {}
   [[nodiscard]] constexpr bool contains(const T &v) const noexcept { return !(end < v); }
   [[nodiscard]] constexpr bool is_empty() const noexcept { return false; }
+
+  [[nodiscard]] friend constexpr bool operator==(const range_to_inclusive &a, const range_to_inclusive &b) noexcept {
+    return a.end == b.end;
+  }
+  [[nodiscard]] friend constexpr bool operator!=(const range_to_inclusive &a, const range_to_inclusive &b) noexcept {
+    return !(a == b);
+  }
 };
 
 template <typename T> range_to_inclusive(T) -> range_to_inclusive<T>;
@@ -157,6 +195,9 @@ template <typename T> range_to_inclusive(T) -> range_to_inclusive<T>;
 struct range_full {
   template <typename T> [[nodiscard]] constexpr bool contains(const T &) const noexcept { return true; }
   [[nodiscard]] constexpr bool is_empty() const noexcept { return false; }
+
+  [[nodiscard]] friend constexpr bool operator==(const range_full &, const range_full &) noexcept { return true; }
+  [[nodiscard]] friend constexpr bool operator!=(const range_full &, const range_full &) noexcept { return false; }
 };
 
 /** @brief True for every range type above. */

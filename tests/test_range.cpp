@@ -149,3 +149,23 @@ TEST(RangeTest, SpanCopyWithin) {
     EXPECT_FALSE(s.try_copy_within(reloco::range_from(9), 0));
   }
 }
+
+TEST(RangeTest, Equality) {
+  static_assert(reloco::range(2, 5) == reloco::range(2, 5));
+  static_assert(reloco::range(2, 5) != reloco::range(2, 6) && reloco::range(2, 5) != reloco::range(1, 5));
+  static_assert(reloco::range(3, 3) != reloco::range(4, 4)); // both empty, but not the same
+  static_assert(reloco::range_inclusive(2, 5) == reloco::range_inclusive(2, 5));
+  static_assert(reloco::range_inclusive(2, 5) != reloco::range_inclusive(2, 4));
+  static_assert(reloco::range_from(2) == reloco::range_from(2) && reloco::range_from(2) != reloco::range_from(3));
+  static_assert(reloco::range_to(2) == reloco::range_to(2) && reloco::range_to(2) != reloco::range_to(3));
+  static_assert(reloco::range_to_inclusive(2) == reloco::range_to_inclusive(2));
+  static_assert(reloco::range_to_inclusive(2) != reloco::range_to_inclusive(3));
+  static_assert(reloco::range_full{} == reloco::range_full{});
+  using bound = reloco::bound<int>;
+  using kind = reloco::bound_kind;
+  static_assert(bound{kind::included, 1} == bound{kind::included, 1});
+  static_assert(bound{kind::included, 1} != bound{kind::excluded, 1});
+  static_assert(bound{kind::included, 1} != bound{kind::included, 2});
+  static_assert(bound{kind::unbounded, 1} == bound{kind::unbounded, 2}); // the value means nothing
+  SUCCEED();
+}

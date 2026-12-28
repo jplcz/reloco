@@ -360,6 +360,7 @@
 #include <reloco/ptr.hpp>
 #include <reloco/random.hpp>
 #include <reloco/range.hpp>
+#include <reloco/range_compare.hpp>
 #include <reloco/rc.hpp>
 #include <reloco/relocatable_std.hpp>
 #include <reloco/reloco_config.hpp>

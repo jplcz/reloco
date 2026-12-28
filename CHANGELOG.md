@@ -11,6 +11,8 @@
 - `hpke.hpp`: encryption for a public key (RFC 9180), by a crypto library of your choice.
 - `sse.hpp` and `io/sse.hpp`: server-sent events, for servers and clients.
 - `fft.hpp`: the fast Fourier transform, also for fixed point.
+- `range_compare.hpp`: compares containers, also of different types: in order, in any order, or as words in a dictionary.
+- `==` for `range`, the other range types and `bound`.
 - `glob.hpp` and `regex.hpp`: patterns for names and paths, and small regular expressions without allocation.
 
 ### Fixed

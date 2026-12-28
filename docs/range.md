@@ -63,3 +63,22 @@ bound. The container is unchanged on error. Nothing is ever clamped silently.
 To support ranges in your own function, call
 `reloco::resolve_range(r, len)`: it returns a half-open `range<std::size_t>`
 already validated against `len`.
+
+Two ranges of one type are equal (`==`) if their ends are, as in Rust: `range(3, 3)` and `range(4, 4)` are both empty,
+but not equal.
+
+## Comparing containers (`range_compare.hpp`)
+
+Containers have no `==` or `<`. Functions say which comparison is meant, and take any two containers, spans or arrays:
+
+```cpp
+reloco::range_equal(received, expected);            // the same elements in the same order
+reloco::range_equal_unordered(found, wanted);       // in any order, as for hash maps and sets
+reloco::range_starts_with(message, prefix);
+reloco::range_mismatch(a, b);                       // optional: where they differ first
+is_lt(reloco::range_compare(a, b));                 // as words in a dictionary
+reloco::range_compare_by_size(a, b);                // an `ordering`: the shorter one first
+```
+
+The last argument may be a comparison of elements: one that returns `bool`, or an `ordering` for the last two. They stop
+at the first difference, so they are not for secrets: use `constant_time.hpp`.

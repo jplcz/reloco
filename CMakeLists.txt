@@ -551,6 +551,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_from_str.cpp
         tests/test_error_context.cpp
         tests/test_range.cpp
+        tests/test_range_compare.cpp
         tests/test_function.cpp
         tests/test_any.cpp
         tests/test_type_id.cpp
