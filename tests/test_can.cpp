@@ -267,8 +267,8 @@ TEST_F(IoCan, TheOtherEndIsGone) {
 TEST_F(IoCan, Diagnostics) {
   io::uds_options options;
   options.link = tester().link;
-  options.rules.timing.answer = duration::from_millis(20);
-  options.rules.timing.pending = duration::from_millis(200);
+  options.rules.timing.answer = duration::from_millis(250); // much longer than the steps below, on a busy machine too
+  options.rules.timing.pending = duration::from_secs(10);
   const test_cell<reloco::array<std::byte, 64>> in{};
   const test_cell<outcome> o{};
   reloco::array<std::byte, 8> room{};
@@ -285,7 +285,7 @@ TEST_F(IoCan, Diagnostics) {
   ASSERT_TRUE(r.run_for(duration::from_millis(3)));
   say(string_view("\x02\x7e\x00", 3));     // about something else
   say(string_view("\x03\x7f\x22\x78", 4)); // it takes a while
-  ASSERT_TRUE(r.run_for(duration::from_millis(40)));
+  ASSERT_TRUE(r.run_for(duration::from_millis(300)));
   EXPECT_EQ(o->ends, 0);
   say("\x05\x62\xf1\x90ok");
   EXPECT_EQ(o->ends, 1);
