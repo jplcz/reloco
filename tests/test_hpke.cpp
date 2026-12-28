@@ -4,6 +4,9 @@
 
 // hpke.hpp, with the crypto library that RELOCO_CRYPTO_* names, if any.
 
+// CommonCrypto and CNG have no X25519, so there is nothing to test with these.
+#if !defined(RELOCO_CRYPTO_COMMONCRYPTO) && !defined(RELOCO_CRYPTO_CNG)
+
 #include <gtest/gtest.h>
 
 #include <reloco/hex.hpp>
@@ -278,3 +281,5 @@ TEST(Hpke, WhatIsWrong) {
 }
 
 } // namespace
+
+#endif

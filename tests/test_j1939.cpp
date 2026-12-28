@@ -169,7 +169,7 @@ TEST(J1939, Names) {
   n.can_change = true;
   EXPECT_EQ(n.value(), 0xA0008100001FFFFFU);
   for (const std::uint64_t v :
-       {0xA0008100001FFFFFU, 0x123456789ABCDEFU & ~(std::uint64_t{1} << 48U), std::uint64_t{0}}) {
+       reloco::array<std::uint64_t, 3>{0xA0008100001FFFFFU, 0x123456789ABCDEFU & ~(std::uint64_t{1} << 48U), 0}) {
     EXPECT_EQ(j1939::name::of(v).value(), v);
   }
 }
