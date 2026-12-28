@@ -675,6 +675,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_zstd.cpp
         tests/test_big_uint.cpp
         tests/test_cose.cpp
+        tests/test_suit.cpp
         tests/test_io_dns.cpp
         tests/test_toml_writer.cpp
         tests/test_toml.cpp
@@ -729,7 +730,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     function(jplcz_reloco_add_digest_tests macro name includes libraries)
         string(TOLOWER "jplcz_reloco_digest_${macro}_tests" target)
         add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_signature.cpp
-            tests/test_websocket.cpp tests/test_cose.cpp)
+            tests/test_websocket.cpp tests/test_cose.cpp
+            tests/test_suit.cpp)
         target_link_libraries(${target} PRIVATE jplcz_reloco GTest::gtest_main ${libraries})
         target_include_directories(${target} SYSTEM PRIVATE ${includes})
         target_compile_definitions(${target} PRIVATE RELOCO_CRYPTO_${macro}=1 "RELOCO_TEST_CRYPTO_LIBRARY=\"${name}\"")

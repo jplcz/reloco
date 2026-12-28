@@ -233,6 +233,7 @@
 #include <reloco/string.hpp>
 #include <reloco/string_interner.hpp>
 #include <reloco/string_view.hpp>
+#include <reloco/suit.hpp>
 #include <reloco/sync_atomic.hpp>
 #include <reloco/tailq.hpp>
 #include <reloco/tamper.hpp>
