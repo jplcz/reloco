@@ -252,8 +252,8 @@ public:
    * The caller must own exactly one reference to `*ptr` and must not release
    * it itself afterwards.
    */
-  [[nodiscard]] RELOCO_UNSAFE("callers pass a pointer that carries one reference they give up") static intrusive_ptr
-      unsafe_adopt(T *ptr) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a pointer that carries one reference they give up") RELOCO_UNBOUND_RESULT
+      static intrusive_ptr unsafe_adopt(T *ptr) noexcept {
     return intrusive_ptr(ptr);
   }
 
@@ -261,7 +261,7 @@ public:
    * @brief Creates a new owning reference to `*ptr`, adding one to the
    * count. `ptr` must point at a live object (or be null).
    */
-  [[nodiscard]] RELOCO_UNSAFE("callers pass a pointer to a live object") static intrusive_ptr
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a pointer to a live object") RELOCO_UNBOUND_RESULT static intrusive_ptr
       unsafe_retain(T *ptr) noexcept {
     intrusive_ptr result(ptr);
     result.retain();

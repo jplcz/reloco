@@ -128,3 +128,23 @@ void bad_coroutine_stores_its_argument_in_the_object() {
   }
   sink(h.name->at(0));
 }
+
+// case: good wrapped_awaiter_passes_the_handle_on
+// A coroutine handle is a raw pointer to the frame: Copy, and no owner though it has a destroy(). What an awaiter
+// keeps of it is not a borrow of the variable that held it.
+namespace e3_wrap {
+struct RELOCO_POINTER keeps_the_handle {
+  std::coroutine_handle<> handle{};
+  void await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { handle = h; }
+};
+struct RELOCO_POINTER wrapper {
+  keeps_the_handle inner;
+  template <typename H> void await_suspend(H h) noexcept { inner.await_suspend(h); }
+};
+inline reloco::task<void> nothing() { co_return; }
+} // namespace e3_wrap
+void good_wrapped_awaiter_passes_the_handle_on() {
+  const reloco::task<void> t = e3_wrap::nothing();
+  sink(static_cast<int>(t.done()));
+}
+void e3_wrap_use(e3_wrap::wrapper &w, std::coroutine_handle<reloco::task<void>::promise_type> h) { w.await_suspend(h); }

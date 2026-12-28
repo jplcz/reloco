@@ -362,7 +362,8 @@ public:
     task t;
     detail::coro_promise_base *parent_promise = nullptr; // Non-owning link
     bool await_ready() const noexcept { return t.done(); }
-    template <typename P> std::coroutine_handle<> await_suspend(std::coroutine_handle<P> parent) noexcept {
+    template <typename P>
+    std::coroutine_handle<> await_suspend(std::coroutine_handle<P> parent) noexcept RELOCO_LIFETIMEBOUND {
       t.h_.promise().set_continuation(parent);
       if constexpr (std::is_base_of_v<detail::coro_promise_base, P>) {
         t.h_.promise().set_waker(parent.promise().current_waker()); // the awaited task runs in the parent's poll

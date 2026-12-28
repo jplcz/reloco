@@ -94,8 +94,8 @@ class RELOCO_OWNER credentials final : public Botan::Credentials_Manager {
 public:
   explicit credentials(std::shared_ptr<state> from RELOCO_LIFETIMEBOUND) : of_(std::move(from)) {}
 
-  std::vector<Botan::Certificate_Store *> trusted_certificate_authorities(const std::string &,
-                                                                          const std::string &) override {
+  std::vector<Botan::Certificate_Store *>
+  trusted_certificate_authorities(const std::string &, const std::string &) RELOCO_LIFETIMEBOUND override {
     std::vector<Botan::Certificate_Store *> all;
     if (!of().server || of().ask) { // a server that names any asks for a certificate
       RELOCO_UNSAFE("the stores live as long as this object, and are only read") {

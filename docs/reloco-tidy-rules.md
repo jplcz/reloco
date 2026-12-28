@@ -102,7 +102,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [D4](#library-d4-globals) | A mutable object with static storage is reached by every thread, so it must be Sync: an atomic, a lock, or state guarded by one. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 1 good | 2 of 2 |
 | [E1](#library-e1-pinning) | An object whose address is held elsewhere (a member pointing into the object itself, a list or registry it is linked into) may not be moved or copied while that address is held: the copy is at another address and the original dies. | borrow, send-sync, static-string, uninit, unsafe, annotation | 7 bad, 10 good | 17 of 17 |
 | [E2](#library-e2-async-operations) | A buffer or object handed to an operation that completes later (a reactor read, a timer callback, a submitted request) is borrowed until the operation completes or its cancellation is confirmed, not only until the call that started it returns. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 1 good | 4 of 4 |
-| [E3](#library-e3-coroutines) | A coroutine frame outlives the call that created it. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good | 5 of 5 |
+| [E3](#library-e3-coroutines) | A coroutine frame outlives the call that created it. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
 | [E4](#library-e4-allocators) | Memory is returned to the allocator that handed it out. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 3 good | 4 of 4 |
 | [F1](#library-f1-third-party) | A third-party library reloco-tidy does not check (a system header) is brought into the safe model by a facts file, without editing it. | borrow, send-sync, static-string, uninit, unsafe | 18 bad, 17 good | 35 of 35 |
 | [F2](#library-f2-bounded-calls) | A C function a facts entry declares safe over raw pointers is safe to call where each pointer argument shows what its parameter's form promises: a pointer and count from one bounded object (`&[T; n]`), a NUL-terminated string (`&CStr`), an object the code names (`&T`, `Out<T>`), or null (`Option<&T>`), and a handle the code holds (`Owned<T>`), which the call takes. | borrow, send-sync, static-string, uninit, unsafe | 13 bad, 9 good | 22 of 22 |
@@ -2968,7 +2968,7 @@ void good_coroutine_takes_argument_by_value() {
 }
 ```
 
-All cases: bad: `lambda_coroutine_captures_die`, `borrow_across_suspension`, `coroutine_stores_its_argument_in_the_object`; good: `coroutine_takes_argument_by_value`, `copy_before_suspension`.
+All cases: bad: `lambda_coroutine_captures_die`, `borrow_across_suspension`, `coroutine_stores_its_argument_in_the_object`; good: `coroutine_takes_argument_by_value`, `copy_before_suspension`, `wrapped_awaiter_passes_the_handle_on`.
 
 <a id="library-e4-allocators"></a>
 

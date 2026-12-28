@@ -231,6 +231,9 @@ unsafe extern "C++" namespace std {
   class function_ref: viewing;
   class sub_match: viewing;
   class match_results: viewing;
+  // Names a coroutine's frame as a raw pointer names its target: Copy, and no owner though it has a destroy().
+  class coroutine_handle: viewing, !Send("a raw pointer to a coroutine that nothing checked"),
+                                   !Sync("a raw pointer to a coroutine that nothing checked");
   class atomic_ref: viewing, sync_primitive, Send, Sync;
   class lock_guard: viewing, !Send("a lock guard must release its lock on the thread that took it"), Sync;
   class scoped_lock: viewing, !Send("a lock guard must release its lock on the thread that took it"), Sync;
