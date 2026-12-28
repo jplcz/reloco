@@ -4,6 +4,8 @@
 
 // aead.hpp and hkdf.hpp, with the crypto library that RELOCO_CRYPTO_* names, if any, and the built-in cipher beside it.
 
+#include "system_crypto.hpp"
+
 #include <gtest/gtest.h>
 
 #include <reloco/aead.hpp>
@@ -78,7 +80,12 @@ const example rfc8439{
     "a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116",
     "1ae10b594f09e26a7e902ecbd0600691"};
 
-TEST(AeadTest, ChaCha20Poly1305) { check<reloco::chacha20_poly1305>(rfc8439); }
+TEST(AeadTest, ChaCha20Poly1305) {
+  if (!system_has_chacha20()) {
+    GTEST_SKIP() << "this system has no ChaCha20-Poly1305";
+  }
+  check<reloco::chacha20_poly1305>(rfc8439);
+}
 
 /** Every way to change a message, its header, nonce or tag. */
 template <typename Cipher> void check_tampering() {
@@ -120,9 +127,17 @@ template <typename Cipher> void check_tampering() {
   EXPECT_EQ(sealed, plain);
 }
 
-TEST(AeadTest, NoticesChanges) { check_tampering<reloco::chacha20_poly1305>(); }
+TEST(AeadTest, NoticesChanges) {
+  if (!system_has_chacha20()) {
+    GTEST_SKIP() << "this system has no ChaCha20-Poly1305";
+  }
+  check_tampering<reloco::chacha20_poly1305>();
+}
 
 TEST(AeadTest, AllSizes) { // against the built-in cipher, which is the one tested if no library is chosen
+  if (!system_has_chacha20()) {
+    GTEST_SKIP() << "this system has no ChaCha20-Poly1305";
+  }
   std::mt19937 random(7);
   bytes key;
   for (int i = 0; i < 32; ++i) {

@@ -13,6 +13,8 @@
 #if !defined(RELOCO_CRYPTO_COMMONCRYPTO)
 #include <reloco/cose.hpp>
 #include <reloco/cwt.hpp>
+
+#include "system_crypto.hpp"
 #endif
 
 #include <string>
@@ -385,6 +387,9 @@ template <aead_kind Kind> void encrypted(const bytes &want, const cose_options &
   }
 }
 TEST(Cose, ChaCha20) {
+  if (!system_has_chacha20()) {
+    GTEST_SKIP() << "this system has no ChaCha20-Poly1305";
+  }
   const bytes id = unhex("3131");
   cose_options options;
   options.key_id = view(id);

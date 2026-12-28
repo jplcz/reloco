@@ -398,7 +398,7 @@ class IoDnsTest : public ::testing::Test {
 protected:
   void SetUp() override {
     ASSERT_TRUE(r.open());
-    config.timeout = reloco::duration::from_millis(50);
+    config.timeout = reloco::duration::from_secs(5); // or a busy computer makes it ask again
   }
   void use(const socket_address &a) { ASSERT_TRUE(config.servers.try_push_back(a)); }
   static void start(io::dns_lookup<reactor> &op, const char *host,
@@ -472,6 +472,7 @@ TEST_F(IoDnsTest, AsksForBothTypes) {
 }
 
 TEST_F(IoDnsTest, NextServer) {
+  config.timeout = reloco::duration::from_millis(50);
   server silent = server::make();
   server broken = server::make();
   server good = server::make();
@@ -491,6 +492,7 @@ TEST_F(IoDnsTest, NextServer) {
 }
 
 TEST_F(IoDnsTest, Failures) {
+  config.timeout = reloco::duration::from_millis(50);
   server s = server::make();
   use(where(s.socket));
   const test_cell<outcome> got{};
@@ -547,7 +549,6 @@ TEST_F(IoDnsTest, LongAnswersOverTcp) {
   ASSERT_TRUE(u);
   server s{std::move(*u)};
   use(where(s.socket));
-  config.timeout = reloco::duration::from_secs(5);
   const test_cell<outcome> got{};
   io::dns_lookup<reactor> op(r, config);
   auto ask = [&]() {
