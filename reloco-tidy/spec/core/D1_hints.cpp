@@ -609,6 +609,52 @@ inline void good_capture_by_kept_by_some_instantiations(const int &x [[clang::li
   d1c::put<d1c::drops>(y, h);
 }
 
+// case: good capture_by_of_a_generic_store
+// Here nothing keeps the arguments, but the calls depend on the type, and another one may: the mark is part of the
+// generic signature, as a Rust generic's holds for every type.
+namespace d1g {
+struct forgets {
+  template <typename Slot> void store(const int &, Slot &) const {}
+};
+struct slot {
+  const int *seen = nullptr;
+};
+template <typename Store> void put(const Store &s, const int &x [[clang::lifetime_capture_by(into)]], slot &into) {
+  s.store(x, into);
+}
+template <typename Store> class [[gsl::Pointer]] entry {
+public:
+  void put(const Store &s, const int &x [[clang::lifetime_capture_by(this)]]) { s.store(x, slot_); }
+
+private:
+  slot slot_;
+};
+} // namespace d1g
+inline void good_capture_by_of_a_generic_store() {
+  const int x = 1;
+  d1g::slot s;
+  d1g::entry<d1g::forgets> e;
+  d1g::put(d1g::forgets(), x, s);
+  e.put(d1g::forgets(), x);
+}
+
+// case: bad capture_by_that_nothing_keeps
+namespace d1f {
+struct slot {
+  const int *seen = nullptr;
+};
+template <typename T>
+void look(const int &x [[clang::lifetime_capture_by(into)]], T, slot &into) { // expect: reloco-annotation
+  into.seen = nullptr;
+  (void)x;
+}
+} // namespace d1f
+inline void bad_capture_by_that_nothing_keeps() {
+  const int x = 1;
+  d1f::slot s;
+  d1f::look(x, 1, s);
+}
+
 // case: good operator_on_this_copies_the_borrow
 // `*this + n` is a call on the object itself, as `operator+(n)` is: what a view's own operator gives is another view
 // of the same thing, and borrows what the view borrows, not the view.

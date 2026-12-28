@@ -1038,7 +1038,7 @@ void AnnotationCheck::onEndOfTranslationUnit() {
         diag(p->getLocation(), "%0 is stored in the object: mark it lifetime_capture_by(this) "
                                "(RELOCO_LIFETIME_CAPTURE_BY_THIS) so clang sees the borrow")
             << p;
-      else if (c.seen && c.written && !c.justified)
+      else if (c.seen && c.written && !c.justified && !passedToDependentCall(fd, i))
         diag(p->getLocation(), "%0 is marked lifetime_capture_by(this), but the object never keeps it") << p;
       // An override is held to the pure virtual it implements, as a Rust impl to its trait's signature: callers
       // through the base see only what that declaration lets the object keep.
@@ -1058,7 +1058,7 @@ void AnnotationCheck::onEndOfTranslationUnit() {
           diag(p->getLocation(), "%0 is stored into what %1 refers to: mark it lifetime_capture_by(%2) "
                                  "(RELOCO_LIFETIME_CAPTURE_BY(%2)) so clang sees the borrow")
               << p << into << into->getName();
-        else if (cp.seen && cp.written && !cp.justified)
+        else if (cp.seen && cp.written && !cp.justified && !passedToDependentCall(fd, i))
           diag(p->getLocation(), "%0 is marked lifetime_capture_by(%2), but %1 never keeps it")
               << p << into << into->getName();
       }
