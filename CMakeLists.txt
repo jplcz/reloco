@@ -685,6 +685,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_merkle_tree.cpp
         tests/test_database.cpp
         tests/test_flash_log.cpp
+        tests/test_default_values.cpp
         tests/test_rsa.cpp
         tests/test_password.cpp
         tests/test_delta.cpp

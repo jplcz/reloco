@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- `try_resize(count)` and `try_allocate_sized` of vectors gave zeros to elements of a trivially copyable type with default
+  member initializers, instead of their default values.
+
 ## v0.12.0
 
 ### Added

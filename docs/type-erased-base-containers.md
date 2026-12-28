@@ -115,7 +115,8 @@ facts a node-based container (each node holding one element) needs just as
 much as an array-based one. `get_type_operations_for<T>()` resolves it the
 same way `get_operations_for<T>()` resolves `vector_operations`: the
 shared `operations_for_trivial_element` table for `T` trivial enough to
-`memcpy` (`has_trivial_type_ops<T>`, also reused by `vector_base.hpp` as
+`memcpy`, and all zero bytes by default, so without default member
+initializers (`has_trivial_type_ops<T>`, also reused by `vector_base.hpp` as
 `has_trivial_vector_ops<T>`, since a *range* of such `T` qualifies for the
 whole-range fast path under the same condition), a `std::pair<T1, T2>`
 partial specialization sharing that table when both members independently

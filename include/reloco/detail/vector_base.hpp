@@ -278,7 +278,7 @@ template <typename T, typename = void> struct clone_range_resolver {
 
 template <typename T> struct copy_construct_range_resolver {
   static constexpr auto get() noexcept {
-    if constexpr (std::is_trivially_copyable_v<T> && std::is_trivially_default_constructible_v<T>) {
+    if constexpr (std::is_trivially_copyable_v<T> && is_zero_by_default<T>) {
       return &trivial_operator_ref::copy_construct_range;
     } else {
       return [](const type_metadata &type, allocator_ref alloc, void *data, std::size_t from, std::size_t to,
@@ -1091,9 +1091,9 @@ public:
    * default-constructible; use `try_resize(count, value)` to fill new
    * elements with a copy of @p value instead.
    *
-   * When `T` is trivially default-constructible, the newly added range is
-   * bulk zero-filled with a single `std::memset` rather than looping a
-   * placement-new per element.
+   * When `T` is trivially default-constructible (so without default member
+   * initializers), the newly added range is bulk zero-filled with a single
+   * `std::memset` rather than looping a placement-new per element.
    */
   [[nodiscard]] result<void> try_resize(size_type count) & noexcept {
     static_assert(std::is_default_constructible_v<T>,

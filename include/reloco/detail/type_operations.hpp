@@ -40,7 +40,7 @@
  * for the common case: `get_type_operations_for<T>()` returns the single
  * shared `operations_for_trivial_element` table (rather than
  * instantiating a fresh `type_operations_for<T>`) whenever `T` is
- * trivially destructible/relocatable/copyable enough, and a
+ * trivially destructible/relocatable/copyable and all zeros by default, and a
  * `std::pair<T1, T2>` partial specialization extends that sharing to pairs
  * of independently-trivial types.
  */
@@ -137,6 +137,15 @@ inline constexpr type_operations operations_for_trivial_element = {
 };
 
 /**
+ * @brief `true` when a value-initialized `T` is all zero bytes, so that `memset` can make one. Not for types with
+ * default member initializers or a constructor of their own, nor for pointers to data members, whose null is not zero
+ * in the usual ABIs.
+ */
+template <typename T>
+constexpr inline bool is_zero_by_default =
+    std::is_trivially_default_constructible_v<T> && !std::is_member_object_pointer_v<std::remove_all_extents_t<T>>;
+
+/**
  * @brief `true` when `T` qualifies for the single shared
  * `operations_for_trivial_element` table instead of a per-`T`
  * `type_operations_for<T>` instantiation. Also reused by `vector_base.hpp`
@@ -144,8 +153,8 @@ inline constexpr type_operations operations_for_trivial_element = {
  * range `memcpy`/`memset` fast path under exactly the same condition.
  */
 template <typename T>
-constexpr inline bool has_trivial_type_ops =
-    std::is_trivially_destructible_v<T> && is_trivially_relocatable_v<T> && std::is_trivially_copyable_v<T>;
+constexpr inline bool has_trivial_type_ops = std::is_trivially_destructible_v<T> && is_trivially_relocatable_v<T> &&
+                                             std::is_trivially_copyable_v<T> && is_zero_by_default<T>;
 
 template <typename T, typename = void> struct destroy_one_resolver {
   static constexpr auto get() noexcept {
@@ -182,7 +191,7 @@ template <typename T, typename = void> struct clone_one_resolver {
 
 template <typename T> struct copy_construct_one_resolver {
   static constexpr auto get() noexcept {
-    if constexpr (std::is_trivially_copyable_v<T> && std::is_trivially_default_constructible_v<T>) {
+    if constexpr (std::is_trivially_copyable_v<T> && is_zero_by_default<T>) {
       return &trivial_type_operations::copy_construct_one;
     } else {
       return
