@@ -238,6 +238,12 @@ private:
     struct termios mode = {};
     RELOCO_UNSAFE("tcgetattr fills mode") {
       if (const auto r = detail::check(::tcgetattr(borrow().as_raw(), &mode)); !r) {
+#if defined(__APPLE__)
+        // What macOS says for devices of other kinds, such as /dev/null; for a port that is gone it is ENXIO.
+        if (r.error() == error::no_such_device) {
+          return reloco::unexpected(error::not_a_tty);
+        }
+#endif
         return reloco::unexpected(r.error());
       }
     }

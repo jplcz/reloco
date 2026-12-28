@@ -148,6 +148,10 @@ TEST(SerialPort, AnySpeed) {
 #endif
 
 TEST(SerialPort, BelongsToOne) {
+#if defined(__APPLE__)
+  // Its pseudo-terminals refuse only the superuser (ptsd_open in xnu's tty_dev.c); serial ports refuse all others.
+  GTEST_SKIP() << "needs a serial port";
+#endif
   MAKE_CABLE(c);
   if (::geteuid() == 0) {
     GTEST_SKIP() << "the superuser may open it";
