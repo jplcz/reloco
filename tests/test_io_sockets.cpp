@@ -327,6 +327,26 @@ TEST_F(IoSocketsTest, ConnectorDoesNotWaitForASilentAddress) {
   ASSERT_TRUE(r.run());
 }
 
+TEST_F(IoSocketsTest, ConnectorTellsTheErrorOfTheLastAddress) {
+  reloco::optional<silent_server> mute;
+  if (!mute.emplace().silent()) {
+    GTEST_SKIP() << "this system answers although the queue is full";
+  }
+  const socket_address nobody(net::ipv4_address(255, 255, 255, 255), 80); // no TCP to all
+  const error unreachable = error_of(net::tcp_stream::connect(nobody));
+  ASSERT_NE(unreachable, error{});
+  ASSERT_NE(unreachable, error::connection_refused);
+  const test_cell<error> e{};
+  io::tcp_connector<reactor> connector(r);
+  connector.start(list(mute->address(), nobody), [&e](result<net::tcp_stream> s) noexcept { *e = error_of(s); });
+  // The second address has failed by now; the first refuses when it is asked again.
+  ASSERT_TRUE(r.run_for(reloco::duration::from_millis(400)));
+  ASSERT_TRUE(connector.busy());
+  mute.reset();
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(*e, unreachable);
+}
+
 #endif // RELOCO_IO_HAS_POSIX: Windows refuses instead when the queue is full
 
 // The handler destroys its connector, while other threads run the reactor.

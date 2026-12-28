@@ -588,7 +588,7 @@ private:
  *
  * It tries the addresses in their order, but alternating between IPv6 and IPv4. The next one starts when the last one
  * has failed, or has not answered for a quarter of a second, with at most four at a time. The first connection wins and
- * the others are closed. If none succeeds the handler gets the last error.
+ * the others are closed. If none succeeds the handler gets the error of the last address, whichever failed last.
  */
 template <typename Reactor> class tcp_connector {
 public:
@@ -686,6 +686,7 @@ private:
       over_ = false;
       due_ = true;
       next_ = 0;
+      failed_ = 0;
       last_ = error::invalid_argument;
     }
     if (!active_) {
@@ -718,15 +719,16 @@ private:
       for (auto &a : attempts_) {
         if (!a.busy()) { // fewer than max_attempts were running
           a.start(
-              detail::fd::tcp_connect_op(to), [self](result<stream> s) noexcept { self->attempted(std::move(s)); },
-              nullptr);
+              detail::fd::tcp_connect_op(to),
+              [self, nth = next_](result<stream> s) noexcept { self->attempted(std::move(s), nth); }, nullptr);
           return;
         }
       }
     }
   }
 
-  void attempted(result<stream> &&s) noexcept {
+  /** @param nth its place among the addresses, from 1. */
+  void attempted(result<stream> &&s, std::size_t nth) noexcept {
     --running_;
     if (s) {
       if (!won_.has_value()) { // a second one that came at the same moment is closed here
@@ -734,7 +736,10 @@ private:
         give_up();
       }
     } else if (!over_) {
-      last_ = s.error();
+      if (nth > failed_) { // an earlier address may take longer to fail
+        failed_ = nth;
+        last_ = s.error();
+      }
       due_ = true; // do not wait for the timer
     }
     step();
@@ -769,6 +774,7 @@ private:
   addresses to_{};
   std::size_t next_{0};
   std::size_t running_{0};
+  std::size_t failed_{0}; // the last address that failed, from 1: last_ is its error
   optional<stream> won_{};
   error last_{};
   bool active_{false};

@@ -21,6 +21,7 @@
   member initializers, instead of their default values.
 - Coroutines crashed now and then when built with MSVC, whose frames need 16-byte alignment and got 8. The same for the
   `operator new` of `malloc_allocator_libc.cpp`.
+- `tcp_connector`, and with it `connect_host`, reports the error of the last address, not of the attempt that ended last.
 
 ## v0.12.0
 
