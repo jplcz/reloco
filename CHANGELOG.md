@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `dfu.hpp`: new firmware over USB (DFU 1.1), and DFU files.
+
 ### Fixed
 
 - `try_resize(count)` and `try_allocate_sized` of vectors gave zeros to elements of a trivially copyable type with default

@@ -46,6 +46,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_merkle_tree` | `merkle_tree.hpp` | With changes in the image or the tree, each read gives the original or `security_violation` |
 | `fuzz_database` | `database.hpp` | After a loss of power the state is that after some transaction, not older than the last durable one; damaged pages with correct CRCs give only errors or wrong values |
 | `fuzz_flash_log` | `flash_log.hpp` | After a loss of power at any step the newest records are there, in order; no unit is programmed twice between erases |
+| `fuzz_dfu` | `dfu.hpp` | Whatever the host asks for, the target gets a download in order and without gaps, and `finish` once |
 | `fuzz_password` | `password.hpp` | A stored password from anywhere is refused, or takes no more work than the limits allow |
 | `fuzz_delta` | `delta.hpp` | A patch never writes more than the size that it names; the patch between two versions gives the second one, in any pieces, also from the middle on |
 | `fuzz_sntp` | `sntp.hpp` | Only documented errors; the time is off by at most half of the way there and back; the clock goes on from it exactly |

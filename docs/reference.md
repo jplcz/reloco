@@ -136,6 +136,7 @@ where, not a tutorial.
 | `merkle_tree.hpp` | `merkle_shape`, `merkle_writer`, `merkle_reader` | A tree of hashes over a large image, so that each block is checked when it is read; the format is that of Linux dm-verity |
 | `ihex.hpp`, `srecord.hpp` | `ihex_reader`, `ihex_writer`, `srecord_reader`, `srecord_writer` | Firmware images as text: Intel HEX and Motorola S-records, read and written piece by piece |
 | `uf2.hpp` | `uf2_receiver`, `read_uf2`, `write_uf2` | UF2, the files for a bootloader that looks like a USB drive |
+| `dfu.hpp` | `dfu_device<Target>`, `dfu_runtime`, `read_dfu_file`, `make_dfu_suffix` | New firmware over USB (DFU 1.1), without a USB stack, and DFU files |
 | `flash_settings.hpp` | `save_setting`, `load_setting`, `for_each_setting` | Typed settings in a `flash_store` |
 | `flash_log.hpp` | `flash_log<Flash>`, `flash_log_position` | A log in flash memory: numbered records that survive a loss of power, the newest in place of the oldest when it is full |
 | `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |
@@ -4886,6 +4887,13 @@ The formats find typing errors, not forgery: check the image, for example with `
 `firmware_slots<Flash, Verifier>` keeps two signed images in flash. A download can go on after a loss of power (`missing`);
 the boot loader's `choose` takes the newest good one, gives it a limited number of tries, and goes back to the other unless
 the program says `confirm`.
+## `dfu.hpp`
+
+`include/reloco/dfu.hpp`
+
+`dfu_device(target)` answers the requests of USB DFU through `control(request, value, data)`; the target gets the firmware
+piece by piece with `write` and then `finish`, where it should check a signature. structo has it as a USB gadget function.
+
 
 ## `flash_settings.hpp`
 
