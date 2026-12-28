@@ -450,8 +450,11 @@ protected:
   }
   /** @brief Nothing of *this is touched after the handler is called. */
   void end_void(const result<http_progress> &r) noexcept {
+    end_void_with(r ? optional<error>() : optional<error>(r.error()));
+  }
+  void end_void_with(optional<error> failed) noexcept {
     void_handler handler = std::exchange(on_void_, void_handler{});
-    handler(r ? result<void>() : result<void>(reloco::unexpected(r.error())));
+    handler(failed ? result<void>(reloco::unexpected(*failed)) : result<void>());
   }
 
   /** @brief Reads the next piece, after the `100 Continue` that the peer waits for. */
@@ -476,35 +479,38 @@ protected:
       }
     }
   }
-  void got_part(result<http_progress> r) noexcept {
-    if (r && r->has_value()) {
+  void got_part(const result<http_progress> &r) noexcept {
+    optional<error> failed;
+    if (!r) {
+      failed = r.error();
+    } else if (r->has_value()) {
       received_ += (*r)->size();
       if (received_ > max_body_) {
-        r = reloco::unexpected(error::message_too_large);
+        failed = error::message_too_large;
       } else if (into_) {
         RELOCO_UNSAFE("into_ is not null (checked above) and is the vector start_read_all() captured") {
           if (auto added = into_->try_append(**r); !added) {
-            r = reloco::unexpected(added.error());
+            failed = added.error();
           }
         }
-        if (r) {
+        if (!failed) {
           next_part();
           return;
         }
       }
     }
-    if (!r) {
-      failure_ = r.error();
+    if (failed) {
+      failure_ = *failed;
       broken_ = true; // the end of the body, and so the next message, cannot be found
     }
     if (into_) {
       into_ = nullptr;
-      end_void(r);
+      end_void_with(failed);
       return;
     }
     part_handler handler = std::exchange(on_part_, part_handler{});
-    if (!r) {
-      handler(reloco::unexpected(r.error()));
+    if (failed) {
+      handler(reloco::unexpected(*failed));
     } else {
       handler((*r).value_or(span<const std::byte>()));
     }
