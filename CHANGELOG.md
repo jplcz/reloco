@@ -42,6 +42,7 @@
 - `database.hpp`: a small database with transactions on a file or a block device (a B-tree with a write-ahead log).
 - `merkle_tree.hpp`: checking parts of a large image without reading all of it, in the format of dm-verity.
 - `io/mdns.hpp` and `net/mdns.hpp`: names and services on the local network without a server (mDNS, DNS-SD).
+- `cron.hpp`: schedules as in a crontab, and timers for them that cope with a clock that is set.
 - `suit.hpp`: signed manifests for updates (IETF SUIT), which say what image is for which device.
 - `cose.hpp` and `cwt.hpp`: signed, authenticated and encrypted messages and tokens in CBOR; `cbor_item.hpp` under them.
 - `big_uint.hpp`: exact arithmetic with integers of any size, and modulo an odd number.

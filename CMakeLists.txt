@@ -676,6 +676,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_big_uint.cpp
         tests/test_cose.cpp
         tests/test_suit.cpp
+        tests/test_cron.cpp
         tests/test_mdns.cpp
         tests/test_merkle_tree.cpp
         tests/test_database.cpp

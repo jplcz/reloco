@@ -237,6 +237,7 @@ where, not a tutorial.
 | `poll_task.hpp` | `poll_task<T>` | C++20 adapter that drives a `task<T>` through `poll(context&)` |
 | `executor.hpp` | `static_executor<N>` | C++20 fixed-capacity task executor: `try_spawn`, `run_until_idle`, `block_on` (see [executor.md](executor.md)) |
 | `timer_queue.hpp` | `timer_queue<N>`, `sleep_until` | Fixed-capacity deadline table that wakes sleeping tasks as the clock advances |
+| `cron.hpp` | `cron_schedule`, `cron_timer`, `calendar_clock` | Work at times of the calendar, written as in a crontab |
 | `io/reactor.hpp` | `io::basic_reactor<Platform, Threading>`, `watch`, `timer`, `completion`, `strand`, `cancel_signal`, `cancel_slot`, `timeout_signal`, `work_guard` | Readiness reactor for user space and kernels: callbacks on fd/wait-object readiness, timers and posted work; `single_threaded` or `multi_threaded` (see [io-reactor.md](io-reactor.md)) |
 | `io/events.hpp` | `io::io_events`, `io::interest`, `io::trigger` | Readiness bits (readable, writable, priority, error, hangup) and level/edge/oneshot triggering |
 | `io/platform.hpp` | `io::reactor`, `RELOCO_IO_PLATFORM`, `RELOCO_IO_BACKEND_*` | The default platform for this build (epoll, kqueue, poll, select, `io_uring` or IOCP) and `io::reactor` on it |
@@ -4560,6 +4561,18 @@ Parsing is strict (RFC 3986) and normalizes nothing.
   and so on. `now()` is not available in a kernel.
 - **`parse_rfc3339`, `to_rfc3339`:** `2026-12-26T17:21:14Z`. **`parse_http_date`, `to_http_date`:** the dates of HTTP
   headers.
+
+## `cron.hpp`
+
+`include/reloco/cron.hpp`
+
+- **`cron_schedule::parse("30 2 * * mon-fri")`:** a schedule as in a crontab, with a field for seconds before it if you
+  need one. `next_after(time)` finds the next time, and `matches(time)` tells whether one is now.
+- **`cron_timer(schedule, now)`:** `wait(now)` says how long to sleep, and `take(now)` whether the work is due. Missed work
+  is done once, and a clock that is set does not make it run again and again.
+- **`calendar_clock(ticks_per_second)`:** the time of the calendar from the ticks of a `timer_queue`.
+
+Times are in UTC or at a fixed offset from it. The clocks of summer are up to you: `set_utc_offset`.
 
 ## `command_options.hpp`
 
