@@ -4,28 +4,18 @@
 
 name: CodeQL
 
+# The analysis takes most of an hour, so it is only for the pull requests of
+# releases (those of version-bump.yml), and for whoever starts it by hand.
 on:
-  push:
-    branches:
-      - master
   pull_request:
     branches:
       - master
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - ready_for_review
-      - converted_to_draft
-  schedule:
-    - cron: "27 3 * * 1"
   workflow_dispatch:
 
 permissions:
   actions: read
   contents: read
   packages: read
-  pull-requests: read
   security-events: write
 
 concurrency:
@@ -33,41 +23,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  changes:
-    name: Detect analysis changes
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    outputs:
-      build: ${{ steps.filter.outputs.build }}
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Classify changed files
-        id: filter
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            build:
-              - ".github/workflows/codeql.yml"
-              - "CMakeLists.txt"
-              - "cmake/**"
-              - "include/**"
-              - "tests/**"
-              - "reloco-tidy/**"
-              - "scripts/run-native-ci.sh"
-
   analyze:
-    needs: changes
     if: >-
-      (github.event_name == 'schedule' ||
-       github.event_name == 'workflow_dispatch' ||
-       needs.changes.outputs.build == 'true') &&
-      (github.event_name != 'pull_request' ||
-       github.event.pull_request.draft == false)
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.head_ref, 'version-bump/')
     name: Analyze C++
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v7
