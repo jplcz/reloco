@@ -17,6 +17,8 @@
 
 - `try_resize(count)` and `try_allocate_sized` of vectors gave zeros to elements of a trivially copyable type with default
   member initializers, instead of their default values.
+- Coroutines crashed now and then when built with MSVC, whose frames need 16-byte alignment and got 8. The same for the
+  `operator new` of `malloc_allocator_libc.cpp`.
 
 ## v0.12.0
 

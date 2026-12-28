@@ -4,6 +4,7 @@
 
 #include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
+#include <reloco/array.hpp>
 #include <reloco/cell.hpp>
 #include <reloco/coroutine.hpp>
 #include <reloco/executor.hpp>
@@ -11,6 +12,9 @@
 #include <reloco/timer_queue.hpp>
 
 #include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
 
 #if RELOCO_HAS_COROUTINES
 
@@ -45,6 +49,21 @@ struct destructor_probe {
     RELOCO_UNSAFE("test code: pointers point at live objects the test made") { ++*counter; }
   }
 };
+
+/** Keeps the address of the frame that awaits it, and leaves it suspended. */
+struct tell_frame {
+  const reloco::cell<std::uintptr_t> &to;
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(std::coroutine_handle<> h) const noexcept {
+    RELOCO_UNSAFE("only a number is made of the address") { to.set(reinterpret_cast<std::uintptr_t>(h.address())); }
+  }
+  void await_resume() const noexcept {}
+};
+template <std::size_t Size> task<void> with_room(const reloco::cell<std::uintptr_t> &to) {
+  const reloco::array<char, Size> room{};
+  co_await tell_frame{to};
+  co_await (room[0] == 0 ? result<void>() : result<void>(unexpected(error::invalid_state)));
+}
 
 task<int> answer() { co_return 42; }
 task<void> nothing() { co_return; }
@@ -114,6 +133,25 @@ struct object {
 };
 
 class CoroutineTest : public ::testing::Test {};
+
+// Compilers use instructions that need the alignment of operator new; MSVC's max_align_t has less.
+TEST_F(CoroutineTest, FramesAreAligned) {
+  const reloco::cell<std::uintptr_t> at{0};
+  std::vector<task<void>> alive; // so that every frame is somewhere else
+  auto check = [&](task<void> t) {
+    at.set(0);
+    t.resume();
+    EXPECT_NE(at.get(), 0U);
+    EXPECT_EQ(at.get() % __STDCPP_DEFAULT_NEW_ALIGNMENT__, 0U);
+    alive.push_back(std::move(t));
+  };
+  for (int i = 0; i < 32; ++i) {
+    check(with_room<8>(at));
+    check(with_room<24>(at));
+    check(with_room<104>(at));
+    check(with_room<1000>(at));
+  }
+}
 
 TEST_F(CoroutineTest, LazyUntilResumed) {
   int ran = 0;

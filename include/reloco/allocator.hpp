@@ -46,6 +46,18 @@
 
 namespace reloco {
 
+namespace detail {
+/** @brief The alignment compilers rely on in what a plain `operator new` returns, and so in coroutine frames. MSVC's
+ * `max_align_t` has less: 8 for x64, where this is 16. */
+#if defined(__STDCPP_DEFAULT_NEW_ALIGNMENT__)
+inline constexpr std::size_t new_alignment = __STDCPP_DEFAULT_NEW_ALIGNMENT__ > alignof(std::max_align_t)
+                                                 ? __STDCPP_DEFAULT_NEW_ALIGNMENT__
+                                                 : alignof(std::max_align_t);
+#else
+inline constexpr std::size_t new_alignment = alignof(std::max_align_t);
+#endif
+} // namespace detail
+
 /**
  * @brief Represents a raw memory block with its pointer and actual allocated size.
  *

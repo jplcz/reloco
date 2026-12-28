@@ -248,7 +248,7 @@ namespace {
 
 } // namespace
 
-// -- Non-aligned (alignof(std::max_align_t)) --------------------------------
+// -- Non-aligned (__STDCPP_DEFAULT_NEW_ALIGNMENT__) --------------------------
 
 // Not `noexcept`: the standard declares these two (and their aligned
 // counterparts below) without `noexcept` in <new>, and a replacement must
@@ -258,16 +258,16 @@ namespace {
 // instead, per this file's header comment), which is all that matters for
 // a no-exceptions build: nothing here relies on the *type system* seeing
 // them as noexcept, only on them never actually throwing.
-void *operator new(std::size_t size) { return new_impl(size, alignof(std::max_align_t)); }
+void *operator new(std::size_t size) { return new_impl(size, reloco::detail::new_alignment); }
 
-void *operator new[](std::size_t size) { return new_impl(size, alignof(std::max_align_t)); }
+void *operator new[](std::size_t size) { return new_impl(size, reloco::detail::new_alignment); }
 
 void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
-  return new_impl_nothrow(size, alignof(std::max_align_t));
+  return new_impl_nothrow(size, reloco::detail::new_alignment);
 }
 
 void *operator new[](std::size_t size, const std::nothrow_t &) noexcept {
-  return new_impl_nothrow(size, alignof(std::max_align_t));
+  return new_impl_nothrow(size, reloco::detail::new_alignment);
 }
 
 void operator delete(void *ptr) noexcept { heap().free(ptr); }

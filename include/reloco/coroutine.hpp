@@ -88,7 +88,7 @@ public:
   RELOCO_CORO_NOINLINE static void *operator new(std::size_t size) noexcept {
     RELOCO_UNSAFE("the default allocator is a process-wide Sync context; the frame is released through the sized "
                   "operator delete below") {
-      auto block = default_allocator().allocate(size, alignof(std::max_align_t));
+      auto block = default_allocator().allocate(size, new_alignment);
       return block ? block.value().ptr : nullptr;
     }
   }
