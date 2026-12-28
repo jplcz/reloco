@@ -37,6 +37,7 @@
 #include <reloco/call_location.hpp>
 #include <reloco/cancellation.hpp>
 #include <reloco/cbor.hpp>
+#include <reloco/cbor_item.hpp>
 #include <reloco/channel.hpp>
 #include <reloco/checked.hpp>
 #include <reloco/checked_value.hpp>
@@ -296,7 +297,9 @@
 #include <reloco/control_flow.hpp>
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
+#include <reloco/cose.hpp>
 #include <reloco/cow.hpp>
+#include <reloco/cwt.hpp>
 #include <reloco/deferred_allocator.hpp>
 #include <reloco/error_context.hpp>
 #include <reloco/error_errno.hpp>

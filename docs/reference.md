@@ -174,6 +174,9 @@ where, not a tutorial.
 | `digest.hpp` | `sha256`, `sha1`, `hmac_sha256`, `hmac_sha1` and their hashers, `crypto_library` | Digests and HMAC, by your crypto library (reloco's own code is not for security) |
 | `aead.hpp` | `aes_128_gcm`, `aes_256_gcm`, `chacha20_poly1305`, `nonce_sequence` | Encryption that notices changes, by your crypto library (reloco's own code is not for security) |
 | `hkdf.hpp` | `hkdf_sha256`, `hkdf_extract`, `hkdf_expand` | Keys from a shared secret (RFC 5869) |
+| `cose.hpp` | `cose_sign1`, `cose_verify1`, `cose_mac0`, `cose_verify_mac0`, `cose_encrypt0`, `cose_decrypt0`, `cose_message`, `cose_key` | Signed, authenticated and encrypted messages in CBOR (RFC 9052), by your crypto library (reloco's own code is not for security) |
+| `cwt.hpp` | `cwt_claims`, `write_cwt_claims` | Tokens in CBOR (RFC 8392): who somebody is and until when (reloco's own cryptography is not for security) |
+| `cbor_item.hpp` | `cbor_item_reader`, `cbor_item_writer`, `cbor_find` | CBOR in memory, item by item, with hardly any state: for formats built on it; for documents see `cbor.hpp` |
 | `random.hpp` | `splitmix64`, `xoshiro256ss`, `pcg32`, `next_u64`, `uniform_below`, `uniform_in`, `uniform_unit`, `bernoulli`, `shuffle` | Small deterministic non-cryptographic generators (UniformRandomBitGenerator-compatible) and unbiased range helpers |
 | `siphash.hpp` | `siphash13_hasher`, `siphash24_hasher`, `basic_siphash_hasher<C, D>`, `siphash_key` | Keyed SipHash hashers for hash tables fed untrusted keys (HashDoS resistance) |
 | `xxhash.hpp` | `xxh64_hasher`, `xxh64(bytes, seed)` | XXH64, bit-identical to the reference xxHash; fast on long inputs |
