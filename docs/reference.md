@@ -135,6 +135,7 @@ where, not a tutorial.
 | `delta.hpp` | `make_delta`, `delta_patcher`, `delta_memory` | Sends only what changed between two versions of an image, and applies it in a fixed amount of memory, also after an interruption |
 | `flash_settings.hpp` | `save_setting`, `load_setting`, `for_each_setting` | Typed settings in a `flash_store` |
 | `flash_log.hpp` | `flash_log<Flash>`, `flash_log_position` | A log in flash memory: numbered records that survive a loss of power, the newest in place of the oldest when it is full |
+| `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |
 | `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
 | `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for floating and fixed point |
 | `matrix.hpp` | `matrix<T, R, C>`, `column<T, N>`, `solve`, `inverse` | Small matrices of a fixed size, for floating and fixed point |
