@@ -4,6 +4,7 @@
 
 ### Added
 
+- `flash_files.hpp`: a small file system in flash memory that survives a loss of power, with wear levelling.
 - `dfu.hpp`: new firmware over USB (DFU 1.1), and DFU files.
 - `heatshrink.hpp`: compression that needs little memory to unpack, in the format of the heatshrink library.
 

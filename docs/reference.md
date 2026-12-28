@@ -140,6 +140,7 @@ where, not a tutorial.
 | `dfu.hpp` | `dfu_device<Target>`, `dfu_runtime`, `read_dfu_file`, `make_dfu_suffix` | New firmware over USB (DFU 1.1), without a USB stack, and DFU files |
 | `flash_settings.hpp` | `save_setting`, `load_setting`, `for_each_setting` | Typed settings in a `flash_store` |
 | `flash_log.hpp` | `flash_log<Flash>`, `flash_log_position` | A log in flash memory: numbered records that survive a loss of power, the newest in place of the oldest when it is full |
+| `flash_files.hpp` | `flash_files<Flash>`, `flash_file` | A small file system in flash memory that survives a loss of power and wears all sectors alike |
 | `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |
 | `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
 | `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for floating and fixed point |
@@ -4896,6 +4897,21 @@ The formats find typing errors, not forgery: check the image, for example with `
 `firmware_slots<Flash, Verifier>` keeps two signed images in flash. A download can go on after a loss of power (`missing`);
 the boot loader's `choose` takes the newest good one, gives it a limited number of tries, and goes back to the other unless
 the program says `confirm`.
+## `flash_files.hpp`
+
+`include/reloco/flash_files.hpp`
+
+```cpp
+auto fs = reloco::flash_files<my_flash>::open(my_flash(...), slots.as_span(), extents.as_span());
+auto f = fs->create("config.new");
+(void)fs->append(*f, text);
+(void)fs->rename(*f, "config");                          // replaces the old one in one step
+```
+
+Files with names, written at their end and read anywhere, with the driver of `flash_store.hpp`. What was done is there
+after a loss of power, and all sectors wear alike. It needs a slot for each file and an extent for each piece of one; small
+pieces are joined when they move. No directories.
+
 ## `dfu.hpp`
 
 `include/reloco/dfu.hpp`

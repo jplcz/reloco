@@ -46,6 +46,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_merkle_tree` | `merkle_tree.hpp` | With changes in the image or the tree, each read gives the original or `security_violation` |
 | `fuzz_database` | `database.hpp` | After a loss of power the state is that after some transaction, not older than the last durable one; damaged pages with correct CRCs give only errors or wrong values |
 | `fuzz_flash_log` | `flash_log.hpp` | After a loss of power at any step the newest records are there, in order; no unit is programmed twice between erases |
+| `fuzz_flash_files` | `flash_files.hpp` | After a loss of power at any step the files are those of a model, but that the last operation may or may not have happened; removing a file always works |
 | `fuzz_heatshrink` | `heatshrink.hpp` | What was compressed comes back; anything can be unpacked without harm, the same in any pieces |
 | `fuzz_dfu` | `dfu.hpp` | Whatever the host asks for, the target gets a download in order and without gaps, and `finish` once |
 | `fuzz_password` | `password.hpp` | A stored password from anywhere is refused, or takes no more work than the limits allow |
