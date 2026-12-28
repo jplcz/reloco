@@ -4276,6 +4276,29 @@ Hands out the integers below a limit, from a bitmap that is inside (`inline_id_a
 
 All operations are `const` and lock-free, so threads and interrupt handlers can share it.
 
+## `interval_map<Key, T>` / `inline_interval_map<Key, T, N>`
+
+`include/reloco/interval_map.hpp`
+
+Values for ranges of keys, such as addresses. Both ends belong to a range (`range_inclusive`), and ranges do not
+overlap. The entries are sorted in one block of memory: `find` is a binary search.
+
+- **`try_assign(keys, value)`:** also over what is there, which is cut. **`try_insert`:** only where nothing is.
+  **`try_erase`:** cuts out a range. All fail before anything is changed.
+- **`find(key)`, `overlapping(keys)`, `covers(keys)`:** the entry at a key, those in a range, and whether there is one
+  everywhere in it.
+- **`find_gap`:** a free range of some size and alignment.
+
+Neighbours with the same value become one entry, if values can be compared.
+
+## `prefix_table<Address, T>` / `inline_prefix_table<Address, T, N>`
+
+`include/reloco/prefix_table.hpp`
+
+Values for prefixes of IPv4 or IPv6 addresses, integers or byte arrays. `find(address)` gives the longest prefix that
+fits, with its length and value; `for_each_match` all that fit, the shortest first. An address with bits beyond its prefix
+is `invalid_argument`; `prefix_of(address, length)` clears them.
+
 ## `radix_map<T>`
 
 `include/reloco/radix_map.hpp`

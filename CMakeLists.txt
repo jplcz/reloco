@@ -655,6 +655,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_aead.cpp
         tests/test_serial_link.cpp
         tests/test_serial_port.cpp
+        tests/test_interval_map.cpp
+        tests/test_prefix_table.cpp
         tests/test_mqtt.cpp
         tests/test_signature.cpp
         tests/test_firmware_update.cpp

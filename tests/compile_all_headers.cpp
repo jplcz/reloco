@@ -111,6 +111,7 @@
 #include <reloco/inplace_function.hpp>
 #include <reloco/instant.hpp>
 #include <reloco/int_ops.hpp>
+#include <reloco/interval_map.hpp>
 #include <reloco/intrusive_c_list.hpp>
 #include <reloco/intrusive_c_list_head.hpp>
 #include <reloco/intrusive_c_slist.hpp>
@@ -212,6 +213,7 @@
 #include <reloco/poll_task.hpp>
 #include <reloco/pool_allocator.hpp>
 #include <reloco/posix/serial_port.hpp>
+#include <reloco/prefix_table.hpp>
 #include <reloco/protobuf.hpp>
 #include <reloco/radix_map.hpp>
 #include <reloco/reed_solomon.hpp>

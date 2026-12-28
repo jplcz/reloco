@@ -47,6 +47,7 @@
 - `cose.hpp` and `cwt.hpp`: signed, authenticated and encrypted messages and tokens in CBOR; `cbor_item.hpp` under them.
 - `big_uint.hpp`: exact arithmetic with integers of any size, and modulo an odd number.
 - `io/serial_port.hpp`: serial ports as streams, on Linux, macOS, the BSDs and Windows.
+- `interval_map.hpp`: values for ranges of keys; `prefix_table.hpp`: the longest prefix that fits an address.
 - An `expected` can be assigned an `unexpected` even if its value cannot be assigned.
 - WebSocket compression (`permessage-deflate`), if both sides agree to it; `deflate_message` and `inflate_message`.
 
