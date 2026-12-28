@@ -294,8 +294,10 @@ TEST(MerkleTreeTest, Errors) {
     EXPECT_FALSE(shape.is_valid());
     port image_port(image);
     port tree_port(tree);
-    merkle_reader reader(shape, *root, room(memory), image_port, tree_port);
-    EXPECT_EQ(reader.read(0, out.as_span()).error(), error::invalid_argument);
+    {
+      merkle_reader reader(shape, *root, room(memory), image_port, tree_port);
+      EXPECT_EQ(reader.read(0, out.as_span()).error(), error::invalid_argument);
+    }
     port to(tree);
     merkle_writer<port> writer(shape, room(memory), to);
     writer.update(out.as_span());

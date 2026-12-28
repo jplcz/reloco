@@ -141,7 +141,14 @@ template <typename Device> class RELOCO_POINTER database {
   using page = detail::db_page;
   using kind = detail::db_page_kind;
 
+  /** @brief A database that is not in use yet. */
+  struct making {
+    Device device;
+  };
+
 public:
+  /** @brief For `create` and `open`, which alone can name what it takes. */
+  explicit database(making &&m) noexcept : device_(std::move(m.device)) {}
   /**
    * @brief Changes that are made together. They are undone if it is destroyed before `commit`.
    *
@@ -200,28 +207,26 @@ public:
    * `capacity_exceeded` if there is too little @p memory, `no_space` if the device is too small. */
   [[nodiscard]] static result<database> create(Device device, const database_shape &shape,
                                                span<std::byte> memory RELOCO_LIFETIMEBOUND) noexcept {
-    database out(std::move(device));
-    if (auto r = out.use(shape, memory); !r) {
-      return reloco::unexpected(r.error());
+    result<database> out(making{std::move(device)}); // made where the caller wants it, as it is not small
+    auto done = out->use(shape, memory);
+    if (done) {
+      done = out->make_empty();
     }
-    if (auto r = out.make_empty(); !r) {
-      return reloco::unexpected(r.error());
+    if (!done) {
+      out = reloco::unexpected(done.error());
     }
     return out;
   }
   /** @brief Finds the last whole transaction. Reads only. `not_found` if there is no database, `capacity_exceeded` if
    * there is too little @p memory, `bad_message` if it is damaged. */
   [[nodiscard]] static result<database> open(Device device, span<std::byte> memory RELOCO_LIFETIMEBOUND) noexcept {
-    database out(std::move(device));
-    const auto shape = out.read_shape(memory);
-    if (!shape) {
-      return reloco::unexpected(shape.error());
+    result<database> out(making{std::move(device)}); // made where the caller wants it, as it is not small
+    auto done = out->use_found(memory);
+    if (done) {
+      done = out->recover();
     }
-    if (auto r = out.use(*shape, memory); !r) {
-      return reloco::unexpected(r.error());
-    }
-    if (auto r = out.recover(); !r) {
-      return reloco::unexpected(r.error());
+    if (!done) {
+      out = reloco::unexpected(done.error());
     }
     return out;
   }
@@ -410,7 +415,6 @@ private:
     std::uint64_t clock_{0};
   };
 
-  explicit database(Device device) noexcept : device_(std::move(device)) {}
 
   // ---- the device ----
 
@@ -445,6 +449,14 @@ private:
     return {};
   }
 
+  [[nodiscard]] RELOCO_NOINLINE result<void>
+  use_found(span<std::byte> memory RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    const auto shape = read_shape(memory);
+    if (!shape) {
+      return reloco::unexpected(shape.error());
+    }
+    return use(*shape, memory);
+  }
   [[nodiscard]] RELOCO_NOINLINE result<database_shape> read_shape(span<std::byte> memory) noexcept {
     if (memory.size() < 512) {
       return reloco::unexpected(error::capacity_exceeded);
@@ -993,15 +1005,18 @@ private:
     if (!right) {
       return reloco::unexpected(right.error());
     }
+    return halve(parent, i, left, *right);
+  }
+  [[nodiscard]] RELOCO_NOINLINE result<void> halve(std::uint32_t parent, std::size_t i, std::uint32_t left,
+                                                   std::uint32_t right) noexcept {
     const auto up = load(parent);
     const auto from = load(left);
-    const auto to = load(*right);
+    const auto to = load(right);
     if (!up || !from || !to) {
       return reloco::unexpected(!up ? up.error() : !from ? from.error() : to.error());
     }
     scratch_.copy_from(cache_.page(*from));
     const page whole(scratch_);
-    const bool leaf = whole.is(kind::leaf);
     if (whole.count() < 3) {
       return reloco::unexpected(error::bad_message); // it would not be full
     }
@@ -1009,19 +1024,25 @@ private:
     for (std::size_t bytes = 0; bytes < whole.used() / 2 && middle < whole.count() - 2; ++middle) {
       bytes += whole.cell(middle).size() + 2;
     }
-    page l(cache_.page(*from));
-    l.clear(leaf ? kind::leaf : kind::branch, leaf ? 0 : whole.value(middle));
-    l.append(whole, 0, middle);
-    page r(cache_.page(*to));
-    r.clear(leaf ? kind::leaf : kind::branch, whole.link());
-    r.append(whole, leaf ? middle : middle + 1, whole.count()); // the key in the middle of a branch goes up
+    share(whole, middle, *from, *to);
     page p(cache_.page(*up));
     p.insert(i, whole.key(middle), left, {});
-    p.set_child(i + 1, *right);
+    p.set_child(i + 1, right);
     cache_.set_changed(*from, true);
     cache_.set_changed(*to, true);
     cache_.set_changed(*up, true);
     return {};
+  }
+
+  /** @brief The page at @p from in the cache gets the first half of @p whole, the one at @p to the second. */
+  RELOCO_NOINLINE void share(const page &whole, std::size_t middle, std::size_t from, std::size_t to) noexcept {
+    const bool leaf = whole.is(kind::leaf);
+    page l(cache_.page(from));
+    l.clear(leaf ? kind::leaf : kind::branch, leaf ? 0 : whole.value(middle));
+    l.append(whole, 0, middle);
+    page r(cache_.page(to));
+    r.clear(leaf ? kind::leaf : kind::branch, whole.link());
+    r.append(whole, leaf ? middle : middle + 1, whole.count()); // the key in the middle of a branch goes up
   }
 
   /** @brief Removes a key; whether it was there. With @p join, pages that have little left are joined. */
@@ -1100,17 +1121,30 @@ private:
       return false;
     }
     i -= i == p.count() ? 1U : 0U;
-    const std::uint32_t left = p.child(i);
     const std::uint32_t right = p.child(i + 1);
-    const auto to = load(left);
+    const auto to = load(p.child(i));
     const auto from = load(right);
     if (!to || !from) {
       return reloco::unexpected(!to ? to.error() : from.error());
     }
-    page l(cache_.page(*to));
-    const page r(cache_.page(*from));
+    const auto done = merge(p, i, *to, *from);
+    if (!done || !*done) {
+      return done;
+    }
+    cache_.set_changed(*to, true);
+    cache_.set_changed(*up, true);
+    if (auto freed = release(right); !freed) {
+      return reloco::unexpected(freed.error());
+    }
+    return true;
+  }
+  /** @brief Joins the pages at @p to and @p from in the cache, children @p i and i + 1 of @p p; whether they fit. */
+  [[nodiscard]] RELOCO_NOINLINE result<bool> merge(page &p, std::size_t i, std::size_t to, std::size_t from) noexcept {
+    const std::uint32_t left = p.child(i);
+    page l(cache_.page(to));
+    const page r(cache_.page(from));
     const bool leaf = l.is(kind::leaf);
-    if (left == right || r.is(kind::leaf) != leaf || (!leaf && !(l.is(kind::branch) && r.is(kind::branch)))) {
+    if (left == p.child(i + 1) || r.is(kind::leaf) != leaf || (!leaf && !(l.is(kind::branch) && r.is(kind::branch)))) {
       return reloco::unexpected(error::bad_message);
     }
     if (l.room() < r.used() + (leaf ? 0 : 2 + page::cell_head + p.key(i).size())) {
@@ -1123,11 +1157,6 @@ private:
     l.append(r, 0, r.count());
     p.erase(i);
     p.set_child(i, left);
-    cache_.set_changed(*to, true);
-    cache_.set_changed(*up, true);
-    if (auto done = release(right); !done) {
-      return reloco::unexpected(done.error());
-    }
     return true;
   }
 

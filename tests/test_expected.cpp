@@ -5,8 +5,9 @@
 #include "test_cell.hpp"
 
 #include <gtest/gtest.h>
-#include <reloco/error.hpp>
 #include <reloco/array.hpp>
+#include <reloco/cell.hpp>
+#include <reloco/error.hpp>
 #include <reloco/expected.hpp>
 #include <reloco/optional.hpp>
 #include <reloco/span.hpp>
@@ -499,4 +500,32 @@ TEST(ExpectedRustTest, OkAndErr) {
   const reloco::result<int> copy = ref.copied();
   EXPECT_EQ(copy.value(), 3);
   EXPECT_FALSE(ref.err().has_value());
+}
+
+TEST(ExpectedTest, BecomesAnErrorInPlace) {
+  struct RELOCO_POINTER counted { // cannot be assigned, as it has a reference
+    explicit counted(const reloco::cell<int> &n RELOCO_LIFETIMEBOUND) noexcept : alive(n) {
+      alive.set(alive.get() + 1);
+    }
+    counted(counted &&o) noexcept : alive(o.alive) { alive.set(alive.get() + 1); }
+    counted &operator=(counted &&) = delete;
+    counted(const counted &) = delete;
+    counted &operator=(const counted &) = delete;
+    ~counted() { alive.set(alive.get() - 1); }
+    const reloco::cell<int> &alive;
+  };
+  const reloco::cell<int> alive(0);
+  {
+    reloco::result<counted> r{counted(alive)};
+    EXPECT_EQ(alive.get(), 1);
+    r = reloco::unexpected(reloco::error::not_found);
+    EXPECT_EQ(alive.get(), 0);
+    EXPECT_EQ(r.error(), reloco::error::not_found);
+    r = reloco::unexpected(reloco::error::bad_message);
+    EXPECT_EQ(r.error(), reloco::error::bad_message);
+  }
+  EXPECT_EQ(alive.get(), 0);
+  reloco::expected<std::string, std::string> text(std::string("a text too long to be kept in the string itself"));
+  text = reloco::unexpected(std::move(text).value()); // the error comes from the value it replaces
+  EXPECT_EQ(text.error(), "a text too long to be kept in the string itself");
 }

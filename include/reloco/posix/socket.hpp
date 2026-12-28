@@ -97,14 +97,14 @@ template <typename Value>
   return fd;
 }
 
-[[nodiscard]] inline result<owned_c_fd> make_socket(int family, int type) noexcept {
+[[nodiscard]] RELOCO_NOINLINE inline result<owned_c_fd> make_socket(int family, int type) noexcept {
 #if defined(SOCK_CLOEXEC)
   type |= SOCK_CLOEXEC;
 #endif
   RELOCO_UNSAFE("socket returns a new descriptor") { return prepare(adopt(::socket(family, type, 0))); }
 }
 
-[[nodiscard]] inline result<void> bind_to(c_fd fd, const raw_address &address) noexcept {
+[[nodiscard]] RELOCO_NOINLINE inline result<void> bind_to(c_fd fd, const raw_address &address) noexcept {
   return check(address.pass([&](const struct sockaddr *to, socklen_t length) noexcept {
     RELOCO_UNSAFE("to is an address of length bytes") { return ::bind(fd.as_raw(), to, length); }
   }));
@@ -190,7 +190,7 @@ template <typename Value>
   RELOCO_UNSAFE("accept returns a new descriptor") { return prepare(adopt(accepted)); }
 }
 
-[[nodiscard]] inline result<socket_address> local_address_of(c_fd fd) noexcept {
+[[nodiscard]] RELOCO_NOINLINE inline result<socket_address> local_address_of(c_fd fd) noexcept {
   raw_address address;
   const int r = address.receive([&](struct sockaddr *to, socklen_t *length) noexcept {
     RELOCO_UNSAFE("to has room for *length bytes") { return ::getsockname(fd.as_raw(), to, length); }
@@ -554,7 +554,7 @@ public:
   }
 
   /** @brief Sends @p bytes as one datagram; `error::message_too_large` if they do not fit. */
-  result<std::size_t> send_to(span<const std::byte> bytes, const socket_address &to) const noexcept {
+  RELOCO_NOINLINE result<std::size_t> send_to(span<const std::byte> bytes, const socket_address &to) const noexcept {
     const detail::raw_address raw(to);
     return detail::byte_count(detail::retry([&]() noexcept {
       return raw.pass([&](const struct sockaddr *address, socklen_t length) noexcept {
@@ -613,7 +613,7 @@ private:
   template <typename Value> result<void> set_udp_option(int level, int option, const Value &value) const noexcept {
     return detail::set_option(borrow(), level, option, value);
   }
-  [[nodiscard]] static result<udp_socket> bind_to(const socket_address &address, bool shared) noexcept {
+  [[nodiscard]] RELOCO_NOINLINE static result<udp_socket> bind_to(const socket_address &address, bool shared) noexcept {
     const detail::raw_address raw(address);
     result<owned_c_fd> fd = detail::make_socket(raw.family(), SOCK_DGRAM);
     if (!fd) {
@@ -634,7 +634,7 @@ private:
     }
     return udp_socket(std::move(*fd));
   }
-  [[nodiscard]] result<datagram> receive_from(span<std::byte> out, int flags) const noexcept {
+  [[nodiscard]] RELOCO_NOINLINE result<datagram> receive_from(span<std::byte> out, int flags) const noexcept {
     detail::raw_address raw;
     const result<std::size_t> n = detail::byte_count(detail::retry([&]() noexcept {
       return raw.receive([&](struct sockaddr *address, socklen_t *length) noexcept {
@@ -1047,7 +1047,7 @@ public:
     }));
   }
   /** @brief Sends @p bytes as one datagram to the socket at @p path. */
-  result<std::size_t> send_to(span<const std::byte> bytes, string_view path) const noexcept {
+  RELOCO_NOINLINE result<std::size_t> send_to(span<const std::byte> bytes, string_view path) const noexcept {
     const result<detail::raw_address> raw = detail::raw_address::from_path(path);
     if (!raw) {
       return reloco::unexpected(raw.error());

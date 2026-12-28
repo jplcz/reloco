@@ -133,6 +133,23 @@ public:
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   constexpr expected(const reloco::unexpected<E> &err) noexcept : m_error(err.value()), m_has_value(false) {}
 
+  /** @brief Becomes this error, in place, whether or not `T` can be assigned. */
+  template <typename G, std::enable_if_t<std::is_nothrow_constructible_v<E, G &&>, int> = 0>
+  RELOCO_REINITIALIZES expected &operator=(reloco::unexpected<G> err) & noexcept {
+    // Made first: the error may come from the value that is replaced.
+    E error(std::move(err).value());
+    RELOCO_UNSAFE("the live member is destroyed, once, and the error is made in its place, which cannot fail") {
+      if (m_has_value) {
+        m_value.~T();
+      } else {
+        m_error.~E();
+      }
+      m_has_value = false;
+      new (&m_error) E(std::move(error));
+    }
+    return *this;
+  }
+
   RELOCO_CONSTEXPR20 ~expected() noexcept {
     RELOCO_UNSAFE("m_has_value says which member is live: that one is destroyed, once") {
       if (m_has_value)

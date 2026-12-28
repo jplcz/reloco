@@ -204,11 +204,14 @@ private:
 /** @brief Writes a message. What does not fit is noted, and can be taken back. */
 class RELOCO_POINTER writer {
 public:
+  /** @brief Where names begin in the message, also those within others: part of the node, not on the stack. */
+  using name_table = array<std::uint16_t, 24>;
   /** @brief The four parts of a message. */
   enum section : std::uint8_t { questions, answers, authorities, additional };
 
-  explicit writer(span<std::byte> out RELOCO_LIFETIMEBOUND, bool response = true, std::uint16_t id = 0) noexcept
-      : out_(out.first(std::min(out.size(), max_message))) {
+  writer(span<std::byte> out RELOCO_LIFETIMEBOUND, name_table &known RELOCO_LIFETIMEBOUND, bool response = true,
+         std::uint16_t id = 0) noexcept
+      : out_(out.first(std::min(out.size(), max_message))), known_(known) {
     good_ = out_.size() >= 12;
     if (good_) {
       out_.first(12).fill(std::byte{0});
@@ -322,7 +325,7 @@ private:
   std::uint16_t at_{12};
   std::uint16_t size_at_{0};
   array<std::uint16_t, 4> counts_{};
-  array<std::uint16_t, 24> known_{}; // where names begin, also those within others
+  name_table &known_; // the first names_ of them
   std::uint16_t names_{0};
   bool good_{true};
 };
@@ -379,8 +382,8 @@ public:
     bool is_authority{false};
     bool is_whole{false}; ///< It replaces all others of its name and type.
   };
-  /** @brief The next record of the Internet class. */
-  [[nodiscard]] RELOCO_NOINLINE optional<item> next_record() noexcept {
+  /** @brief Reads the next record of the Internet class into @p out; whether there is one. */
+  [[nodiscard]] RELOCO_NOINLINE bool next_record(item &out) noexcept {
     while (next_question().has_value()) {
     }
     while (seen_ < records_) {
@@ -389,17 +392,16 @@ public:
         stop();
         break;
       }
-      item out;
       static_cast<dns::record &>(out) = *r;
       out.is_answer = seen_ < answers_;
       out.is_authority = !out.is_answer && seen_ < authorities_;
       out.is_whole = (r->of_class & top_bit) != 0;
       ++seen_;
       if ((r->of_class & ~unsigned{top_bit} & 0xFFFFU) == internet) {
-        return out;
+        return true;
       }
     }
-    return nullopt;
+    return false;
   }
 
 private:
@@ -441,8 +443,15 @@ address_of(span<const std::byte> message, const dns::record &r, std::uint32_t sc
   return nullopt;
 }
 /** @brief The same address, whatever the port and the interface. */
-[[nodiscard]] inline bool same_host(const socket_address &x, const socket_address &y) noexcept {
+[[nodiscard]] RELOCO_NOINLINE inline bool same_host(const socket_address &x, const socket_address &y) noexcept {
   return x.is_ipv4() == y.is_ipv4() && (x.is_ipv4() ? x.ipv4() == y.ipv4() : x.ipv6() == y.ipv6());
+}
+
+/** @brief Whether that is the address in the record. */
+[[nodiscard]] RELOCO_NOINLINE inline bool has_address(span<const std::byte> message, const dns::record &r,
+                                                      const socket_address &address) noexcept {
+  const auto its = address_of(message, r, 0);
+  return its.has_value() && same_host(*its, address);
 }
 
 [[nodiscard]] inline instant earlier(const instant &x, const instant &y) noexcept { return y < x ? y : x; }
@@ -526,27 +535,7 @@ public:
     if (phase_ != phase::running && phase_ != phase::leaving) {
       return 0;
     }
-    array<std::uint8_t, max_services + 1> due{};
-    for (std::size_t i = 0; i <= services_.size(); ++i) {
-      due[i] = now >= due_[i] ? pending_[i] : std::uint8_t{0};
-    }
-    detail::writer w(out);
-    const array<std::uint8_t, max_services + 1> before = due;
-    write_answers(w, due, phase_ == phase::leaving ? lives::none : lives::usual);
-    for (std::size_t i = 0; i <= services_.size(); ++i) {
-      const auto sent = static_cast<std::uint8_t>(before[i] & ~due[i]);
-      if (sent != 0) {
-        pending_[i] = static_cast<std::uint8_t>(pending_[i] & ~sent);
-        sent_[i] = now;
-        was_sent_[i] = true;
-      }
-    }
-    const std::size_t size = w.finish();
-    if (size == 0 && phase_ == phase::leaving) {
-      phase_ = phase::off;
-      changed_ = true;
-    }
-    return size;
+    return write_due(now, out);
   }
   /** @brief When to call `poll` next; nothing if only a message can change something. */
   [[nodiscard]] optional<instant> deadline() const noexcept {
@@ -644,6 +633,31 @@ private:
     return item == 0 ? host_labels() : instance_labels(item - 1);
   }
 
+  /** @brief The records whose time has come. */
+  [[nodiscard]] RELOCO_NOINLINE std::size_t write_due(instant now, span<std::byte> out) noexcept {
+    bits due{};
+    for (std::size_t i = 0; i <= services_.size(); ++i) {
+      due[i] = now >= due_[i] ? pending_[i] : std::uint8_t{0};
+    }
+    detail::writer w(out, names_);
+    const bits before = due;
+    write_answers(w, due, phase_ == phase::leaving ? lives::none : lives::usual);
+    for (std::size_t i = 0; i <= services_.size(); ++i) {
+      const auto sent = static_cast<std::uint8_t>(before[i] & ~due[i]);
+      if (sent != 0) {
+        pending_[i] = static_cast<std::uint8_t>(pending_[i] & ~sent);
+        sent_[i] = now;
+        was_sent_[i] = true;
+      }
+    }
+    const std::size_t size = w.finish();
+    if (size == 0 && phase_ == phase::leaving) {
+      phase_ = phase::off;
+      changed_ = true;
+    }
+    return size;
+  }
+
   // ---- having a name for itself ----
 
   void probe_again(instant at) noexcept {
@@ -656,40 +670,49 @@ private:
   [[nodiscard]] RELOCO_NOINLINE std::size_t write_probe(instant now, span<std::byte> out) noexcept {
     std::size_t end = services_.size() + 1;
     for (; end > probed_; --end) {
-      detail::writer w(out, false);
-      for (std::size_t i = probed_; i < end; ++i) {
-        w.question(labels_of(i), detail::any, detail::internet | detail::top_bit);
-      }
-      for (std::size_t i = probed_; i < end; ++i) {
-        if (i == 0) {
-          write_addresses(w, detail::writer::authorities, detail::internet, detail::short_life);
-        } else {
-          write_srv(w, detail::writer::authorities, i - 1, detail::internet, detail::short_life);
-        }
-      }
-      if (w.good()) {
+      const std::size_t size = write_items(end, out);
+      if (size != 0) {
         probed_ = end;
         if (end == services_.size() + 1) {
           probed_ = 0;
           ++probes_;
           at_ = now + duration::from_millis(250);
         }
-        return w.finish();
+        return size;
       }
     }
     phase_ = phase::off; // no room for a single one
     return 0;
   }
+  /** @brief The question for the items from probed_ to @p end; its size, 0 if there is not enough room. */
+  [[nodiscard]] RELOCO_NOINLINE std::size_t write_items(std::size_t end, span<std::byte> out) noexcept {
+    detail::writer w(out, names_, false);
+    for (std::size_t i = probed_; i < end; ++i) {
+      ask_for_name(w, i);
+    }
+    for (std::size_t i = probed_; i < end; ++i) {
+      if (i == 0) {
+        write_addresses(w, detail::writer::authorities, detail::internet, detail::short_life);
+      } else {
+        write_srv(w, detail::writer::authorities, i - 1, detail::internet, detail::short_life);
+      }
+    }
+    return w.finish();
+  }
+  RELOCO_NOINLINE void ask_for_name(detail::writer &w, std::size_t i) const noexcept {
+    w.question(labels_of(i), detail::any, detail::internet | detail::top_bit);
+  }
 
   /** @brief Someone else has one of the names. */
   RELOCO_NOINLINE void look_for_conflicts(const detail::reader &message, instant now) noexcept {
     detail::reader m = message;
-    for (auto r = m.next_record(); r.has_value(); r = m.next_record()) {
-      if (r->time_to_live == 0) {
+    detail::reader::item r;
+    while (m.next_record(r)) {
+      if (r.time_to_live == 0) {
         continue;
       }
       for (std::size_t i = 0; i <= services_.size(); ++i) {
-        const auto ours = is_ours(m.bytes(), *r, i);
+        const auto ours = is_ours(m.bytes(), r, i);
         if (!ours.has_value() || *ours) {
           continue;
         }
@@ -764,8 +787,12 @@ private:
     if (const int c = message.subspan(r.data, 6).compare(ours.as_span()); c != 0) {
       return c;
     }
-    const detail::name target = host_labels();
-    detail::dns::name_cursor cursor(message, r.data + 6);
+    return compare_name(message, r.data + 6, host_labels());
+  }
+  /** @brief How the name at @p at compares to ours. */
+  [[nodiscard]] RELOCO_NOINLINE static int compare_name(span<const std::byte> message, std::size_t at,
+                                                        const detail::name &target) noexcept {
+    detail::dns::name_cursor cursor(message, at);
     for (std::size_t i = 0; i < target.count(); ++i) {
       const auto theirs = cursor.next();
       if (!theirs.has_value()) {
@@ -790,8 +817,9 @@ private:
       bool later = false;
       bool others = false;
       detail::reader m = message;
-      for (auto r = m.next_record(); r.has_value(); r = m.next_record()) {
-        const int c = r->is_authority ? compare(m.bytes(), *r, i) : unrelated;
+      detail::reader::item r;
+      while (m.next_record(r)) {
+        const int c = r.is_authority ? compare(m.bytes(), r, i) : unrelated;
         later = later || c == 1;
         others = others || c == 0 || c == -1;
       }
@@ -815,17 +843,21 @@ private:
     pending_[i] = static_cast<std::uint8_t>(pending_[i] | what);
   }
 
-  [[nodiscard]] RELOCO_NOINLINE std::size_t take_questions(const detail::reader &message, const socket_address &sender,
-                                                           instant now, span<std::byte> out) noexcept {
-    bits group{};
-    bits alone{};
+  RELOCO_NOINLINE void read_questions(const detail::reader &message, bool simple, bits &group,
+                                      bits &alone) const noexcept {
     detail::reader m = message;
-    const bool simple = sender.port() != port; // a usual DNS client, which does not know about groups
     for (auto q = m.next_question(); q.has_value(); q = m.next_question()) {
       if (q->is_internet()) {
         add_wanted(m.bytes(), *q, simple || (q->of_class & detail::top_bit) != 0 ? alone : group);
       }
     }
+  }
+  [[nodiscard]] RELOCO_NOINLINE std::size_t take_questions(const detail::reader &message, const socket_address &sender,
+                                                           instant now, span<std::byte> out) noexcept {
+    bits group{};
+    bits alone{};
+    const bool simple = sender.port() != port; // a usual DNS client, which does not know about groups
+    read_questions(message, simple, group, alone);
     bool shared = false;
     for (std::size_t i = 0; i < services_.size(); ++i) {
       if (is_known(message, i)) {
@@ -846,13 +878,10 @@ private:
   }
   /** @brief The answer for who asked alone. */
   [[nodiscard]] RELOCO_NOINLINE std::size_t answer_one(const detail::reader &message, bits &alone, bool simple,
-                                                       span<std::byte> out) const noexcept {
-    detail::writer w(out, true, simple ? message.id() : std::uint16_t{0});
+                                                       span<std::byte> out) noexcept {
+    detail::writer w(out, names_, true, simple ? message.id() : std::uint16_t{0});
     if (simple) {
-      detail::reader again = message;
-      for (auto q = again.next_question(); q.has_value() && w.good(); q = again.next_question()) {
-        w.question(again.bytes(), q->name);
-      }
+      repeat_questions(w, message);
       if (!w.good()) {
         return 0;
       }
@@ -860,6 +889,12 @@ private:
     const bits before = alone;
     write_answers(w, alone, simple ? lives::brief : lives::usual);
     return before == alone ? 0 : w.finish();
+  }
+  RELOCO_NOINLINE static void repeat_questions(detail::writer &w, const detail::reader &message) noexcept {
+    detail::reader m = message;
+    for (auto q = m.next_question(); q.has_value() && w.good(); q = m.next_question()) {
+      w.question(m.bytes(), q->name);
+    }
   }
   RELOCO_NOINLINE void add_wanted(span<const std::byte> message, const detail::reader::question &q,
                                   bits &to) const noexcept {
@@ -880,14 +915,18 @@ private:
       to[i + 1] = static_cast<std::uint8_t>(to[i + 1] | what);
     }
   }
+  /** @brief Whether the record leads from the type of service @p i to its name. */
+  [[nodiscard]] RELOCO_NOINLINE bool is_pointer(span<const std::byte> message, const detail::dns::record &r,
+                                                std::size_t i) const noexcept {
+    return detail::is_name(message, r.name, type_labels(i)) && detail::is_name(message, r.data, instance_labels(i));
+  }
   /** @brief Whether who asks knows service @p i already, for long enough. */
   [[nodiscard]] RELOCO_NOINLINE bool is_known(const detail::reader &message, std::size_t i) const noexcept {
-    const detail::name type = type_labels(i);
-    const detail::name instance = instance_labels(i);
     detail::reader m = message;
-    for (auto r = m.next_record(); r.has_value(); r = m.next_record()) {
-      if (r->is_answer && r->type == detail::ptr && r->time_to_live >= detail::long_life / 2 &&
-          detail::is_name(m.bytes(), r->name, type) && detail::is_name(m.bytes(), r->data, instance)) {
+    detail::reader::item r;
+    while (m.next_record(r)) {
+      if (r.is_answer && r.type == detail::ptr && r.time_to_live >= detail::long_life / 2 &&
+          is_pointer(m.bytes(), r, i)) {
         return true;
       }
     }
@@ -937,8 +976,8 @@ private:
       }
     }
   }
-  void write_one(detail::writer &w, detail::writer::section s, std::size_t i, std::uint8_t bit,
-                 lives how) const noexcept {
+  RELOCO_NOINLINE void write_one(detail::writer &w, detail::writer::section s, std::size_t i, std::uint8_t bit,
+                                 lives how) const noexcept {
     const auto life = [how](std::uint32_t usual) noexcept {
       return how == lives::usual ? usual : how == lives::none ? 0U : 10U;
     };
@@ -975,8 +1014,8 @@ private:
     }
     }
   }
-  void write_srv(detail::writer &w, detail::writer::section s, std::size_t i, std::uint16_t of_class,
-                 std::uint32_t life) const noexcept {
+  RELOCO_NOINLINE void write_srv(detail::writer &w, detail::writer::section s, std::size_t i, std::uint16_t of_class,
+                                 std::uint32_t life) const noexcept {
     w.begin_record(s, instance_labels(i), detail::srv, of_class, life);
     w.put_u16(0);
     w.put_u16(0);
@@ -984,8 +1023,8 @@ private:
     w.put_name(host_labels());
     w.end_record();
   }
-  void write_addresses(detail::writer &w, detail::writer::section s, std::uint16_t of_class,
-                       std::uint32_t life) const noexcept {
+  RELOCO_NOINLINE void write_addresses(detail::writer &w, detail::writer::section s, std::uint16_t of_class,
+                                       std::uint32_t life) const noexcept {
     const detail::name n = host_labels();
     for (const socket_address &address : host_.addresses) {
       w.begin_record(s, n, address.is_ipv4() ? detail::a : detail::aaaa, of_class, life);
@@ -1019,6 +1058,7 @@ private:
   array<bool, max_services + 1> was_sent_{};
   array<instant, max_services + 1> due_{};
   array<instant, max_services + 1> sent_{};
+  detail::writer::name_table names_{}; // of the message that is written
 };
 
 namespace detail {
@@ -1077,23 +1117,20 @@ public:
     bool whole4 = false;
     bool whole6 = false;
     reader m = message;
-    for (auto r = m.next_record(); r.has_value(); r = m.next_record()) {
-      const auto address = address_of(m.bytes(), *r, scope);
-      if (!address.has_value() || !is_name(m.bytes(), r->name, n)) {
+    reader::item r;
+    while (m.next_record(r)) {
+      if ((r.type != a && r.type != aaaa) || !is_name(m.bytes(), r.name, n)) {
         continue;
       }
-      if (r->time_to_live == 0) {
-        changed = remove(*address) || changed;
-        continue;
+      changed = take(m.bytes(), r, scope) || changed;
+      if (r.time_to_live != 0) {
+        (r.type == a ? whole4 : whole6) |= r.is_whole;
+        life.hear(now, r.time_to_live);
       }
-      (address->is_ipv4() ? whole4 : whole6) |= r->is_whole;
-      changed = add(*address) || changed;
-      life.hear(now, r->time_to_live);
     }
     for (std::size_t i = list_.size(); i != 0; --i) { // what is not in a whole set is gone
-      const socket_address known = list_[i - 1];
-      if ((known.is_ipv4() ? whole4 : whole6) && !is_in(message, n, known)) {
-        changed = remove(known) || changed;
+      if ((list_[i - 1].is_ipv4() ? whole4 : whole6) && !is_in(message, n, list_[i - 1])) {
+        changed = list_.try_erase_at(i - 1).has_value() || changed;
       }
     }
     if (list_.empty() && life.is_known()) {
@@ -1103,6 +1140,12 @@ public:
   }
 
 private:
+  /** @brief Adds the address in the record, or removes it if it is gone; whether that changed the list. */
+  [[nodiscard]] RELOCO_NOINLINE bool take(span<const std::byte> message, const dns::record &r,
+                                          std::uint32_t scope) noexcept {
+    const auto address = address_of(message, r, scope);
+    return address.has_value() && (r.time_to_live == 0 ? remove(*address) : add(*address));
+  }
   [[nodiscard]] RELOCO_NOINLINE bool add(const socket_address &address) noexcept {
     for (const socket_address &known : list_) {
       if (same_host(known, address)) {
@@ -1122,9 +1165,9 @@ private:
   [[nodiscard]] RELOCO_NOINLINE static bool is_in(const reader &message, const name &n,
                                                   const socket_address &address) noexcept {
     reader m = message;
-    for (auto r = m.next_record(); r.has_value(); r = m.next_record()) {
-      const auto a = address_of(m.bytes(), *r, 0);
-      if (a.has_value() && same_host(*a, address) && r->time_to_live != 0 && is_name(m.bytes(), r->name, n)) {
+    reader::item r;
+    while (m.next_record(r)) {
+      if (r.time_to_live != 0 && has_address(m.bytes(), r, address) && is_name(m.bytes(), r.name, n)) {
         return true;
       }
     }
@@ -1245,33 +1288,10 @@ public:
     if (!running_) {
       return 0;
     }
-    bool ask = all_.is_due(now);
-    for (std::size_t i = used_; i != 0; --i) {
-      found_service &s = room_[i - 1];
-      if (s.ptr_.is_over(now)) {
-        remove(i - 1);
-        continue;
-      }
-      if (s.srv_.is_over(now)) {
-        s.srv_.begin(now);
-        changed_ = true;
-      }
-      if (s.address_.is_over(now)) {
-        s.addresses_.clear();
-        s.address_.begin(now);
-        changed_ = true;
-      }
-      if (s.txt_.is_over(now)) {
-        s.txt_.begin(now);
-      }
-      if (s.ptr_.is_due(now)) {
-        s.ptr_.asked(now);
-        ask = true;
-      }
-    }
-    detail::writer w(out, false);
+    const bool ask = forget_old(now);
+    detail::writer w(out, names_, false);
     if (ask) {
-      w.question(detail::name({}, type_), detail::ptr, detail::internet);
+      ask_for_type(w);
       all_.asked(now);
     }
     for (std::size_t i = 0; i < used_; ++i) {
@@ -1327,64 +1347,114 @@ private:
     changed_ = true;
   }
 
+  /** @brief Forgets what is over; whether to ask for all of them. */
+  [[nodiscard]] RELOCO_NOINLINE bool forget_old(instant now) noexcept {
+    bool ask = all_.is_due(now);
+    for (std::size_t i = used_; i != 0; --i) {
+      found_service &s = room_[i - 1];
+      if (s.ptr_.is_over(now)) {
+        remove(i - 1);
+        continue;
+      }
+      if (s.srv_.is_over(now)) {
+        s.srv_.begin(now);
+        changed_ = true;
+      }
+      if (s.address_.is_over(now)) {
+        s.addresses_.clear();
+        s.address_.begin(now);
+        changed_ = true;
+      }
+      if (s.txt_.is_over(now)) {
+        s.txt_.begin(now);
+      }
+      if (s.ptr_.is_due(now)) {
+        s.ptr_.asked(now);
+        ask = true;
+      }
+    }
+    return ask;
+  }
+  RELOCO_NOINLINE void ask_for_type(detail::writer &w) const noexcept {
+    w.question(detail::name({}, type_), detail::ptr, detail::internet);
+  }
+
   RELOCO_NOINLINE void read_instances(const detail::reader &message, instant now) noexcept {
     const detail::name type({}, type_);
     detail::reader m = message;
-    for (auto r = m.next_record(); r.has_value(); r = m.next_record()) {
-      if (r->type != detail::ptr || !detail::is_name(m.bytes(), r->name, type)) {
+    detail::reader::item r;
+    while (m.next_record(r)) {
+      if (r.type != detail::ptr || !detail::is_name(m.bytes(), r.name, type)) {
         continue;
       }
-      detail::dns::name_cursor c(m.bytes(), r->data);
-      const auto label = c.next();
-      if (!label.has_value() || label->empty()) {
-        continue;
-      }
-      std::size_t i = 0;
-      while (i < used_ && !detail::dns::same_text(room_[i].instance_.bytes(), *label)) {
-        ++i;
-      }
-      if (i == used_) {
-        if (r->time_to_live == 0 || used_ == room_.size()) {
-          continue;
-        }
-        found_service &s = room_[i];
-        s.text_size_ = 0;
-        s.host_.assign({});
-        s.addresses_.clear();
-        s.instance_.assign(*label);
-        if (!detail::is_name(m.bytes(), r->data, labels_of(s.instance_, type_))) {
-          continue; // of another type
-        }
-        s.used_ = true;
-        s.srv_.begin(now);
-        s.txt_.begin(now);
-        s.address_.begin(now);
-        ++used_;
-        changed_ = true;
-      }
-      room_[i].ptr_.hear(now, r->time_to_live);
+      read_instance(m.bytes(), r, now);
     }
+  }
+  /** @brief The record is one of an instance of the type. */
+  RELOCO_NOINLINE void read_instance(span<const std::byte> message, const detail::dns::record &r,
+                                     instant now) noexcept {
+    detail::dns::name_cursor c(message, r.data);
+    const auto label = c.next();
+    if (!label.has_value() || label->empty()) {
+      return;
+    }
+    hear_instance(message, r, *label, now);
+  }
+  RELOCO_NOINLINE void hear_instance(span<const std::byte> message, const detail::dns::record &r,
+                                     span<const std::byte> label, instant now) noexcept {
+    std::size_t i = 0;
+    while (i < used_ && !detail::dns::same_text(room_[i].instance_.bytes(), label)) {
+      ++i;
+    }
+    if (i == used_) {
+      if (r.time_to_live == 0 || used_ == room_.size()) {
+        return;
+      }
+      found_service &s = room_[i];
+      s.text_size_ = 0;
+      s.host_.assign({});
+      s.addresses_.clear();
+      s.instance_.assign(label);
+      if (!detail::is_name(message, r.data, labels_of(s.instance_, type_))) {
+        return; // of another type
+      }
+      s.used_ = true;
+      s.srv_.begin(now);
+      s.txt_.begin(now);
+      s.address_.begin(now);
+      ++used_;
+      changed_ = true;
+    }
+    room_[i].ptr_.hear(now, r.time_to_live);
   }
   RELOCO_NOINLINE void read_about(const detail::reader &message, const socket_address &sender, instant now,
                                   found_service &s) noexcept {
     detail::reader m = message;
-    for (auto r = m.next_record(); r.has_value(); r = m.next_record()) {
-      if ((r->type == detail::srv || r->type == detail::txt) && r->time_to_live != 0 &&
-          detail::is_name(m.bytes(), r->name, labels_of(s.instance_, type_))) {
-        if (r->type == detail::txt) {
-          read_text(m.bytes().subspan(r->data, r->size), s);
-          s.txt_.hear(now, r->time_to_live);
-        } else if (r->size >= 7) {
-          read_place(m.bytes(), r->data, now, s);
-          s.srv_.hear(now, r->time_to_live);
+    detail::reader::item r;
+    while (m.next_record(r)) {
+      if ((r.type == detail::srv || r.type == detail::txt) && r.time_to_live != 0 && is_about(m.bytes(), r, s)) {
+        if (r.type == detail::txt) {
+          read_text(m.bytes().subspan(r.data, r.size), s);
+          s.txt_.hear(now, r.time_to_live);
+        } else if (r.size >= 7) {
+          read_place(m.bytes(), r.data, now, s);
+          s.srv_.hear(now, r.time_to_live);
         }
       }
     }
-    if (s.srv_.is_known() && s.addresses_.read(message, host_labels(s.host_), sender.scope(), now, s.address_)) {
-      changed_ = true;
+    if (s.srv_.is_known()) {
+      read_addresses(message, sender.scope(), now, s);
     }
   }
-  void read_text(span<const std::byte> data, found_service &s) noexcept {
+  [[nodiscard]] RELOCO_NOINLINE bool is_about(span<const std::byte> message, const detail::dns::record &r,
+                                              const found_service &s) const noexcept {
+    return detail::is_name(message, r.name, labels_of(s.instance_, type_));
+  }
+  RELOCO_NOINLINE void read_addresses(const detail::reader &message, std::uint32_t scope, instant now,
+                                      found_service &s) noexcept {
+    changed_ = s.addresses_.read(message, host_labels(s.host_), scope, now, s.address_) || changed_;
+  }
+  RELOCO_NOINLINE void read_text(span<const std::byte> data, found_service &s) noexcept {
     std::size_t size = 0; // whole items only
     while (size < data.size()) {
       const std::size_t next = size + 1 + std::to_integer<std::size_t>(data[size]);
@@ -1399,7 +1469,8 @@ private:
       changed_ = true;
     }
   }
-  void read_place(span<const std::byte> message, std::size_t at, instant now, found_service &s) noexcept {
+  RELOCO_NOINLINE void read_place(span<const std::byte> message, std::size_t at, instant now,
+                                  found_service &s) noexcept {
     detail::dns::name_cursor c(message, at + 6);
     const auto label = c.next();
     if (!label.has_value()) {
@@ -1416,7 +1487,7 @@ private:
     }
   }
 
-  RELOCO_NOINLINE void ask_about(detail::writer &w, found_service &s, instant now) noexcept {
+  RELOCO_NOINLINE void ask_about(detail::writer &w, found_service &s, instant now) const noexcept {
     const detail::writer::mark before = w.here();
     const bool srv = s.srv_.is_due(now);
     const bool txt = s.txt_.is_due(now);
@@ -1467,6 +1538,7 @@ private:
   span<found_service> room_; // the first used_ of them
   std::size_t used_{0};
   detail::lifetime all_{}; // the question for all of them
+  detail::writer::name_table names_{}; // of the message that is written
   bool running_{false};
   bool changed_{false};
 };
@@ -1510,7 +1582,7 @@ public:
       return 0;
     }
     life_.asked(now);
-    detail::writer w(out, false);
+    detail::writer w(out, names_, false);
     w.question(detail::name(name_, {}), detail::a, detail::internet);
     w.question(detail::name(name_, {}), detail::aaaa, detail::internet);
     return w.finish();
@@ -1533,6 +1605,7 @@ private:
   string_view name_;
   detail::address_list addresses_{};
   detail::lifetime life_{};
+  detail::writer::name_table names_{}; // of the message that is written
   bool running_{false};
   bool changed_{false};
 };

@@ -135,24 +135,29 @@ struct RELOCO_POINTER merkle_shape {
 };
 
 namespace detail {
-/** @brief The hash of a block, with zeros up to the block size. */
+inline constexpr array<std::byte, 64> merkle_zeros{};
+
+/** @brief The hash of a block, with zeros up to the block size. The state of the hash, some hundred bytes, is in
+ * @p place while that is computed: part of the caller's object, not on the stack. */
 template <typename Hash>
-[[nodiscard]] RELOCO_NOINLINE result<typename Hash::digest_type> merkle_hash(const merkle_shape &shape,
-                                                                             span<const std::byte> block) noexcept {
-  Hash hash;
+[[nodiscard]] RELOCO_NOINLINE result<typename Hash::digest_type>
+merkle_hash(optional<Hash> &place, const merkle_shape &shape, span<const std::byte> block) noexcept {
+  Hash &hash = place.emplace();
   hash.update(shape.salt);
   hash.update(block);
-  const array<std::byte, 64> zeros{};
   for (std::size_t left = shape.block_size - block.size(); left != 0;) {
-    const std::size_t n = std::min(left, zeros.size());
-    hash.update(zeros.as_span().first(n));
+    const std::size_t n = std::min(left, merkle_zeros.size());
+    hash.update(merkle_zeros.as_span().first(n));
     left -= n;
   }
-  return hash.finish();
+  auto out = hash.finish();
+  place.reset();
+  return out;
 }
 } // namespace detail
 
-/** @brief Makes the tree for an image that it gets from the beginning to the end. */
+/** @brief Makes the tree for an image that it gets from the beginning to the end. It stays where it is made, and has
+ * the state of the hash in it. */
 template <typename Tree, typename Hash = sha256_hasher> class RELOCO_POINTER merkle_writer {
 public:
   using digest_type = typename Hash::digest_type;
@@ -214,7 +219,8 @@ private:
   }
   /** @brief The hash of a whole block goes into the level above it. */
   void add(span<const std::byte> bytes) noexcept {
-    put_hash(0, detail::merkle_hash<Hash>(shape_, bytes));
+    const auto hash = detail::merkle_hash<Hash>(hash_, shape_, bytes);
+    put_hash(0, hash);
     for (unsigned level = 0; status_ && level < shape_.template levels<Hash>(); ++level) {
       if (count_[level] % shape_.template in_block<Hash>() != 0) {
         break;
@@ -244,7 +250,8 @@ private:
     const std::uint64_t i = (count_[level] - 1) / shape_.template in_block<Hash>();
     status_ = tree_->write(shape_.template place<Hash>(level) + i * shape_.block_size, block(level + 1U));
     if (status_) {
-      put_hash(level + 1U, detail::merkle_hash<Hash>(shape_, block(level + 1U)));
+      const auto hash = detail::merkle_hash<Hash>(hash_, shape_, block(level + 1U));
+      put_hash(level + 1U, hash);
     }
   }
 
@@ -254,10 +261,11 @@ private:
   std::uint64_t size_{0};                                  // of the image so far
   array<std::uint64_t, merkle_shape::max_levels> count_{}; // hashes in each level
   digest_type root_{};
+  optional<Hash> hash_{}; // while a block is hashed
   result<void> status_{};
 };
 
-/** @brief Reads an image, and checks what it reads. */
+/** @brief Reads an image, and checks what it reads. It stays where it is made, and has the state of the hash in it. */
 template <typename Image, typename Tree, typename Hash = sha256_hasher> class RELOCO_POINTER merkle_reader {
 public:
   using digest_type = typename Hash::digest_type;
@@ -316,21 +324,21 @@ private:
   static constexpr std::size_t note_size = 16; // when it was used, 0: never; its place in the tree (8 bytes each)
 
   [[nodiscard]] result<void> read_block(std::uint64_t block, span<std::byte> out) noexcept {
-    const auto wanted = hash_of(block);
-    if (!wanted) {
-      return reloco::unexpected(wanted.error());
+    if (auto r = find_hash(block); !r) {
+      return r;
     }
     if (auto r = image_->read(block * shape_.block_size, out); !r) {
       return r;
     }
-    return check(out, *wanted);
+    return check(out);
   }
-  [[nodiscard]] result<void> check(span<const std::byte> bytes, const digest_type &wanted) const noexcept {
-    const auto digest = detail::merkle_hash<Hash>(shape_, bytes);
+  /** @brief Whether the hash is wanted_. */
+  [[nodiscard]] result<void> check(span<const std::byte> bytes) noexcept {
+    const auto digest = detail::merkle_hash<Hash>(hash_, shape_, bytes);
     if (!digest) {
       return reloco::unexpected(digest.error());
     }
-    if (!ct_eq(digest->as_span(), wanted.as_span()).declassify()) {
+    if (!ct_eq(digest->as_span(), wanted_.as_span()).declassify()) {
       return reloco::unexpected(error::security_violation);
     }
     return {};
@@ -344,36 +352,34 @@ private:
     }
     return shape_.template place<Hash>(level) + block * shape_.block_size;
   }
-  /** @brief The hash that a block of the image should have. */
-  [[nodiscard]] RELOCO_NOINLINE result<digest_type> hash_of(std::uint64_t block) noexcept {
+  /** @brief wanted_ becomes the hash that a block of the image should have. */
+  [[nodiscard]] RELOCO_NOINLINE result<void> find_hash(std::uint64_t block) noexcept {
     const unsigned levels = shape_.template levels<Hash>();
     unsigned level = 0; // the lowest one that is in memory, and so was checked
     while (level < levels && !find(place(level, block)).has_value()) {
       ++level;
     }
-    digest_type wanted = root_;
+    wanted_ = root_;
     if (level < levels) {
       const auto slot = find(place(level, block));
-      wanted = hash_in(*slot, level, block);
+      take_hash(*slot, level, block);
     }
     while (level != 0) {
       --level;
-      const auto slot = load(place(level, block), wanted);
+      const auto slot = load(place(level, block));
       if (!slot) {
         return reloco::unexpected(slot.error());
       }
-      wanted = hash_in(*slot, level, block);
+      take_hash(*slot, level, block);
     }
-    return wanted;
+    return {};
   }
-  [[nodiscard]] digest_type hash_in(std::size_t slot, unsigned level, std::uint64_t block) const noexcept {
+  void take_hash(std::size_t slot, unsigned level, std::uint64_t block) noexcept {
     for (unsigned i = 0; i < level; ++i) {
       block /= shape_.template in_block<Hash>();
     }
     const std::size_t i = static_cast<std::size_t>(block % shape_.template in_block<Hash>());
-    digest_type out{};
-    out.as_span().copy_from(slot_bytes(slot).subspan(i * shape_.template hash_step<Hash>(), out.size()));
-    return out;
+    wanted_.as_span().copy_from(slot_bytes(slot).subspan(i * shape_.template hash_step<Hash>(), wanted_.size()));
   }
 
   [[nodiscard]] span<std::byte> slot_bytes(std::size_t slot) const noexcept {
@@ -396,8 +402,9 @@ private:
     }
     return optional<std::size_t>();
   }
-  /** @brief Reads a block of the tree and checks it, in place of the one that was not used for the longest time. */
-  [[nodiscard]] result<std::size_t> load(std::uint64_t place, const digest_type &wanted) noexcept {
+  /** @brief Reads a block of the tree and checks that it has the hash wanted_, in place of the one that was not used
+   * for the longest time. */
+  [[nodiscard]] result<std::size_t> load(std::uint64_t place) noexcept {
     std::size_t slot = 0;
     for (std::size_t i = 1; 16 * i < notes_.size(); ++i) {
       slot = note(2 * i) < note(2 * slot) ? i : slot;
@@ -406,7 +413,7 @@ private:
     if (auto r = tree_->read(place, slot_bytes(slot)); !r) {
       return reloco::unexpected(r.error());
     }
-    if (auto r = check(slot_bytes(slot), wanted); !r) {
+    if (auto r = check(slot_bytes(slot)); !r) {
       return reloco::unexpected(r.error());
     }
     ++clock_;
@@ -423,6 +430,8 @@ private:
   span<std::byte> blocks_{}; // of the tree, all of them checked
   span<std::byte> notes_{};
   std::uint64_t clock_{0};
+  digest_type wanted_{};  // of the block that is read next
+  optional<Hash> hash_{}; // while a block is hashed
   result<void> status_{reloco::unexpected(error::invalid_argument)};
 };
 

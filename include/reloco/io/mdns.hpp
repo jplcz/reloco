@@ -204,18 +204,20 @@ private:
     }
     settle();
   }
-  void open() noexcept {
+  [[nodiscard]] RELOCO_NOINLINE result<void> start_node() noexcept {
     RELOCO_UNSAFE("the socket and the node are those of start(), which outlive this") {
       const auto local = socket_->local_address();
       if (!local) {
-        end(reloco::unexpected(local.error()));
-        return;
+        return reloco::unexpected(local.error());
       }
       v4_ = local->is_ipv4();
-      if (auto r = node_->start(time(), random_); !r) {
-        end(r);
-        return;
-      }
+      return node_->start(time(), random_);
+    }
+  }
+  RELOCO_NOINLINE void open() noexcept {
+    if (const auto r = start_node(); !r) {
+      end(r);
+      return;
     }
     receive();
     if (leaving_) {
@@ -261,8 +263,7 @@ private:
       }
       const std::size_t size = node_->poll(time(), out_.as_span());
       if (size != 0) {
-        send(size, v4_ ? reloco::net::socket_address(reloco::net::mdns::group(), reloco::net::mdns::port)
-                       : reloco::net::socket_address(reloco::net::mdns::group_v6(), reloco::net::mdns::port));
+        send_to_group(size);
         return;
       }
       if (node_->take_change()) {
@@ -275,7 +276,11 @@ private:
       }
     }
   }
-  void send(std::size_t size, const reloco::net::socket_address &to) noexcept {
+  RELOCO_NOINLINE void send_to_group(std::size_t size) noexcept {
+    send(size, v4_ ? reloco::net::socket_address(reloco::net::mdns::group(), reloco::net::mdns::port)
+                   : reloco::net::socket_address(reloco::net::mdns::group_v6(), reloco::net::mdns::port));
+  }
+  RELOCO_NOINLINE void send(std::size_t size, const reloco::net::socket_address &to) noexcept {
     sending_ = true;
     RELOCO_UNSAFE("as in the constructor; the socket is that of start(), which outlives this") {
       const self_pointer self(this);
@@ -289,7 +294,7 @@ private:
     go_on();
     settle();
   }
-  void receive() noexcept {
+  RELOCO_NOINLINE void receive() noexcept {
     receiving_ = true;
     RELOCO_UNSAFE("as in the constructor; the socket is that of start(), which outlives this") {
       const self_pointer self(this);
