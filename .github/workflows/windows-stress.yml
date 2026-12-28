@@ -44,33 +44,39 @@ jobs:
       - name: Enable the MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Have Windows write a dump of what crashes
+      - name: Prepare to dump what crashes
         shell: pwsh
         run: |
           $dumps = Join-Path $env:RUNNER_TEMP 'dumps'
           New-Item -ItemType Directory -Force $dumps | Out-Null
-          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
-          New-Item -Force $key | Out-Null
-          New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value $dumps | Out-Null
-          New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 2 | Out-Null
-          New-ItemProperty -Force $key -Name DumpCount -PropertyType DWord -Value 20 | Out-Null
+          "RELOCO_CRASH_DUMPS=$dumps" >> $env:GITHUB_ENV
           $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
           if (-not (Test-Path $cdb)) { throw "there is no debugger at $cdb" }
-
-      - name: Build a program that crashes
-        shell: pwsh
-        run: |
+          "CDB=$cdb" >> $env:GITHUB_ENV
+          cl -nologo -std:c++17 -EHsc -O2 -W4 -WX -c scripts/windows-crash-dump.cpp "-Fo$env:RUNNER_TEMP\crash-dump.obj"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           Set-Location $env:RUNNER_TEMP
-          Set-Content crash.c 'int main(void) { *(volatile int *)0 = 1; return 0; }'
-          cl -nologo crash.c
+          Set-Content crash.cpp @'
+          #include <thread>
+          int main() { std::thread([] { *(volatile int *)nullptr = 1; }).join(); }
+          '@
+          cl -nologo -EHsc -Z7 crash.cpp crash-dump.obj
 
       - name: Check that a crash leaves a dump
         shell: bash
         run: |
           cd "${RUNNER_TEMP}"
           if ./crash.exe; then exit 1; fi
-          ls dumps/crash.exe.*.dmp
-          rm dumps/crash.exe.*.dmp
+          ls -l dumps/*.dmp
+
+      - name: Check that the debugger reads it
+        shell: pwsh
+        run: |
+          $dump = (Get-ChildItem "$env:RUNNER_TEMP\dumps\*.dmp")[0]
+          $said = & $env:CDB -z $dump.FullName -y $env:RUNNER_TEMP -lines -c '.ecxr; kn 20; q' | Out-String
+          Write-Output $said
+          if ($said -notmatch 'crash\.cpp') { throw 'the stack does not name crash.cpp' }
+          Remove-Item $dump.FullName
 
       # As CI builds it, with debug information.
       - name: Build
@@ -80,7 +86,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_FLAGS_RELEASE="-O2 -Ob2 -DNDEBUG -Z7 ${FLAGS}" \
-            -DCMAKE_EXE_LINKER_FLAGS_RELEASE="-DEBUG -INCREMENTAL:NO -OPT:REF -OPT:ICF" \
+            -DCMAKE_EXE_LINKER_FLAGS_RELEASE="-DEBUG -INCREMENTAL:NO -OPT:REF -OPT:ICF ${RUNNER_TEMP//\\//}/crash-dump.obj" \
             -DCMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST
           cmake --build build --target jplcz_reloco_io_tls_cxx20_tests
           ./build/jplcz_reloco_io_tls_cxx20_tests.exe --gtest_list_tests > build/tests.txt
@@ -104,12 +110,11 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
-          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
           $symbols = "$PWD\build;srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols"
           $dumps = @(Get-ChildItem "$env:RUNNER_TEMP\dumps\*.dmp" -ErrorAction SilentlyContinue)
           Write-Output "$($dumps.Count) dumps"
           foreach ($dump in $dumps | Select-Object -First 4) {
             Write-Output "==> $($dump.Name)"
-            & $cdb -z $dump.FullName -y $symbols -lines -c '.ecxr; r; kn 60; ~*kn 40; !analyze -v; q'
+            & $env:CDB -z $dump.FullName -y $symbols -lines -c '.ecxr; r; kn 60; ~*kn 40; !analyze -v; q'
           }
           exit 0
