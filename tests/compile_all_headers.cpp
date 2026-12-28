@@ -99,6 +99,7 @@
 #include <reloco/galois.hpp>
 #include <reloco/guarded_mutex.hpp>
 #include <reloco/heap_allocator.hpp>
+#include <reloco/heatshrink.hpp>
 #include <reloco/hex.hpp>
 #include <reloco/hint.hpp>
 #include <reloco/histogram.hpp>

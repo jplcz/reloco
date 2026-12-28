@@ -5,6 +5,7 @@
 ### Added
 
 - `dfu.hpp`: new firmware over USB (DFU 1.1), and DFU files.
+- `heatshrink.hpp`: compression that needs little memory to unpack, in the format of the heatshrink library.
 
 ### Fixed
 

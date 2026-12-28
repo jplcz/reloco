@@ -5,6 +5,7 @@
 | `inflate.hpp` | DEFLATE decompression (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952) containers |
 | `deflate.hpp` | DEFLATE compression into the same containers |
 | `lz4.hpp` | LZ4 block compression and decompression, LZ4 frame and legacy formats |
+| `heatshrink.hpp` | The format of the heatshrink library, for devices with little memory |
 | `adler32.hpp` | Adler-32, the zlib checksum |
 | `xxhash.hpp` | `xxh32`, the LZ4 frame checksum (and `xxh64`) |
 | `crc.hpp` | `crc32` (gzip) and other CRC presets |

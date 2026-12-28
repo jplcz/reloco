@@ -126,6 +126,7 @@ where, not a tutorial.
 | `sntp.hpp` | `sntp::request`, `read_answer`, `clock` | The time from a server (SNTP), without I/O |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
 | `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size` | Zstandard decompression, at once or in steps with a window of the caller |
+| `heatshrink.hpp` | `heatshrink_decoder`, `heatshrink_compress`, `heatshrink_format` | Compression for the smallest devices: unpacking needs a window from 16 bytes on, in the format of the heatshrink library |
 | `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier`, `ecdsa_p384_signer`, `ecdsa_p384_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
 | `rsa.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
 | `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256`, and the same for P-384 | ASN.1 DER, read value by value |
@@ -4833,6 +4834,14 @@ auto ok = reloco::read_proto(bytes, p, alloc);           // result<void>
 `zstd_decoder::decompress(in, out)` takes a whole frame. `begin()` and `next(in, window)` take it block by block with
 a window of the caller, which has to have `zstd_window_size(info)` bytes; for a small device, compress with a small one
 (`zstd --zstd=wlog=14`). The decoder has about 10 KiB of tables: keep it off the stack. No dictionaries.
+## `heatshrink.hpp`
+
+`include/reloco/heatshrink.hpp`
+
+`heatshrink_decoder` takes and gives pieces of any size, with a window of the caller; `heatshrink_compress` packs something
+as a whole, for which no window is needed. Both sides must use the same `heatshrink_format`. The data has no check: add a
+CRC or a signature.
+
 
 ## `signature.hpp` / `key_exchange.hpp`
 
