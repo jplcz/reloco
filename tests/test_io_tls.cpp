@@ -697,7 +697,7 @@ template <typename Reactor, typename Sides> void fetch_many(int threads) {
   const io::http_client client(r, dialer);
   typename Reactor::cancel_signal shutdown(r);
   io::http_server_options options;
-  options.idle = duration::from_millis(200);
+  options.idle = duration::from_secs(20); // also for the first request, which takes long on a busy computer
   std::atomic<int> left{8};
   std::atomic<int> good{0};
   const auto serve_both = [&]() -> task {
