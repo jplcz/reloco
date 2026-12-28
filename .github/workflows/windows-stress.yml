@@ -101,6 +101,17 @@ jobs:
             exit 1
           fi
 
+      # Windows keeps the port of a closed connection for two minutes. The tests open so many connections that the usual
+      # 16384 ports do not last that long.
+      - name: Give connections more ports
+        shell: pwsh
+        run: |
+          foreach ($family in 'ipv4', 'ipv6') {
+            netsh int $family set dynamicport tcp start=10000 num=55535
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            netsh int $family show dynamicport tcp
+          }
+
       - name: Repeat the tests
         shell: bash
         env:
