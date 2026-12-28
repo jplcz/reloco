@@ -688,6 +688,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_default_values.cpp
         tests/test_flash_files.cpp
         tests/test_heatshrink.cpp
+        tests/test_fft.cpp
         tests/test_hpke.cpp
         tests/test_sse.cpp
         tests/test_dfu.cpp

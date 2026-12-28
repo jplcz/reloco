@@ -10,6 +10,7 @@
 - `heatshrink.hpp`: compression that needs little memory to unpack, in the format of the heatshrink library.
 - `hpke.hpp`: encryption for a public key (RFC 9180), by a crypto library of your choice.
 - `sse.hpp` and `io/sse.hpp`: server-sent events, for servers and clients.
+- `fft.hpp`: the fast Fourier transform, also for fixed point.
 
 ### Fixed
 

@@ -148,6 +148,7 @@ where, not a tutorial.
 | `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |
 | `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
 | `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for floating and fixed point |
+| `fft.hpp` | `fft<T, N>`, `real_fft<T, N>`, `hann_window`, `power` | The frequencies in a signal, for floating and fixed point, with tables made by the compiler |
 | `matrix.hpp` | `matrix<T, R, C>`, `column<T, N>`, `solve`, `inverse` | Small matrices of a fixed size, for floating and fixed point |
 | `kalman.hpp` | `kalman<T, N>` | A Kalman filter, also for a movement or a sensor that is not linear |
 | `metrics.hpp` | `counter`, `gauge`, `prometheus_writer` | Metrics, and the text that Prometheus collects |
@@ -4940,6 +4941,7 @@ The formats find typing errors, not forgery: check the image, for example with `
 `firmware_slots<Flash, Verifier>` keeps two signed images in flash. A download can go on after a loss of power (`missing`);
 the boot loader's `choose` takes the newest good one, gives it a limited number of tries, and goes back to the other unless
 the program says `confirm`.
+
 ## `flash_files.hpp`
 
 `include/reloco/flash_files.hpp`
@@ -4962,6 +4964,12 @@ pieces are joined when they move. No directories.
 `dfu_device(target)` answers the requests of USB DFU through `control(request, value, data)`; the target gets the firmware
 piece by piece with `write` and then `finish`, where it should check a signature. structo has it as a USB gadget function.
 
+## `fft.hpp`
+
+`include/reloco/fft.hpp`
+
+`fft<T, N>` transforms complex values in place, and `real_fft<T, N>` samples into `N / 2 + 1` frequencies. With
+`fixed_point`, `forward` divides by the size so that nothing overflows.
 
 ## `flash_settings.hpp`
 
