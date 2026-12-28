@@ -133,6 +133,7 @@ where, not a tutorial.
 | `key_exchange.hpp` | `x25519` | A shared secret with whoever has the other key; the built-in one is not meant for security |
 | `firmware_update.hpp` | `firmware_slots<Flash, Verifier>`, `make_firmware_header`, `read_firmware_header` | Two signed images in flash, resumed downloads, and a way back if the new one does not work |
 | `delta.hpp` | `make_delta`, `delta_patcher`, `delta_memory` | Sends only what changed between two versions of an image, and applies it in a fixed amount of memory, also after an interruption |
+| `merkle_tree.hpp` | `merkle_shape`, `merkle_writer`, `merkle_reader` | A tree of hashes over a large image, so that each block is checked when it is read; the format is that of Linux dm-verity |
 | `flash_settings.hpp` | `save_setting`, `load_setting`, `for_each_setting` | Typed settings in a `flash_store` |
 | `flash_log.hpp` | `flash_log<Flash>`, `flash_log_position` | A log in flash memory: numbered records that survive a loss of power, the newest in place of the oldest when it is full |
 | `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |

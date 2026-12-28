@@ -180,6 +180,7 @@
 #include <reloco/masked_byte_region.hpp>
 #include <reloco/masked_pointer.hpp>
 #include <reloco/memory_map.hpp>
+#include <reloco/merkle_tree.hpp>
 #include <reloco/metrics.hpp>
 #include <reloco/modbus.hpp>
 #include <reloco/mpmc_queue.hpp>

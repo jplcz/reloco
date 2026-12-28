@@ -39,6 +39,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_big_uint` | `big_uint.hpp` | A quotient times the divisor, plus the rest, is the number again; text and bytes read again; `montgomery` gives what long division does |
 | `fuzz_cose` | `cbor_item.hpp`, `cose.hpp`, `cwt.hpp` | What they give lies in the input; an item has the size that `cbor.hpp` finds; claims come back after writing; a message is opened, and a changed one is not |
 | `fuzz_suit` | `suit.hpp` | Any signed manifest comes to an end within a bounded number of commands; nothing is done for a device before it was asked who it is; what an unsigned one gives is refused |
+| `fuzz_merkle_tree` | `merkle_tree.hpp` | With changes in the image or the tree, each read gives the original or `security_violation` |
 | `fuzz_database` | `database.hpp` | After a loss of power the state is that after some transaction, not older than the last durable one; damaged pages with correct CRCs give only errors or wrong values |
 | `fuzz_flash_log` | `flash_log.hpp` | After a loss of power at any step the newest records are there, in order; no unit is programmed twice between erases |
 | `fuzz_password` | `password.hpp` | A stored password from anywhere is refused, or takes no more work than the limits allow |
