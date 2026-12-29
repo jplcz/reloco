@@ -336,6 +336,7 @@
 #include <reloco/csv.hpp>
 #include <reloco/cwt.hpp>
 #include <reloco/deferred_allocator.hpp>
+#include <reloco/doip.hpp>
 #include <reloco/error_context.hpp>
 #include <reloco/error_errno.hpp>
 #include <reloco/fallible_singleton.hpp>
@@ -354,6 +355,7 @@
 #include <reloco/intrusive_ptr.hpp>
 #include <reloco/intrusive_rbtree.hpp>
 #include <reloco/intrusive_splay_tree.hpp>
+#include <reloco/lin.hpp>
 #include <reloco/lock_tags.hpp>
 #include <reloco/mem.hpp>
 #include <reloco/nmea.hpp>

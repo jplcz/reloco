@@ -12,6 +12,7 @@
 - `trace_context.hpp`: the `traceparent` and `tracestate` headers, which follow a request across services.
 - `nmea.hpp`: position, time and speed from GPS receivers (NMEA 0183), and sentences to them.
 - `cordic.hpp` and `quaternion.hpp`: sine, cosine and angles without floating point, and rotations in space.
+- `lin.hpp` and `doip.hpp`: the LIN bus, and vehicle diagnostics over Ethernet.
 
 ## v0.13.0
 

@@ -24,8 +24,10 @@
  * lock order is first observed.
  *
  * There is no generic weighted-shortest-path/traversal-algorithm layer
- * here (see the file's own docs on why: reloco never uses floating point,
- * so a "graph algorithms" module stays scoped to what integer-weighted,
+ * here (`graph.hpp` has shortest paths and topological sort, over edges
+ * stored in any way; see the file's own docs on why: reloco never uses
+ * floating point, so a "graph algorithms" module stays scoped to what
+ * integer-weighted,
  * allocator-fallible code can express) -- `digraph` only ever answers
  * reachability queries (`try_is_reachable`, `try_find_path`) needed to
  * explain *why* an edge was rejected, well suited to formatting a
