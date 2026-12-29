@@ -173,6 +173,8 @@ where, not a tutorial.
 | `quaternion.hpp` | `quaternion` | Rotations in space, from gyroscopes or angles, for `float`, `double` and `fixed_point` |
 | `lin.hpp` | `lin::node`, `lin::schedule`, `lin::header`, `lin::checksum` | The LIN bus of vehicles, for the commander and the responders; no I/O |
 | `doip.hpp` | `doip::tester`, `doip::entity`, `doip::vehicle`, `doip::read` | Vehicle diagnostics over Ethernet (ISO 13400-2), which carries `uds.hpp`; no I/O |
+| `base32.hpp` | `base32_encode`, `base32_decode` | Base32 (RFC 4648), also as people type it |
+| `one_time_password.hpp` | `totp`, `hotp`, `check_totp`, `check_hotp`, `write_otp_uri` | The codes that an app shows to log in with (RFC 6238 and 4226); needs a crypto library to be secure |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
 | `value_ptr.hpp` | `value_ptr<T>` | Nullable, non-owning pointer that rejects binding to prvalue temporaries |

@@ -304,6 +304,7 @@
 
 #include <reloco/alignment.hpp>
 #include <reloco/atomic_ring_buffer.hpp>
+#include <reloco/base32.hpp>
 #include <reloco/big_uint.hpp>
 #include <reloco/binary_heap.hpp>
 #include <reloco/boost_intrusive_adapter.hpp>
@@ -360,6 +361,7 @@
 #include <reloco/mem.hpp>
 #include <reloco/nmea.hpp>
 #include <reloco/non_zero.hpp>
+#include <reloco/one_time_password.hpp>
 #include <reloco/ordering.hpp>
 #include <reloco/outline_vec_deque.hpp>
 #include <reloco/outline_vector.hpp>
