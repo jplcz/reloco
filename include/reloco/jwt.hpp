@@ -103,7 +103,7 @@ struct RELOCO_POINTER text_room {
   explicit text_room(span<char> all RELOCO_LIFETIMEBOUND) noexcept : left(all) {}
 
   /** @brief The bytes that @p in stands for. */
-  [[nodiscard]] result<span<const char>> decode(string_view in) noexcept {
+  [[nodiscard]] RELOCO_LT_RETURN(room) result<span<const char>> decode(string_view in) noexcept {
     const auto n = base64_decode(in, left.as_writable_bytes(), base64_variant::url_unpadded);
     if (!n) {
       return reloco::unexpected(n.error() == error::invalid_argument ? error::bad_message : n.error());
@@ -111,7 +111,8 @@ struct RELOCO_POINTER text_room {
     return take(*n);
   }
   /** @brief The text of @p e, which is where it was if there is no escape in it. */
-  [[nodiscard]] result<string_view> text(const data_event &e RELOCO_LIFETIMEBOUND) noexcept {
+  [[nodiscard]] RELOCO_LT_RETURN(room)
+      RELOCO_LT_RETURN(event) result<string_view> text(const data_event &e RELOCO_LT_INNER(event)) noexcept {
     if (e.kind != data_kind::text) {
       return reloco::unexpected(error::bad_message);
     }
@@ -124,12 +125,12 @@ struct RELOCO_POINTER text_room {
     }
     return string_view(take(*n));
   }
-  [[nodiscard]] span<const char> take(std::size_t n) noexcept {
+  [[nodiscard]] RELOCO_LT_RETURN(room) span<const char> take(std::size_t n) noexcept {
     const span<const char> out = left.first(n);
     left = left.subspan(n);
     return out;
   }
-  span<char> left;
+  span<char> left RELOCO_LT(room);
 };
 
 /** @brief Whether the text of @p e is @p other, also if it has escapes. */
@@ -164,38 +165,57 @@ struct RELOCO_POINTER text_room {
   return at == other.size();
 }
 
-/** @brief Goes through the members of a JSON object: `on(name, value, reader)`, which may read on in a value that is an
- * array or an object; what it leaves is skipped. */
-template <typename On> [[nodiscard]] result<void> for_members(string_view json, On &&on) noexcept {
-  json_reader r(json);
-  const auto begin = r.next();
-  if (!begin || begin->kind != data_kind::begin_object) {
-    return reloco::unexpected(error::bad_message);
+/** @brief The next event, without a second copy of it on the stack. */
+[[nodiscard]] RELOCO_NOINLINE inline result<void> next_event(json_reader &r, data_event &to) noexcept {
+  const auto e = r.next();
+  if (!e) {
+    return reloco::unexpected(e.error());
   }
-  for (;;) {
-    const auto name = r.next();
-    if (!name) {
-      return reloco::unexpected(name.error());
-    }
-    if (name->kind == data_kind::end_object) {
-      break;
-    }
-    const auto value = r.next();
-    if (!value) {
-      return reloco::unexpected(value.error());
-    }
-    if (auto ok = on(*name, *value, r); !ok) {
-      return ok;
-    }
-    while (r.depth() > 1) {
-      if (auto ok = r.skip(); !ok) {
-        return ok;
-      }
-    }
-  }
-  const auto end = r.next();
-  return end ? result<void>() : reloco::unexpected(end.error());
+  to = *e;
+  return {};
 }
+/** @brief Skips what is left of the arrays and objects deeper than @p depth. Whatever is wrong with the JSON, also that
+ * it is too deep, is `bad_message`: more room would not help. */
+[[nodiscard]] RELOCO_NOINLINE inline result<void> leave(json_reader &r, std::size_t depth) noexcept {
+  while (r.depth() > depth) {
+    if (!r.skip()) {
+      return reloco::unexpected(error::bad_message);
+    }
+  }
+  return {};
+}
+/** @brief Goes through the members of a JSON object. */
+struct RELOCO_POINTER member_reader {
+  explicit member_reader(string_view json RELOCO_LIFETIMEBOUND) noexcept : reader(json) {}
+  /** @brief False after the last one, and only if nothing follows the object. Of a value that is an array or an object,
+   * what the caller has not read is skipped. */
+  [[nodiscard]] RELOCO_NOINLINE result<bool> next() noexcept {
+    if (begun) {
+      RELOCO_RETURN_IF_ERROR(leave(reader, 1));
+    } else {
+      const auto first = reader.next();
+      if (!first || first->kind != data_kind::begin_object) {
+        return reloco::unexpected(error::bad_message);
+      }
+      begun = true;
+    }
+    const auto key = reader.next();
+    if (!key) {
+      return reloco::unexpected(error::bad_message);
+    }
+    name = *key;
+    const auto after = reader.next(); // the value, or the end
+    if (!after) {
+      return reloco::unexpected(error::bad_message);
+    }
+    value = *after;
+    return name.kind != data_kind::end_object;
+  }
+  json_reader reader;
+  data_event name{};
+  data_event value{};
+  bool begun{false};
+};
 
 /** @brief Writes base64url, piece by piece. */
 class RELOCO_POINTER encoder {
@@ -320,35 +340,40 @@ private:
     return read_header(string_view(*header), room);
   }
   [[nodiscard]] RELOCO_NOINLINE result<void> read_header(string_view header, detail::jwt::text_room &room) noexcept {
+    detail::jwt::member_reader all(header);
     unsigned seen = 0;
-    auto ok = detail::jwt::for_members(
-        header, [&](const data_event &name, const data_event &value, json_reader &) noexcept -> result<void> {
-          const bool alg = detail::jwt::is_text(name, "alg");
-          const bool kid = detail::jwt::is_text(name, "kid");
-          const bool typ = detail::jwt::is_text(name, "typ");
-          if (detail::jwt::is_text(name, "crit")) {
-            return reloco::unexpected(error::unsupported_operation);
-          }
-          const unsigned bit = alg ? 1U : kid ? 2U : typ ? 4U : 0U;
-          if ((seen & bit) != 0) {
-            return reloco::unexpected(error::bad_message);
-          }
-          seen |= bit;
-          if (bit == 0) {
-            return {};
-          }
-          const auto v = room.text(value);
-          if (!v) {
-            return reloco::unexpected(v.error());
-          }
-          if (alg) {
-            algorithm_ = detail::jwt::algorithm_of(*v);
-          } else {
-            (kid ? key_id_ : type_) = *v;
-          }
-          return {};
-        });
-    return ok && (seen & 1U) == 0 ? reloco::unexpected(error::bad_message) : ok;
+    for (;;) {
+      const auto more = all.next();
+      if (!more) {
+        return reloco::unexpected(more.error());
+      }
+      if (!*more) {
+        return (seen & 1U) == 0 ? reloco::unexpected(error::bad_message) : result<void>();
+      }
+      const bool alg = detail::jwt::is_text(all.name, "alg");
+      const bool kid = detail::jwt::is_text(all.name, "kid");
+      const bool typ = detail::jwt::is_text(all.name, "typ");
+      if (detail::jwt::is_text(all.name, "crit")) {
+        return reloco::unexpected(error::unsupported_operation);
+      }
+      const unsigned bit = alg ? 1U : kid ? 2U : typ ? 4U : 0U;
+      if ((seen & bit) != 0) {
+        return reloco::unexpected(error::bad_message);
+      }
+      seen |= bit;
+      if (bit == 0) {
+        continue;
+      }
+      const auto v = room.text(all.value);
+      if (!v) {
+        return reloco::unexpected(v.error());
+      }
+      if (alg) {
+        algorithm_ = detail::jwt::algorithm_of(*v);
+      } else {
+        (kid ? key_id_ : type_) = *v;
+      }
+    }
   }
 
   string_view signed_{};
@@ -378,8 +403,7 @@ struct RELOCO_POINTER jwt_claims {
   [[nodiscard]] static result<jwt_claims> parse(string_view payload RELOCO_LIFETIMEBOUND,
                                                 span<char> room RELOCO_LIFETIMEBOUND = {}) noexcept {
     result<jwt_claims> out{jwt_claims()};
-    detail::jwt::text_room left(room);
-    if (auto ok = out->fill(payload, left); !ok) {
+    if (auto ok = out->fill(payload, room); !ok) {
       out = reloco::unexpected(ok.error());
     }
     return out;
@@ -409,38 +433,61 @@ struct RELOCO_POINTER jwt_claims {
 
 private:
   [[nodiscard]] RELOCO_NOINLINE result<void> fill(string_view payload RELOCO_LIFETIME_CAPTURE_BY_THIS,
-                                                  detail::jwt::text_room &room) noexcept {
+                                                  span<char> memory RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    detail::jwt::text_room room(memory);
+    detail::jwt::member_reader all(payload);
     more = payload;
     unsigned seen = 0;
-    return detail::jwt::for_members(
-        payload, [&](const data_event &name, const data_event &value, json_reader &r) noexcept -> result<void> {
-          std::size_t which = 0;
-          while (which < detail::jwt::claim_names.size() &&
-                 !detail::jwt::is_text(name, detail::jwt::claim_names[which])) {
-            ++which;
-          }
-          if (which == detail::jwt::claim_names.size()) {
-            return {};
-          }
-          if ((seen >> which & 1U) != 0) {
-            return reloco::unexpected(error::bad_message);
-          }
-          seen |= 1U << which;
-          if (which >= 4) {
-            const auto t = time_of(value);
-            (which == 4 ? expires : which == 5 ? not_before : issued) = t;
-            return t ? result<void>() : reloco::unexpected(error::bad_message);
-          }
-          if (which == 2 && value.kind == data_kind::begin_array) {
-            return read_list(payload, r);
-          }
-          const auto v = room.text(value);
-          if (!v) {
-            return reloco::unexpected(v.error());
-          }
-          (which == 0 ? issuer : which == 1 ? subject : which == 2 ? audience : id) = *v;
-          return {};
-        });
+    for (;;) {
+      const auto another = all.next();
+      if (!another) {
+        return reloco::unexpected(another.error());
+      }
+      if (!*another) {
+        return {};
+      }
+      std::size_t which = 0;
+      while (which < detail::jwt::claim_names.size() &&
+             !detail::jwt::is_text(all.name, detail::jwt::claim_names[which])) {
+        ++which;
+      }
+      if (which == detail::jwt::claim_names.size()) {
+        continue;
+      }
+      if ((seen >> which & 1U) != 0) {
+        return reloco::unexpected(error::bad_message);
+      }
+      seen |= 1U << which;
+      RELOCO_RETURN_IF_ERROR(take(which, payload, all, room));
+    }
+  }
+  /** @brief Takes the value of `claim_names[which]`. */
+  [[nodiscard]] RELOCO_NOINLINE result<void> take(std::size_t which,
+                                                  string_view payload RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                                                  detail::jwt::member_reader &all,
+                                                  detail::jwt::text_room &room) noexcept {
+    if (which >= 4) {
+      const auto t = time_of(all.value);
+      (which == 4 ? expires : which == 5 ? not_before : issued) = t;
+      return t ? result<void>() : reloco::unexpected(error::bad_message);
+    }
+    if (which == 2 && all.value.kind == data_kind::begin_array) {
+      return read_list(payload, all.reader);
+    }
+    const auto v = room.text(all.value);
+    if (!v) {
+      return reloco::unexpected(v.error());
+    }
+    if (which == 0) {
+      issuer = *v;
+    } else if (which == 1) {
+      subject = *v;
+    } else if (which == 2) {
+      audience = *v;
+    } else {
+      id = *v;
+    }
+    return {};
   }
   [[nodiscard]] result<void> read_list(string_view payload RELOCO_LIFETIME_CAPTURE_BY_THIS, json_reader &r) noexcept {
     const std::size_t begin = r.consumed() - 1; // the bracket
@@ -480,45 +527,39 @@ private:
   }
 };
 
-/** @brief Writes @p claims to @p out as the payload for `jwt_sign`. `invalid_argument` if `more` is no object, or has a
- * claim that is a member of `jwt_claims`, or `audiences` is no list of names. */
-[[nodiscard]] inline result<string_view> write_jwt_claims(const jwt_claims &claims,
-                                                          span<char> out RELOCO_LIFETIMEBOUND) noexcept {
-  // These two are copied as they are, after a look at them.
-  const string_view more = claims.more.trim_ascii();
-  if (!more.empty()) {
-    const auto ok = detail::jwt::for_members(
-        more, [](const data_event &name, const data_event &, json_reader &) noexcept -> result<void> {
-          for (const string_view own : detail::jwt::claim_names) {
-            if (detail::jwt::is_text(name, own)) {
-              return reloco::unexpected(error::invalid_argument);
-            }
-          }
-          return {};
-        });
-    if (!ok) {
-      return reloco::unexpected(error::invalid_argument);
-    }
-  }
-  const string_view list = claims.audience.empty() ? claims.audiences : string_view();
-  if (!list.empty()) {
-    json_reader r(list);
-    auto e = r.next();
-    if (!e || e->kind != data_kind::begin_array) {
-      return reloco::unexpected(error::invalid_argument);
-    }
-    do {
-      e = r.next();
-    } while (e && e->kind == data_kind::text);
-    if (!e || e->kind != data_kind::end_array) {
-      return reloco::unexpected(error::invalid_argument);
-    }
-    e = r.next();
-    if (!e) {
-      return reloco::unexpected(error::invalid_argument);
-    }
-  }
+namespace detail::jwt {
 
+/** @brief Whether @p more is an object without a claim that is a member of `jwt_claims`. */
+[[nodiscard]] RELOCO_NOINLINE inline bool are_other_claims(string_view more) noexcept {
+  member_reader all(more);
+  for (;;) {
+    const auto another = all.next();
+    if (!another || !*another) {
+      return another.has_value();
+    }
+    for (const string_view own : claim_names) {
+      if (is_text(all.name, own)) {
+        return false;
+      }
+    }
+  }
+}
+[[nodiscard]] RELOCO_NOINLINE inline bool is_list_of_names(string_view list) noexcept {
+  json_reader r(list);
+  data_event e;
+  if (!next_event(r, e) || e.kind != data_kind::begin_array) {
+    return false;
+  }
+  do {
+    if (!next_event(r, e)) {
+      return false;
+    }
+  } while (e.kind == data_kind::text);
+  return e.kind == data_kind::end_array && next_event(r, e).has_value();
+}
+/** @brief The claims that are not copied as they are; how many bytes that took. */
+[[nodiscard]] RELOCO_NOINLINE inline result<std::size_t> write_known_claims(const jwt_claims &claims,
+                                                                            span<char> out) noexcept {
   buffer_sink to(out.as_writable_bytes());
   json_writer w(to);
   w.begin_object();
@@ -543,8 +584,28 @@ private:
   if (auto ok = w.finish(); !ok) {
     return reloco::unexpected(ok.error());
   }
-  std::size_t size = to.size();
-  const auto add = [&out, &size](string_view name, string_view v, string_view last) noexcept {
+  return to.size();
+}
+
+} // namespace detail::jwt
+
+/** @brief Writes @p claims to @p out as the payload for `jwt_sign`. `invalid_argument` if `more` is no object, or has a
+ * claim that is a member of `jwt_claims`, or `audiences` is no list of names. */
+[[nodiscard]] inline result<string_view> write_jwt_claims(const jwt_claims &claims,
+                                                          span<char> out RELOCO_LIFETIMEBOUND) noexcept {
+  // These two are copied as they are, after a look at them.
+  const string_view more = claims.more.trim_ascii();
+  const string_view list = claims.audience.empty() ? claims.audiences : string_view();
+  if ((!more.empty() && !detail::jwt::are_other_claims(more)) ||
+      (!list.empty() && !detail::jwt::is_list_of_names(list))) {
+    return reloco::unexpected(error::invalid_argument);
+  }
+  const auto known = detail::jwt::write_known_claims(claims, out);
+  if (!known) {
+    return reloco::unexpected(known.error());
+  }
+  std::size_t size = *known;
+  auto add = [&out, &size](string_view name, string_view v, string_view last) noexcept {
     // {"iss":"x"} becomes {"iss":"x",name v last, where the brace is in v or last
     const string_view comma = size > 2 ? string_view(",") : string_view();
     --size;
@@ -595,7 +656,7 @@ write_signed(encoder &to, jwt_algorithm algorithm, string_view payload, const jw
   }
   return to.end();
 }
-[[nodiscard]] inline result<string_view> finish(encoder &to, span<const std::byte> signature) noexcept {
+[[nodiscard]] RELOCO_NOINLINE inline result<string_view> finish(encoder &to, span<const std::byte> signature) noexcept {
   if (auto ok = to.dot(); !ok) {
     return reloco::unexpected(ok.error());
   }
@@ -629,10 +690,20 @@ template <typename Hasher>
          : out.size() == 48 ? mac<hmac_sha384_hasher>(key.key, text, out)
                             : mac<hmac_sha512_hasher>(key.key, text, out);
 }
-template <typename Rsa, typename Digest>
+template <typename Signer>
+[[nodiscard]] RELOCO_NOINLINE result<string_view> sign_and_finish(Signer &key, encoder &to) noexcept {
+  const auto s = key.sign(to.text().as_bytes());
+  if (!s) {
+    return reloco::unexpected(s.error());
+  }
+  return finish(to, s->as_span());
+}
+/** @brief @p hash is one of the functions of `digest.hpp`. */
+template <typename Rsa, typename Hash>
 [[nodiscard]] RELOCO_NOINLINE result<void> verify_rsa(Rsa &rsa, const rsa_public_key &key, rsa_padding padding,
-                                                      const result<Digest> &digest,
+                                                      Hash hash, string_view text,
                                                       span<const std::byte> signature) noexcept {
+  const auto digest = hash(text.as_bytes());
   if (!digest) {
     return reloco::unexpected(digest.error());
   }
@@ -649,11 +720,7 @@ template <typename Signer>
   if (auto ok = detail::jwt::write_signed(to, jwt_algorithm_of<Signer>::value, payload, options); !ok) {
     return reloco::unexpected(ok.error());
   }
-  const auto s = key.sign(to.text().as_bytes());
-  if (!s) {
-    return reloco::unexpected(s.error());
-  }
-  return detail::jwt::finish(to, s->as_span());
+  return detail::jwt::sign_and_finish(key, to);
 }
 /** @brief The same with a key that both sides have. `invalid_argument` if it is too short. */
 [[nodiscard]] inline result<string_view> jwt_sign(const jwt_secret &key, string_view payload,
@@ -709,12 +776,14 @@ template <typename Rsa>
   }
   const bool pss = algorithm >= jwt_algorithm::ps256;
   const rsa_padding padding = pss ? rsa_padding::pss : rsa_padding::pkcs1;
-  const auto text = token.signed_text().as_bytes();
+  auto check = [&](auto hash) noexcept {
+    return detail::jwt::verify_rsa(rsa, key, padding, hash, token.signed_text(), token.signature());
+  };
   const auto ok = algorithm == jwt_algorithm::rs256 || algorithm == jwt_algorithm::ps256
-                      ? detail::jwt::verify_rsa(rsa, key, padding, sha256(text), token.signature())
+                      ? check([](span<const std::byte> text) noexcept { return sha256(text); })
                   : algorithm == jwt_algorithm::rs384 || algorithm == jwt_algorithm::ps384
-                      ? detail::jwt::verify_rsa(rsa, key, padding, sha384(text), token.signature())
-                      : detail::jwt::verify_rsa(rsa, key, padding, sha512(text), token.signature());
+                      ? check([](span<const std::byte> text) noexcept { return sha384(text); })
+                      : check([](span<const std::byte> text) noexcept { return sha512(text); });
   if (!ok) {
     return reloco::unexpected(ok.error());
   }

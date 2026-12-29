@@ -139,7 +139,7 @@ public:
 
 private:
   friend class openssl_dtls;
-  openssl_dtls_session(openssl_session s RELOCO_LIFETIMEBOUND,
+  openssl_dtls_session(openssl_session &&s RELOCO_LIFETIMEBOUND,
                        const detail::openssl_dtls_state &state RELOCO_LIFETIMEBOUND, bool server) noexcept
       : tls_(std::move(s)), state_(std::addressof(state)), listening_(server) {}
 
@@ -291,11 +291,12 @@ public:
   }
 
   /** @brief Of a client: a connection to @p host, a name or an address, which the certificate has to be for. */
-  [[nodiscard]] result<openssl_dtls_session> client_session(string_view host) const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<openssl_dtls_session>
+  client_session(string_view host) const noexcept RELOCO_LIFETIMEBOUND {
     return finish(tls_.client_session(host));
   }
   /** @brief Of a client with a key: a connection to the server that has it too. */
-  [[nodiscard]] result<openssl_dtls_session> client_session() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<openssl_dtls_session> client_session() const noexcept RELOCO_LIFETIMEBOUND {
     if (tls_.state_->server || state_->keys.empty()) {
       return reloco::unexpected(error::invalid_argument);
     }
@@ -306,7 +307,7 @@ public:
     return finish(std::move(s));
   }
   /** @brief Of a server: the next connection. */
-  [[nodiscard]] result<openssl_dtls_session> server_session() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<openssl_dtls_session> server_session() const noexcept RELOCO_LIFETIMEBOUND {
     return finish(tls_.server_session());
   }
 
@@ -352,7 +353,8 @@ private:
     }
     return {};
   }
-  [[nodiscard]] result<openssl_dtls_session> finish(result<openssl_session> s) const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<openssl_dtls_session>
+  finish(result<openssl_session> &&s) const noexcept RELOCO_LIFETIMEBOUND {
     if (!s) {
       return reloco::unexpected(s.error());
     }
@@ -367,7 +369,7 @@ private:
   // OpenSSL calls these during a handshake.
 
   /** @brief The session that @p ssl belongs to. */
-  [[nodiscard]] static openssl_dtls_session &session_of(const ::SSL *ssl) noexcept {
+  [[nodiscard]] static openssl_dtls_session &session_of(const ::SSL *ssl RELOCO_LIFETIMEBOUND) noexcept {
     RELOCO_UNSAFE("the BIO is that of attach(), whose data is the session") {
       return *static_cast<openssl_dtls_session *>(::BIO_get_data(::SSL_get_rbio(ssl)));
     }

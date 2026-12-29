@@ -68,6 +68,7 @@
 #include "../error.hpp"
 #include "../expected.hpp"
 #include "../lifetime.hpp"
+#include "../mem.hpp"
 #include "../net/address.hpp"
 #include "../optional.hpp"
 #include "../optional_ref.hpp"
@@ -109,17 +110,15 @@ template <typename Reactor, typename Tls> class dtls_core;
 /** @brief Datagrams that wait, each with an address. */
 class RELOCO_OWNER dtls_queue {
 public:
-  [[nodiscard]] result<void> open(std::size_t count, std::size_t size,
-                                  allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    auto bytes = vector<std::byte>::try_allocate_sized(alloc, count * size);
-    auto heads = vector<head>::try_allocate_sized(alloc, count);
-    if (!bytes || !heads) {
-      return reloco::unexpected(!bytes ? bytes.error() : heads.error());
-    }
-    bytes_ = std::move(*bytes);
-    heads_ = std::move(*heads);
+  /** @brief Forgets what there was. After an error it is always full. */
+  [[nodiscard]] RELOCO_NOINLINE result<void> open(std::size_t count, std::size_t size,
+                                                  allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    heads_.clear();
+    first_ = 0;
+    count_ = 0;
     size_ = size;
-    return {};
+    RELOCO_RETURN_IF_ERROR(allocate(bytes_, count * size, alloc));
+    return allocate(heads_, count, alloc);
   }
   [[nodiscard]] bool empty() const noexcept { return count_ == 0; }
   [[nodiscard]] bool full() const noexcept { return count_ == heads_.size(); }
@@ -147,6 +146,16 @@ private:
     reloco::net::socket_address address{reloco::net::ipv4_address::any(), 0};
     std::size_t size{0};
   };
+  template <typename T>
+  [[nodiscard]] static RELOCO_NOINLINE result<void>
+  allocate(vector<T> &to, std::size_t count, allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(to)) noexcept {
+    auto made = vector<T>::try_allocate_sized(alloc, count);
+    if (!made) {
+      return reloco::unexpected(made.error());
+    }
+    to = std::move(*made);
+    return {};
+  }
   [[nodiscard]] span<std::byte> slot(std::size_t i) noexcept RELOCO_LIFETIMEBOUND {
     return span<std::byte>(bytes_).subspan(i * size_, size_);
   }
@@ -196,16 +205,12 @@ public:
   /** @brief A number for the other side's address, to make its cookie from. */
   [[nodiscard]] id_type id() const noexcept {
     id_type out{};
-    std::size_t at = 0;
-    const auto add = [&out, &at](span<const std::uint8_t> octets) noexcept {
-      for (const std::uint8_t o : octets) {
-        out[at++] = std::byte{o};
-      }
-    };
     if (const auto v4 = peer_.ipv4()) {
-      add(v4->octets().as_span());
+      const auto octets = v4->octets();
+      out.as_span().first(octets.size()).copy_from(span<const std::uint8_t>(octets).as_bytes());
     } else if (const auto v6 = peer_.ipv6()) {
-      add(v6->octets().as_span());
+      const auto octets = v6->octets();
+      out.as_span().first(octets.size()).copy_from(span<const std::uint8_t>(octets).as_bytes());
     }
     out[16] = static_cast<std::byte>(peer_.port() >> 8U);
     out[17] = static_cast<std::byte>(peer_.port() & 0xFFU);
@@ -213,6 +218,9 @@ public:
   }
   /** @brief The other side has shown its cookie, so it gets what is sent to its address. */
   void confirm() noexcept { confirmed_ = true; }
+  /** @brief Keeps the name of the key that the other side has, for sessions whose library does not. */
+  void name(string_view identity) noexcept { name_ = tls_text(identity); }
+  [[nodiscard]] string_view name() const noexcept RELOCO_LIFETIMEBOUND { return name_.view(); }
 
 private:
   template <typename, typename> friend class detail::dtls_core;
@@ -223,6 +231,7 @@ private:
   instant now_{};
   bool blocked_{false}; // the last one had no room
   bool confirmed_{false};
+  tls_text name_{};
 };
 
 namespace detail {
@@ -249,7 +258,7 @@ public:
   dtls_keys &operator=(const dtls_keys &) = delete;
   ~dtls_keys() = default;
 
-  [[nodiscard]] result<void> add(string_view identity, span<const std::byte> key) noexcept {
+  [[nodiscard]] RELOCO_NOINLINE result<void> add(string_view identity, span<const std::byte> key) noexcept {
     if (identity.empty() || identity.size() > 120 || identity.contains('\0') || key.empty() || key.size() > 64 ||
         find(identity)) {
       return reloco::unexpected(error::invalid_argument);
@@ -258,10 +267,11 @@ public:
     if (!name) {
       return reloco::unexpected(name.error());
     }
-    entry e{std::move(*name)};
+    RELOCO_RETURN_IF_ERROR(keys_.try_emplace_back(std::move(*name)));
+    entry &e = keys_[keys_.size() - 1];
     e.key.as_span().first(key.size()).copy_from(key);
     e.size = key.size();
-    return keys_.try_push_back(std::move(e));
+    return {};
   }
   [[nodiscard]] optional<span<const std::byte>> find(string_view identity) const noexcept RELOCO_LIFETIMEBOUND {
     for (const entry &e : keys_) {
@@ -316,7 +326,8 @@ public:
   dtls_core &operator=(const dtls_core &) = delete;
   ~dtls_core() = default;
 
-  [[nodiscard]] result<void> open(const dtls_options &options, allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<void> open(const dtls_options &options,
+                                  allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
     if (options.peers == 0 || options.queue == 0 || options.datagram < 512 || options.datagram > 65000) {
       return reloco::unexpected(error::invalid_argument);
     }
@@ -325,6 +336,7 @@ public:
       return reloco::unexpected(error::invalid_state);
     }
     options_ = options;
+    received_.clear();                                                         // until all is there
     const std::size_t largest = std::max(options.datagram, std::size_t{1500}); // the other side may send more
     auto bytes = vector<std::byte>::try_allocate_sized(alloc, largest);
     if (!bytes) {
@@ -339,16 +351,16 @@ public:
     broken_ = nullopt;
     return {};
   }
-  void serve(value_ptr<const Tls> tls) const noexcept {
+  void serve(value_ptr<const Tls> tls RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
     const guard g(lock_);
     server_ = tls;
   }
-  [[nodiscard]] result<void> connect(const reloco::net::socket_address &to, session_type session) const noexcept {
+  [[nodiscard]] result<void> connect(const reloco::net::socket_address &to, session_type &&session) const noexcept {
     const guard g(lock_);
     if (received_.empty()) {
       return reloco::unexpected(error::not_initialized);
     }
-    for (auto &p : peers_) {
+    for (const auto &p : peers()) {
       p->gone = p->gone || p->address == to;
     }
     sweep();
@@ -356,14 +368,14 @@ public:
     if (!made) {
       return reloco::unexpected(made.error());
     }
-    advance(**made, time());
+    advance(*made, time());
     sweep();
     (void)pump_.post();
     return {};
   }
   void disconnect(const reloco::net::socket_address &from) const noexcept {
     const guard g(lock_);
-    for (auto &p : peers_) {
+    for (const auto &p : peers()) {
       if (p->address == from) {
         p->wire.now_ = time();
         if (p->ready) {
@@ -478,24 +490,26 @@ private:
   static constexpr std::size_t overhead = 80; // of a record, at most
 
   struct peer {
-    peer(const reloco::net::socket_address &a, session_type s, bool out, std::size_t limit, dtls_queue &queue,
-         instant now) noexcept
-        : address(a), session(std::move(s)), wire(a, limit, queue), begun(now), last(now), outgoing(out) {}
+    peer(const reloco::net::socket_address &a, session_type &&s, bool out, std::size_t limit,
+         dtls_queue &queue RELOCO_LIFETIMEBOUND, instant now) noexcept
+        : address(a), begun(now), outgoing(out), session(std::move(s)), wire(a, limit, queue), last(now) {}
     peer(const peer &) = delete;
     peer &operator=(const peer &) = delete;
     ~peer() = default;
     reloco::net::socket_address address;
-    session_type session;
-    dtls_wire wire;
-    instant begun;
-    instant last;
-    optional<error> failed{};
-    array<std::byte, 32> hello{}; // of a client: see hello_of()
-    bool outgoing;                // we began it
-    bool ready{false};            // the handshake is done
-    bool gone{false};
+    const instant begun;
+    const bool outgoing; // we began it
+    RELOCO_UNSAFE("changed only under the core's lock") mutable session_type session;
+    RELOCO_UNSAFE("changed only under the core's lock") mutable dtls_wire wire;
+    RELOCO_UNSAFE("changed only under the core's lock") mutable instant last;
+    RELOCO_UNSAFE("changed only under the core's lock") mutable optional<error> failed {};
+    RELOCO_UNSAFE("changed only under the core's lock") mutable array<std::byte, 32> hello {}; // see hello_of()
+    RELOCO_UNSAFE("changed only under the core's lock") mutable bool ready { false };          // the handshake is done
+    RELOCO_UNSAFE("changed only under the core's lock") mutable bool gone { false };
   };
 
+  /** @brief They are changed one by one, through their own fields; only sweep(), evict() and add() change the list. */
+  [[nodiscard]] const vector<unique_ptr<peer>> &peers() const noexcept RELOCO_LIFETIMEBOUND { return peers_; }
   [[nodiscard]] instant time() const noexcept {
     RELOCO_UNSAFE("the constructor's reactor, which outlives this") { return reactor_->now(); }
   }
@@ -504,35 +518,37 @@ private:
   [[nodiscard]] bool idle() const noexcept { return (reading_ || timed_) && !wanted(); }
 
   /** @brief The connection to @p address: the one in use, or else one that is being made. */
-  [[nodiscard]] optional<peer &> find(const reloco::net::socket_address &address) const noexcept {
-    optional<peer &> out;
-    for (auto &p : peers_) {
+  [[nodiscard]] optional<const peer &> find(const reloco::net::socket_address &address) const noexcept {
+    optional<const peer &> out;
+    for (const auto &p : peers()) {
       if (p->address == address && !p->gone && (!out || p->ready)) {
         out = *p;
       }
     }
     return out;
   }
-  void sweep() const noexcept {
+  RELOCO_NOINLINE void sweep() const noexcept {
     for (std::size_t i = peers_.size(); i-- != 0;) {
-      if (peers_[i]->gone) {
+      if (peers()[i]->gone) {
         (void)peers_.try_erase_at(i);
       }
     }
   }
   /** @brief Makes room, if it can: from clients that have not shown their cookie, then from those that are silent. */
-  void evict() const noexcept {
+  RELOCO_NOINLINE void evict() const noexcept {
     std::size_t victim = peers_.size();
+    instant since{};
     unsigned best = 0;
     const instant now = time();
     for (std::size_t i = 0; i < peers_.size(); ++i) {
-      const peer &p = *peers_[i];
+      const peer &p = *peers()[i];
       const unsigned rank = p.outgoing                                 ? 0U
                             : !p.ready && !p.wire.confirmed_           ? 2U
                             : p.ready && now >= p.last + options_.idle ? 1U
                                                                        : 0U;
-      if (rank > best || (rank != 0 && rank == best && p.last < peers_[victim]->last)) {
+      if (rank > best || (rank != 0 && rank == best && p.last < since)) {
         victim = i;
+        since = p.last;
         best = rank;
       }
     }
@@ -540,27 +556,27 @@ private:
       (void)peers_.try_erase_at(victim);
     }
   }
-  [[nodiscard]] result<value_ptr<peer>> add(const reloco::net::socket_address &address, session_type session,
-                                            bool outgoing) const noexcept {
+  [[nodiscard]] RELOCO_NOINLINE result<const peer &> add(const reloco::net::socket_address &address,
+                                                         session_type &&session,
+                                                         bool outgoing) const noexcept RELOCO_LIFETIMEBOUND {
     if (peers_.size() == options_.peers) {
       evict();
     }
     if (peers_.size() == options_.peers) {
       return reloco::unexpected(error::capacity_exceeded);
     }
+    const instant now = time();
     auto made = unique_ptr<peer>::try_allocate(peers_.get_allocator(), address, std::move(session), outgoing,
-                                               options_.datagram, out_, time());
+                                               options_.datagram, out_, now);
     if (!made) {
       return reloco::unexpected(made.error());
     }
-    RELOCO_UNSAFE("the peer stays at its address until it is erased, under the same lock") {
-      const value_ptr<peer> p(made->get());
-      p->session.attach(p->wire);
-      RELOCO_RETURN_IF_ERROR(peers_.try_push_back(std::move(*made)));
-      return p;
-    }
+    RELOCO_RETURN_IF_ERROR(peers_.try_push_back(std::move(*made)));
+    const peer &p = *peers()[peers_.size() - 1];
+    p.session.attach(p.wire);
+    return p;
   }
-  void fail(peer &p, error why) const noexcept {
+  RELOCO_NOINLINE void fail(const peer &p, error why) const noexcept {
     failure_ = tls_text(p.session.failure());
     if (p.outgoing) {
       p.failed = why; // for who sends
@@ -571,7 +587,7 @@ private:
   }
 
   /** @brief Has a session do what it can with what is on its wire. */
-  void advance(peer &p, instant now) const noexcept {
+  RELOCO_NOINLINE void advance(const peer &p, instant now) const noexcept {
     p.wire.now_ = now;
     if (!p.ready) {
       if (const auto r = p.session.handshake(); !r) {
@@ -582,7 +598,7 @@ private:
       }
       p.ready = true;
       p.last = now;
-      for (auto &other : peers_) { // from before the other side began anew
+      for (const auto &other : peers()) { // from before the other side began anew
         other->gone = other->gone || (other->address == p.address && other.get() != std::addressof(p));
       }
       output_.wake_all();
@@ -607,11 +623,27 @@ private:
       input_.wake_first();
     }
   }
-  void take(span<const std::byte> bytes, const reloco::net::socket_address &from) const noexcept {
+  /** @brief A client that is not known yet. */
+  RELOCO_NOINLINE void welcome(span<const std::byte> bytes, const reloco::net::socket_address &from,
+                               const array<std::byte, 32> &hello, instant now) const noexcept {
+    for (const auto &p : peers()) {
+      p->gone = p->gone || (p->address == from && !p->outgoing && !p->wire.confirmed_);
+    }
+    sweep();
+    RELOCO_UNSAFE("serve()'s settings, which outlive this") {
+      if (auto session = server_->server_session()) {
+        if (const auto made = add(from, std::move(*session), false)) {
+          made->hello = hello;
+          feed(*made, bytes, now);
+        }
+      }
+    }
+  }
+  RELOCO_NOINLINE void take(span<const std::byte> bytes, const reloco::net::socket_address &from) const noexcept {
     const auto hello = hello_of(bytes);
     const instant now = time();
     bool known = false;
-    for (auto &p : peers_) {
+    for (const auto &p : peers()) {
       if (p->address != from || p->gone || p->failed) {
         continue;
       }
@@ -624,28 +656,19 @@ private:
       }
     }
     if (hello && !known && server_) {
-      for (auto &p : peers_) {
-        p->gone = p->gone || (p->address == from && !p->outgoing && !p->wire.confirmed_);
-      }
-      sweep();
-      RELOCO_UNSAFE("serve()'s settings, which outlive this") {
-        if (auto session = server_->server_session()) {
-          if (const auto made = add(from, std::move(*session), false)) {
-            (*made)->hello = *hello;
-            feed(**made, bytes, now);
-          }
-        }
-      }
+      welcome(bytes, from, *hello, now);
     }
     sweep();
   }
-  void feed(peer &p, span<const std::byte> bytes, instant now) const noexcept {
+  RELOCO_NOINLINE void feed(const peer &p, span<const std::byte> bytes, instant now) const noexcept {
     const bool confirmed = p.wire.confirmed_;
-    p.wire.in_ = bytes;
-    advance(p, now);
-    p.wire.in_ = {};
+    RELOCO_UNSAFE("the wire has the bytes only until the call is over") {
+      p.wire.in_ = unsafe_unbound(bytes);
+      advance(p, now);
+      p.wire.in_ = {};
+    }
     if (!confirmed && p.wire.confirmed_) { // it is there, so it has given up what it had begun before
-      for (auto &other : peers_) {
+      for (const auto &other : peers()) {
         other->gone = other->gone || (other->address == p.address && other.get() != std::addressof(p) &&
                                       !other->outgoing && !other->ready);
       }
@@ -655,7 +678,7 @@ private:
   /** @brief When something has to be done again although nothing came. */
   [[nodiscard]] optional<instant> due(instant now) const noexcept {
     optional<instant> out;
-    for (auto &p : peers_) {
+    for (const auto &p : peers()) {
       if (p->ready || p->failed) {
         continue;
       }
@@ -692,6 +715,11 @@ private:
       next = wants ? due(time()) : nullopt;
       timed_ = next.has_value();
     }
+    start(out, to, in, unwanted, next);
+  }
+  RELOCO_NOINLINE void start(span<const std::byte> out RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                             const reloco::net::socket_address &to, span<std::byte> in RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                             bool unwanted, const optional<instant> &next) const noexcept {
     RELOCO_UNSAFE("as in the constructor, whose reactor and socket outlive this; the memory given away here does not "
                   "move, and is left alone until the operation ends") {
       const pinned_self<const dtls_core> self(this);
@@ -712,13 +740,13 @@ private:
     }
   }
   /** @brief One was sent, or lost at once: both sides have to live with that. */
-  void wrote() const noexcept {
+  RELOCO_NOINLINE void wrote() const noexcept {
     {
       const guard g(lock_);
       writing_ = false;
       out_.pop();
       output_.wake_all();
-      for (auto &p : peers_) {
+      for (const auto &p : peers()) {
         if (p->wire.blocked_ && !p->failed && !out_.full()) {
           p->wire.blocked_ = false;
           advance(*p, time());
@@ -728,7 +756,7 @@ private:
     }
     pump();
   }
-  void got(const result<datagram> &d) const noexcept {
+  RELOCO_NOINLINE void got(const result<datagram> &d) const noexcept {
     {
       const guard g(lock_);
       reading_ = false;
@@ -747,7 +775,7 @@ private:
     {
       const guard g(lock_);
       const instant now = time();
-      for (auto &p : peers_) {
+      for (const auto &p : peers()) {
         if (p->ready || p->failed) {
           continue;
         }

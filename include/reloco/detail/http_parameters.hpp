@@ -15,6 +15,7 @@
 
 namespace reloco::http::detail {
 
+/** @brief RFC 9110 `tchar`: what methods and the names of headers are made of. */
 [[nodiscard]] constexpr bool is_token_char(char c) noexcept {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
          string_view("!#$%&'*+-.^_`|~").find(c) != string_view::npos;
@@ -36,7 +37,8 @@ struct RELOCO_POINTER parameter {
 };
 
 /** @brief Takes the text up to @p separator, or to the end, from the front of @p rest; one in quotes does not count. */
-[[nodiscard]] constexpr string_view take_element(string_view &rest RELOCO_LIFETIMEBOUND, char separator) noexcept {
+[[nodiscard]] RELOCO_LT_RETURN(header) constexpr string_view
+    take_element(string_view &rest RELOCO_LT_INNER(header), char separator) noexcept {
   bool quoted = false;
   std::size_t i = 0;
   for (; i < rest.size() && (quoted || rest[i] != separator); ++i) {
@@ -64,8 +66,8 @@ struct RELOCO_POINTER parameter {
   return out;
 }
 /** @brief The value of @p name, in any case, behind the first semicolon of @p header. */
-[[nodiscard]] constexpr optional<string_view> find_parameter(string_view header RELOCO_LIFETIMEBOUND,
-                                                             string_view name) noexcept {
+[[nodiscard]] RELOCO_NOINLINE constexpr optional<string_view> find_parameter(string_view header RELOCO_LIFETIMEBOUND,
+                                                                             string_view name) noexcept {
   (void)take_element(header, ';');
   while (!header.empty()) {
     const parameter p = split_parameter(take_element(header, ';'));

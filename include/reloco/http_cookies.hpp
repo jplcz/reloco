@@ -33,6 +33,7 @@
 #include "civil_time.hpp"
 #include "default_allocator.hpp"
 #include "detail/http_parameters.hpp"
+#include "detail/text_out.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
@@ -141,30 +142,11 @@ struct RELOCO_POINTER set_cookie {
   /** @brief Reads a `Set-Cookie` header. `bad_message` if it has no name. What it says wrongly is left out, as browsers
    * do. */
   [[nodiscard]] static result<set_cookie> parse(string_view header RELOCO_LIFETIMEBOUND) noexcept {
-    set_cookie c;
-    c.secure = false;
-    c.http_only = false;
-    for (const char ch : header) {
-      if (static_cast<unsigned char>(ch) < ' ' && ch != '\t') {
-        return reloco::unexpected(error::bad_message);
-      }
+    result<set_cookie> out{set_cookie()};
+    if (auto ok = out->read(header); !ok) {
+      out = reloco::unexpected(ok.error());
     }
-    std::size_t end = header.find(';');
-    const string_view pair = header.substr(0, end);
-    const std::size_t equals = pair.find('=');
-    c.name = equals == string_view::npos ? string_view() : pair.substr(0, equals).trim_ascii();
-    if (c.name.empty()) {
-      return reloco::unexpected(error::bad_message);
-    }
-    c.value = pair.substr(equals + 1).trim_ascii();
-    while (end != string_view::npos) {
-      header = header.substr(end + 1);
-      end = header.find(';');
-      const string_view one = header.substr(0, end);
-      const std::size_t at = one.find('=');
-      c.take(one.substr(0, at).trim_ascii(), at == string_view::npos ? string_view() : one.substr(at + 1).trim_ascii());
-    }
-    return c;
+    return out;
   }
 
   /** @brief Writes the `Set-Cookie` header to @p out. `invalid_argument` for characters that cannot be in one, and for
@@ -185,28 +167,20 @@ struct RELOCO_POINTER set_cookie {
         (host && (!secure || !domain.empty() || path != "/"))) {
       return reloco::unexpected(error::invalid_argument);
     }
-    std::size_t n = 0;
-    const auto put = [&out, &n](string_view s) noexcept {
-      for (const char ch : s) {
-        if (n < out.size()) {
-          out[n] = ch;
-        }
-        ++n;
-      }
-    };
-    put(name);
-    put("=");
-    put(value);
+    reloco::detail::text_out w(out);
+    w.put(name);
+    w.put("=");
+    w.put(value);
     if (!domain.empty()) {
-      put("; Domain=");
-      put(domain);
+      w.put("; Domain=");
+      w.put(domain);
     }
     if (!path.empty()) {
-      put("; Path=");
-      put(path);
+      w.put("; Path=");
+      w.put(path);
     }
     if (max_age) {
-      put("; Max-Age=");
+      w.put("; Max-Age=");
       array<char, 20> digits{};
       std::size_t at = digits.size();
       auto rest = static_cast<std::uint64_t>(*max_age < 0 ? 0 : *max_age);
@@ -214,25 +188,47 @@ struct RELOCO_POINTER set_cookie {
         digits[--at] = static_cast<char>('0' + rest % 10U);
         rest /= 10U;
       } while (rest != 0);
-      put(string_view(span<const char>(digits.as_span().subspan(at))));
+      w.put(string_view(span<const char>(digits.as_span().subspan(at))));
     }
     if (expires) {
-      put("; Expires=");
-      put(expires->to_http_date().view());
+      w.put("; Expires=");
+      w.put(expires->to_http_date().view());
     }
-    put(secure ? string_view("; Secure") : string_view());
-    put(http_only ? string_view("; HttpOnly") : string_view());
-    put(same_site == http::same_site::lax      ? string_view("; SameSite=Lax")
-        : same_site == http::same_site::strict ? string_view("; SameSite=Strict")
-                                               : string_view("; SameSite=None"));
-    if (n > out.size()) {
-      return reloco::unexpected(error::capacity_exceeded);
-    }
-    return string_view(span<const char>(out.first(n)));
+    w.put(secure ? string_view("; Secure") : string_view());
+    w.put(http_only ? string_view("; HttpOnly") : string_view());
+    w.put(same_site == http::same_site::lax      ? string_view("; SameSite=Lax")
+          : same_site == http::same_site::strict ? string_view("; SameSite=Strict")
+                                                 : string_view("; SameSite=None"));
+    return w.finish();
   }
 
 private:
-  void take(string_view key, string_view v) noexcept {
+  [[nodiscard]] RELOCO_NOINLINE result<void> read(string_view header RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    secure = false;
+    http_only = false;
+    for (const char ch : header) {
+      if (static_cast<unsigned char>(ch) < ' ' && ch != '\t') {
+        return reloco::unexpected(error::bad_message);
+      }
+    }
+    std::size_t end = header.find(';');
+    const string_view pair = header.substr(0, end);
+    const std::size_t equals = pair.find('=');
+    name = equals == string_view::npos ? string_view() : pair.substr(0, equals).trim_ascii();
+    if (name.empty()) {
+      return reloco::unexpected(error::bad_message);
+    }
+    value = pair.substr(equals + 1).trim_ascii();
+    while (end != string_view::npos) {
+      header = header.substr(end + 1);
+      end = header.find(';');
+      const string_view one = header.substr(0, end);
+      const std::size_t at = one.find('=');
+      take(one.substr(0, at).trim_ascii(), at == string_view::npos ? string_view() : one.substr(at + 1).trim_ascii());
+    }
+    return {};
+  }
+  RELOCO_NOINLINE void take(string_view key, string_view v RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     if (key.eq_ignore_ascii_case(string_view("domain"))) {
       domain = v.starts_with(".") ? v.substr(1) : v;
     } else if (key.eq_ignore_ascii_case(string_view("path"))) {
@@ -300,26 +296,9 @@ public:
     if (until && !(now < *until)) {
       return true; // that deleted it
     }
-    entry e;
-    auto name = string::try_allocate(alloc_, c.name);
-    auto value = string::try_allocate(alloc_, c.value);
-    auto at = string::try_allocate(alloc_, domain);
-    auto under = string::try_allocate(alloc_, below);
-    if (!name || !value || !at || !under) {
-      return reloco::unexpected(error::allocation_failed);
-    }
-    e.name = std::move(*name);
-    e.value = std::move(*value);
-    e.domain = std::move(*at);
-    e.path = std::move(*under);
-    e.until = until;
-    e.secure = c.secure;
-    e.only_host = c.domain.empty();
-    if (all_.size() >= most_) {
+    RELOCO_RETURN_IF_ERROR(add(c, domain, below, until));
+    if (all_.size() > most_) {
       (void)all_.try_erase_at(0);
-    }
-    if (auto ok = all_.try_push_back(std::move(e)); !ok) {
-      return reloco::unexpected(ok.error());
     }
     return true;
   }
@@ -328,15 +307,7 @@ public:
   [[nodiscard]] result<string_view> write(string_view host, string_view path, bool secure, const civil_time &now,
                                           span<char> out RELOCO_LIFETIMEBOUND) const noexcept {
     const string_view target = path.substr(0, path.find('?'));
-    std::size_t n = 0;
-    const auto put = [&out, &n](string_view s) noexcept {
-      for (const char ch : s) {
-        if (n < out.size()) {
-          out[n] = ch;
-        }
-        ++n;
-      }
-    };
+    reloco::detail::text_out w(out);
     // Those with longer paths first.
     for (std::size_t length = longest_path(~std::size_t{0}); length != 0; length = longest_path(length)) {
       for (const entry &e : all_) {
@@ -345,16 +316,13 @@ public:
             !covers(e.path.view(), target)) {
           continue;
         }
-        put(n == 0 ? string_view() : string_view("; "));
-        put(e.name.view());
-        put("=");
-        put(e.value.view());
+        w.put(w.size == 0 ? string_view() : string_view("; "));
+        w.put(e.name.view());
+        w.put("=");
+        w.put(e.value.view());
       }
     }
-    if (n > out.size()) {
-      return reloco::unexpected(error::capacity_exceeded);
-    }
-    return string_view(span<const char>(out.first(n)));
+    return w.finish();
   }
   [[nodiscard]] std::size_t size() const noexcept { return all_.size(); }
   void clear() noexcept { all_.clear(); }
@@ -390,6 +358,38 @@ private:
     path = path.substr(0, path.find('?'));
     const std::size_t slash = path.rfind('/');
     return !path.starts_with("/") || slash == 0 ? string_view("/") : path.substr(0, slash);
+  }
+  [[nodiscard]] static RELOCO_NOINLINE result<void> copy(allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(to),
+                                                         string_view from, string &to) noexcept {
+    auto made = string::try_allocate(alloc, from);
+    if (!made) {
+      return reloco::unexpected(made.error());
+    }
+    to = std::move(*made);
+    return {};
+  }
+  [[nodiscard]] static RELOCO_NOINLINE result<void> fill(allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(e), entry &e,
+                                                         const set_cookie &c, string_view domain,
+                                                         string_view path) noexcept {
+    RELOCO_RETURN_IF_ERROR(copy(alloc, c.name, e.name));
+    RELOCO_RETURN_IF_ERROR(copy(alloc, c.value, e.value));
+    RELOCO_RETURN_IF_ERROR(copy(alloc, domain, e.domain));
+    return copy(alloc, path, e.path);
+  }
+  [[nodiscard]] RELOCO_NOINLINE result<void> add(const set_cookie &c, string_view domain, string_view path,
+                                                 const optional<civil_time> &until) noexcept {
+    RELOCO_RETURN_IF_ERROR(all_.try_emplace_back());
+    const allocator_ref alloc = alloc_;
+    const std::size_t at = all_.size() - 1;
+    entry &e = all_[at];
+    e.until = until;
+    e.secure = c.secure;
+    e.only_host = c.domain.empty();
+    const result<void> done = fill(alloc, e, c, domain, path);
+    if (!done) {
+      (void)all_.try_erase_at(at);
+    }
+    return done;
   }
   /** @brief The length of the longest path that is shorter than @p than; 0 if there is none, as all begin with "/". */
   [[nodiscard]] std::size_t longest_path(std::size_t than) const noexcept {

@@ -39,6 +39,7 @@
 #include "constant_time.hpp"
 #include "detail/crypto/md5.hpp"
 #include "detail/http_parameters.hpp"
+#include "detail/text_out.hpp"
 #include "digest.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -81,29 +82,26 @@ struct RELOCO_POINTER credentials {
   }
   out.first(scheme.size()).copy_from(span<const char>(scheme));
   std::size_t n = scheme.size();
-  array<std::byte, 48> group{};
+  array<std::byte, 12> group{}; // as many as give whole characters
   std::size_t held = 0;
-  bool full = false;
-  const auto flush = [&]() noexcept {
-    const auto done = base64_encode(group.as_span().first(held), out.subspan(n));
-    n += done.value_or(0);
-    full = full || !done;
-    held = 0;
-  };
-  const auto put = [&](string_view s) noexcept {
-    for (const std::byte b : s.as_bytes()) {
+  result<std::size_t> done{std::size_t{0}};
+  for (const string_view part : {who.user, string_view(":"), who.password}) {
+    for (const std::byte b : part.as_bytes()) {
       group[held++] = b;
-      if (held == group.size()) {
-        flush();
+      if (held == group.size() && done) {
+        done = base64_encode(group.as_span(), out.subspan(n));
+        n += done.value_or(0);
+        held = 0;
       }
+      held %= group.size();
     }
-  };
-  put(who.user);
-  put(":");
-  put(who.password);
-  flush();
+  }
+  if (done) {
+    done = base64_encode(group.as_span().first(held), out.subspan(n));
+    n += done.value_or(0);
+  }
   secure_wipe(group);
-  if (full) {
+  if (!done) {
     return reloco::unexpected(error::capacity_exceeded);
   }
   return string_view(span<const char>(out.first(n)));
@@ -139,8 +137,17 @@ struct hex_digest {
     return string_view(span<const char>(text).first(size));
   }
 };
+template <typename Hasher> [[nodiscard]] RELOCO_NOINLINE result<void> finish_hash(Hasher &h, hex_digest &out) noexcept {
+  const result<typename Hasher::digest_type> d = h.finish();
+  if (!d) {
+    return reloco::unexpected(d.error());
+  }
+  out.size = 2 * d->size();
+  (void)hex_encode(d->as_span(), out.text.as_span());
+  return {};
+}
 template <typename Hasher>
-[[nodiscard]] RELOCO_NOINLINE result<hex_digest> hash_joined_with(span<const string_view> parts) noexcept {
+[[nodiscard]] RELOCO_NOINLINE result<void> hash_joined_with(span<const string_view> parts, hex_digest &out) noexcept {
   Hasher h;
   bool first = true;
   for (const string_view p : parts) {
@@ -150,19 +157,13 @@ template <typename Hasher>
     first = false;
     h.update(p.as_bytes());
   }
-  const result<typename Hasher::digest_type> d = h.finish();
-  if (!d) {
-    return reloco::unexpected(d.error());
-  }
-  hex_digest out;
-  out.size = 2 * d->size();
-  (void)hex_encode(d->as_span(), out.text.as_span());
-  return out;
+  return finish_hash(h, out);
 }
 /** @brief The hash of all parts, with colons between them. */
-[[nodiscard]] inline result<hex_digest> hash_joined(digest_algorithm a, span<const string_view> parts) noexcept {
-  return a == digest_algorithm::md5 ? hash_joined_with<reloco::detail::md5_hasher>(parts)
-                                    : hash_joined_with<sha256_hasher>(parts);
+[[nodiscard]] RELOCO_NOINLINE inline result<void> hash_joined(digest_algorithm a, span<const string_view> parts,
+                                                              hex_digest &out) noexcept {
+  return a == digest_algorithm::md5 ? hash_joined_with<reloco::detail::md5_hasher>(parts, out)
+                                    : hash_joined_with<sha256_hasher>(parts, out);
 }
 
 /** @brief What both headers have. */
@@ -182,59 +183,48 @@ struct RELOCO_POINTER digest_values {
   return sha || base.eq_ignore_ascii_case(string_view("MD5"));
 }
 
-/** @brief The digits that prove the password. @p secret is what `digest_secret` gives. */
-[[nodiscard]] inline result<hex_digest> digest_response(const digest_values &v, string_view secret, string_view method,
-                                                        string_view target, string_view count, string_view own_nonce,
-                                                        bool with_count) noexcept {
+/** @brief What the client adds. */
+struct RELOCO_POINTER digest_request {
+  string_view method{};
+  string_view target{};
+  string_view count{};
+  string_view own_nonce{};
+  bool with_count{true};
+};
+/** @brief The last step of `digest_response`; @p what is the hash of the request. */
+[[nodiscard]] RELOCO_NOINLINE inline result<void> digest_proof(const digest_values &v, const digest_request &q,
+                                                               string_view secret, string_view what,
+                                                               hex_digest &out) noexcept {
+  const array<string_view, 6> parts{secret, v.nonce, q.with_count ? q.count : what, q.own_nonce, "auth", what};
+  return hash_joined(v.algorithm, parts.as_span().first(q.with_count ? 6 : 3), out);
+}
+[[nodiscard]] RELOCO_NOINLINE inline result<void> hash_request(digest_algorithm a, const digest_request &q,
+                                                               hex_digest &out) noexcept {
+  const array<string_view, 2> parts{q.method, q.target};
+  return hash_joined(a, parts.as_span(), out);
+}
+/** @brief With `-sess`: the proof with what stands for @p secret in this session. */
+[[nodiscard]] RELOCO_NOINLINE inline result<void> session_proof(const digest_values &v, const digest_request &q,
+                                                                string_view secret, string_view what,
+                                                                hex_digest &out) noexcept {
   hex_digest session;
-  if (v.session) {
-    const array<string_view, 3> parts{secret, v.nonce, own_nonce};
-    const auto h = hash_joined(v.algorithm, parts.as_span());
-    if (!h) {
-      return h;
-    }
-    session = *h;
-  }
-  const array<string_view, 2> request{method, target};
-  const auto what = hash_joined(v.algorithm, request.as_span());
-  if (!what) {
-    return what;
-  }
-  const string_view first = v.session ? session.view() : secret;
-  if (!with_count) {
-    const array<string_view, 3> parts{first, v.nonce, what->view()};
-    return hash_joined(v.algorithm, parts.as_span());
-  }
-  const array<string_view, 6> parts{first, v.nonce, count, own_nonce, "auth", what->view()};
-  return hash_joined(v.algorithm, parts.as_span());
+  const array<string_view, 3> parts{secret, v.nonce, q.own_nonce};
+  RELOCO_RETURN_IF_ERROR(hash_joined(v.algorithm, parts.as_span(), session));
+  return digest_proof(v, q, session.view(), what, out);
+}
+/** @brief The digits that prove the password. @p secret is what `digest_secret` gives. */
+[[nodiscard]] RELOCO_NOINLINE inline result<void> digest_response(const digest_values &v, const digest_request &q,
+                                                                  string_view secret, hex_digest &out) noexcept {
+  hex_digest what;
+  RELOCO_RETURN_IF_ERROR(hash_request(v.algorithm, q, what));
+  return v.session ? session_proof(v, q, secret, what.view(), out) : digest_proof(v, q, secret, what.view(), out);
+}
+[[nodiscard]] RELOCO_NOINLINE inline result<void> secret_of(const credentials &who, string_view realm,
+                                                            digest_algorithm algorithm, hex_digest &out) noexcept {
+  const array<string_view, 3> parts{who.user, realm, who.password};
+  return hash_joined(algorithm, parts.as_span(), out);
 }
 
-struct RELOCO_POINTER header_text {
-  explicit header_text(span<char> to RELOCO_LIFETIMEBOUND) noexcept : out(to) {}
-  void put(string_view s) noexcept {
-    for (const char c : s) {
-      if (size < out.size()) {
-        out[size] = c;
-      }
-      ++size;
-    }
-  }
-  /** @brief A value in quotes. Those that came in a header keep their escapes. */
-  void quoted(string_view name, string_view value) noexcept {
-    put(name);
-    put("=\"");
-    put(value);
-    put("\"");
-  }
-  [[nodiscard]] result<string_view> finish() const noexcept {
-    if (size > out.size()) {
-      return reloco::unexpected(error::capacity_exceeded);
-    }
-    return string_view(span<const char>(out.first(size)));
-  }
-  span<char> out;
-  std::size_t size{0};
-};
 /** @brief Whether @p s, which keeps its escapes, may stand between quotes again. */
 [[nodiscard]] constexpr bool is_quoted_text(string_view s) noexcept {
   bool escaped = false;
@@ -262,8 +252,9 @@ struct RELOCO_POINTER header_text {
 [[nodiscard]] inline result<detail::hex_digest>
 digest_secret(const credentials &who, string_view realm,
               digest_algorithm algorithm = digest_algorithm::sha256) noexcept {
-  const array<string_view, 3> parts{who.user, realm, who.password};
-  return detail::hash_joined(algorithm, parts.as_span());
+  detail::hex_digest out;
+  RELOCO_RETURN_IF_ERROR(detail::secret_of(who, realm, algorithm, out));
+  return out;
 }
 
 /** @brief What a server wants to have hashed. */
@@ -272,6 +263,33 @@ struct RELOCO_POINTER digest_challenge {
   bool stale{false};      ///< The password was right, but the number too old: answer again without asking the user.
   bool with_count{false}; ///< `qop="auth"`, as all but very old servers have it.
 
+  /** @brief Takes one `name=value`. */
+  [[nodiscard]] RELOCO_NOINLINE result<void> take(string_view one RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    const detail::parameter p = detail::split_parameter(one);
+    const auto is = [&p](string_view name) noexcept { return p.name.eq_ignore_ascii_case(name); };
+    if (is("realm")) {
+      values.realm = p.value;
+    } else if (is("nonce")) {
+      values.nonce = p.value;
+    } else if (is("opaque")) {
+      values.opaque = p.value;
+    } else if (is("stale")) {
+      stale = p.value.eq_ignore_ascii_case(string_view("true"));
+    } else if (is("algorithm")) {
+      if (!detail::read_algorithm(p.value, values)) {
+        return reloco::unexpected(error::unsupported_operation);
+      }
+    } else if (is("qop")) {
+      string_view all = p.value;
+      while (!all.empty()) {
+        with_count = detail::take_element(all, ',').eq_ignore_ascii_case(string_view("auth")) || with_count;
+      }
+      if (!with_count) {
+        return reloco::unexpected(error::unsupported_operation); // it wants the body in it
+      }
+    }
+    return {};
+  }
   /** @brief Reads a `WWW-Authenticate` or `Proxy-Authenticate` header, also with several challenges in it.
    * `not_found` if none is a digest, `unsupported_operation` for an algorithm that is not here, `bad_message`. */
   [[nodiscard]] static result<digest_challenge> parse(string_view header RELOCO_LIFETIMEBOUND) noexcept {
@@ -293,29 +311,7 @@ struct RELOCO_POINTER digest_challenge {
         one = one.substr(space).trim_ascii();
       }
       if (inside) {
-        const detail::parameter p = detail::split_parameter(one);
-        const auto is = [&p](string_view name) noexcept { return p.name.eq_ignore_ascii_case(name); };
-        if (is("realm")) {
-          c.values.realm = p.value;
-        } else if (is("nonce")) {
-          c.values.nonce = p.value;
-        } else if (is("opaque")) {
-          c.values.opaque = p.value;
-        } else if (is("stale")) {
-          c.stale = p.value.eq_ignore_ascii_case(string_view("true"));
-        } else if (is("algorithm")) {
-          if (!detail::read_algorithm(p.value, c.values)) {
-            return reloco::unexpected(error::unsupported_operation);
-          }
-        } else if (is("qop")) {
-          string_view all = p.value;
-          while (!all.empty()) {
-            c.with_count = detail::take_element(all, ',').eq_ignore_ascii_case(string_view("auth")) || c.with_count;
-          }
-          if (!c.with_count) {
-            return reloco::unexpected(error::unsupported_operation); // it wants the body in it
-          }
-        }
+        RELOCO_RETURN_IF_ERROR(c.take(one));
       }
     }
     if (!found) {
@@ -328,6 +324,67 @@ struct RELOCO_POINTER digest_challenge {
     return c;
   }
 };
+
+namespace detail {
+
+/** @brief What the client makes up, and how often it has used the server's number, as digits. */
+class client_numbers {
+public:
+  client_numbers(std::uint64_t own, std::uint32_t count) noexcept {
+    constexpr string_view digits = "0123456789abcdef";
+    for (std::size_t i = 0; i < 16; ++i) {
+      text_[i] = digits[static_cast<std::size_t>(own >> (4U * i) & 15U)];
+    }
+    for (std::size_t i = 0; i < 8; ++i) {
+      text_[16 + i] = digits[count >> (28U - 4U * i) & 15U];
+    }
+  }
+  [[nodiscard]] string_view own_nonce() const noexcept RELOCO_LIFETIMEBOUND {
+    return string_view(span<const char>(text_).first(16));
+  }
+  [[nodiscard]] string_view count() const noexcept RELOCO_LIFETIMEBOUND {
+    return string_view(span<const char>(text_).subspan(16));
+  }
+
+private:
+  array<char, 24> text_{};
+};
+[[nodiscard]] RELOCO_NOINLINE inline result<void> prove(const digest_values &v, const digest_request &q,
+                                                        const credentials &who, hex_digest &out) noexcept {
+  hex_digest secret;
+  RELOCO_RETURN_IF_ERROR(secret_of(who, v.realm, v.algorithm, secret));
+  return digest_response(v, q, secret.view(), out);
+}
+/** @brief The header of `write_digest_answer`. */
+[[nodiscard]] RELOCO_NOINLINE inline result<string_view> write_answer(span<char> out RELOCO_LIFETIMEBOUND,
+                                                                      const digest_values &v, const credentials &who,
+                                                                      const digest_request &q) noexcept {
+  hex_digest response;
+  RELOCO_RETURN_IF_ERROR(prove(v, q, who, response));
+  reloco::detail::text_out w(out);
+  w.put("Digest ");
+  w.quoted("username", who.user);
+  w.quoted(", realm", v.realm);
+  w.quoted(", nonce", v.nonce);
+  w.quoted(", uri", q.target);
+  w.quoted(", response", response.view());
+  w.put(", algorithm=");
+  w.put(v.algorithm == digest_algorithm::md5 ? string_view("MD5") : string_view("SHA-256"));
+  w.put(v.session ? string_view("-sess") : string_view());
+  if (q.with_count) {
+    w.put(", qop=auth, nc=");
+    w.put(q.count);
+  }
+  if (q.with_count || v.session) {
+    w.quoted(", cnonce", q.own_nonce);
+  }
+  if (!v.opaque.empty()) {
+    w.quoted(", opaque", v.opaque);
+  }
+  return w.finish();
+}
+
+} // namespace detail
 
 /**
  * @brief Writes the `Authorization` header that answers @p c to @p out, for a request of @p method and @p target, which
@@ -342,49 +399,8 @@ template <typename Rng>
   if (!detail::is_plain(who.user) || !detail::is_plain(target)) {
     return reloco::unexpected(error::invalid_argument);
   }
-  constexpr string_view digits = "0123456789abcdef";
-  array<char, 16> own{};
-  std::uint64_t number = next_u64(random);
-  for (char &ch : own) {
-    ch = digits[static_cast<std::size_t>(number & 15U)];
-    number >>= 4U;
-  }
-  array<char, 8> times{};
-  for (std::size_t i = 0; i < 8; ++i) {
-    times[i] = digits[count >> (28U - 4U * i) & 15U];
-  }
-  const string_view own_nonce{span<const char>(own)};
-  const string_view uses{span<const char>(times)};
-  const auto secret = digest_secret(who, c.values.realm, c.values.algorithm);
-  if (!secret) {
-    return reloco::unexpected(secret.error());
-  }
-  const auto response =
-      detail::digest_response(c.values, secret->view(), method, target, uses, own_nonce, c.with_count);
-  if (!response) {
-    return reloco::unexpected(response.error());
-  }
-  detail::header_text w(out);
-  w.put("Digest ");
-  w.quoted("username", who.user);
-  w.quoted(", realm", c.values.realm);
-  w.quoted(", nonce", c.values.nonce);
-  w.quoted(", uri", target);
-  w.quoted(", response", response->view());
-  w.put(", algorithm=");
-  w.put(c.values.algorithm == digest_algorithm::md5 ? string_view("MD5") : string_view("SHA-256"));
-  w.put(c.values.session ? string_view("-sess") : string_view());
-  if (c.with_count) {
-    w.put(", qop=auth, nc=");
-    w.put(uses);
-  }
-  if (c.with_count || c.values.session) {
-    w.quoted(", cnonce", own_nonce);
-  }
-  if (!c.values.opaque.empty()) {
-    w.quoted(", opaque", c.values.opaque);
-  }
-  return w.finish();
+  const detail::client_numbers numbers(next_u64(random), count);
+  return detail::write_answer(out, c.values, who, {method, target, numbers.count(), numbers.own_nonce(), c.with_count});
 }
 
 // ---- the server ---------------------------------------------------------------------------------------------------
@@ -444,7 +460,7 @@ write_digest_challenge(span<char> out RELOCO_LIFETIMEBOUND, string_view realm, s
   if (!detail::is_plain(realm) || !detail::is_plain(nonce)) {
     return reloco::unexpected(error::invalid_argument);
   }
-  detail::header_text w(out);
+  reloco::detail::text_out w(out);
   w.put("Digest ");
   w.quoted("realm", realm);
   w.quoted(", nonce", nonce);
@@ -463,35 +479,58 @@ struct RELOCO_POINTER digest_answer {
   string_view own_nonce{};
   string_view count{}; ///< 8 hexadecimal digits. If it is no higher than the last with this nonce, it is a copy.
 
-  /** @brief `not_found` for another scheme, `unsupported_operation` for an algorithm that is not here, `bad_message` if
-   * something is missing. */
-  [[nodiscard]] static result<digest_answer> parse(string_view header RELOCO_LIFETIMEBOUND) noexcept {
+  /** @brief Takes one `name=value`; @p auth is set by `qop=auth`. */
+  [[nodiscard]] RELOCO_NOINLINE result<void> take(string_view one RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                                                  bool &auth) noexcept {
+    const detail::parameter p = detail::split_parameter(one);
+    const auto is = [&p](string_view name) noexcept { return p.name.eq_ignore_ascii_case(name); };
+    if (is("algorithm")) {
+      return detail::read_algorithm(p.value, values) ? result<void>()
+                                                     : reloco::unexpected(error::unsupported_operation);
+    }
+    if (is("qop")) {
+      auth = p.value.eq_ignore_ascii_case(string_view("auth"));
+    } else if (is("username")) {
+      user = p.value;
+    } else if (is("realm")) {
+      values.realm = p.value;
+    } else if (is("nonce")) {
+      values.nonce = p.value;
+    } else if (is("uri")) {
+      target = p.value;
+    } else if (is("response")) {
+      response = p.value;
+    } else if (is("cnonce")) {
+      own_nonce = p.value;
+    } else if (is("nc")) {
+      count = p.value;
+    }
+    return {};
+  }
+  /** @brief What `parse` does. */
+  [[nodiscard]] RELOCO_NOINLINE result<void> read(string_view header RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     if (!header.substr(0, 7).eq_ignore_ascii_case(string_view("digest "))) {
       return reloco::unexpected(error::not_found);
     }
     header = header.substr(7);
-    digest_answer a;
     bool auth = false;
     while (!header.empty()) {
-      const detail::parameter p = detail::split_parameter(detail::take_element(header, ','));
-      const auto is = [&p](string_view name) noexcept { return p.name.eq_ignore_ascii_case(name); };
-      if (is("algorithm") && !detail::read_algorithm(p.value, a.values)) {
-        return reloco::unexpected(error::unsupported_operation);
-      }
-      auth = auth || (is("qop") && p.value.eq_ignore_ascii_case(string_view("auth")));
-      a.user = is("username") ? p.value : a.user;
-      a.values.realm = is("realm") ? p.value : a.values.realm;
-      a.values.nonce = is("nonce") ? p.value : a.values.nonce;
-      a.target = is("uri") ? p.value : a.target;
-      a.response = is("response") ? p.value : a.response;
-      a.own_nonce = is("cnonce") ? p.value : a.own_nonce;
-      a.count = is("nc") ? p.value : a.count;
+      RELOCO_RETURN_IF_ERROR(take(detail::take_element(header, ','), auth));
     }
-    if (!auth || a.user.empty() || a.values.nonce.empty() || a.target.empty() || a.response.empty() ||
-        a.own_nonce.empty() || a.count.size() != 8) {
+    if (!auth || user.empty() || values.nonce.empty() || target.empty() || response.empty() || own_nonce.empty() ||
+        count.size() != 8) {
       return reloco::unexpected(error::bad_message);
     }
-    return a;
+    return {};
+  }
+  /** @brief `not_found` for another scheme, `unsupported_operation` for an algorithm that is not here, `bad_message` if
+   * something is missing. */
+  [[nodiscard]] static result<digest_answer> parse(string_view header RELOCO_LIFETIMEBOUND) noexcept {
+    result<digest_answer> out{digest_answer()};
+    if (auto ok = out->read(header); !ok) {
+      out = reloco::unexpected(ok.error());
+    }
+    return out;
   }
 
   /**
@@ -506,11 +545,9 @@ struct RELOCO_POINTER digest_answer {
     if (secret.size() != size || target != request_target) {
       return reloco::unexpected(error::security_violation);
     }
-    const auto right = detail::digest_response(values, secret, method, target, count, own_nonce, true);
-    if (!right) {
-      return reloco::unexpected(right.error());
-    }
-    if (response.size() != size || !ct_eq(right->view().as_bytes(), response.as_bytes()).declassify()) {
+    detail::hex_digest right;
+    RELOCO_RETURN_IF_ERROR(detail::digest_response(values, {method, target, count, own_nonce}, secret, right));
+    if (response.size() != size || !ct_eq(right.view().as_bytes(), response.as_bytes()).declassify()) {
       return reloco::unexpected(error::security_violation);
     }
     return {};

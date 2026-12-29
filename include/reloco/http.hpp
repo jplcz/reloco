@@ -34,6 +34,7 @@
  */
 
 #include "array.hpp"
+#include "detail/http_parameters.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"

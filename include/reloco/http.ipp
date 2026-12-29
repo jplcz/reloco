@@ -13,32 +13,6 @@ namespace detail {
 
 constexpr bool is_digit(char c) noexcept { return c >= '0' && c <= '9'; }
 
-/** @brief RFC 9110 `tchar`: what methods and header names are made of. */
-constexpr bool is_token_char(char c) noexcept {
-  if (is_digit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
-    return true;
-  }
-  switch (c) {
-  case '!':
-  case '#':
-  case '$':
-  case '%':
-  case '&':
-  case '\'':
-  case '*':
-  case '+':
-  case '-':
-  case '.':
-  case '^':
-  case '_':
-  case '`':
-  case '|':
-  case '~':
-    return true;
-  default:
-    return false;
-  }
-}
 constexpr bool is_blank(char c) noexcept { return c == ' ' || c == '\t'; }
 /** @brief Allowed in a header's value or a reason: no control characters but the tab. */
 constexpr bool is_text_char(char c) noexcept {
@@ -59,7 +33,6 @@ template <typename Pred> constexpr bool all_of(string_view text, Pred pred) noex
   }
   return true;
 }
-constexpr bool is_token(string_view text) noexcept { return !text.empty() && all_of(text, is_token_char); }
 
 constexpr string_view trim_blanks(string_view text RELOCO_LIFETIMEBOUND) noexcept {
   return text.trim([](char c) noexcept { return is_blank(c); });

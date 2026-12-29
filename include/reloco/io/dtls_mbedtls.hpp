@@ -51,9 +51,34 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 
 namespace reloco::io {
+
+namespace detail {
+/** @brief At an address of its own, which the configuration has. */
+struct mbedtls_dtls_state {
+  mbedtls_dtls_state(allocator_ref alloc RELOCO_LIFETIMEBOUND, bool is_server) noexcept
+      : keys(alloc), server(is_server) {
+#if RELOCO_DETAIL_MBEDTLS_DTLS_SERVER
+    RELOCO_UNSAFE("it is this object's own") { ::mbedtls_ssl_cookie_init(&cookies); }
+#endif
+  }
+  mbedtls_dtls_state(const mbedtls_dtls_state &) = delete;
+  mbedtls_dtls_state &operator=(const mbedtls_dtls_state &) = delete;
+  ~mbedtls_dtls_state() {
+#if RELOCO_DETAIL_MBEDTLS_DTLS_SERVER
+    RELOCO_UNSAFE("it is this object's own") { ::mbedtls_ssl_cookie_free(&cookies); }
+#endif
+  }
+  dtls_keys keys;
+  const bool server;
+#if RELOCO_DETAIL_MBEDTLS_DTLS_SERVER
+  ::mbedtls_ssl_cookie_ctx cookies{};
+#endif
+};
+} // namespace detail
 
 /** @brief One connection, for a `dtls_socket`. Made by an `mbedtls_dtls`. */
 class RELOCO_OWNER mbedtls_dtls_session {
@@ -116,13 +141,16 @@ public:
   [[nodiscard]] optional<instant> due(instant) const noexcept {
     return timed_ ? optional<instant>(final_) : optional<instant>();
   }
-  [[nodiscard]] string_view identity() const noexcept RELOCO_LIFETIMEBOUND { return identity_.view(); }
+  [[nodiscard]] string_view identity() const noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("the wire of attach(), which is next to this") { return wire_ ? wire_->name() : string_view(); }
+  }
   [[nodiscard]] string_view failure() const noexcept RELOCO_LIFETIMEBOUND { return tls_.failure(); }
 
 private:
   friend class mbedtls_dtls;
-  mbedtls_dtls_session(mbedtls_session s RELOCO_LIFETIMEBOUND, bool server) noexcept
-      : tls_(std::move(s)), server_(server) {}
+  mbedtls_dtls_session(mbedtls_session &&s RELOCO_LIFETIMEBOUND,
+                       const detail::mbedtls_dtls_state &of RELOCO_LIFETIMEBOUND) noexcept
+      : tls_(std::move(s)), state_(std::addressof(of)), server_(of.server) {}
 
   [[nodiscard]] error error_of(int r) noexcept {
     const error why = tls_.error_of(r);
@@ -177,10 +205,10 @@ private:
   }
 
   mbedtls_session tls_;
+  value_ptr<const detail::mbedtls_dtls_state> state_; // which made it and has to outlive it
   value_ptr<dtls_wire> wire_{};
   instant middle_{};
   instant final_{};
-  tls_text identity_{};
   bool server_;
   bool timed_{false};
   bool introduced_{false};
@@ -271,11 +299,12 @@ public:
   }
 
   /** @brief Of a client: a connection to @p host, a name or an address, which the certificate has to be for. */
-  [[nodiscard]] result<mbedtls_dtls_session> client_session(string_view host) const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<mbedtls_dtls_session>
+  client_session(string_view host) const noexcept RELOCO_LIFETIMEBOUND {
     return finish(tls_.client_session(host));
   }
   /** @brief Of a client with a key: a connection to the server that has it too. */
-  [[nodiscard]] result<mbedtls_dtls_session> client_session() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<mbedtls_dtls_session> client_session() const noexcept RELOCO_LIFETIMEBOUND {
     if (tls_.state_->server || state_->keys.empty()) {
       return reloco::unexpected(error::invalid_argument);
     }
@@ -290,7 +319,7 @@ public:
     return finish(std::move(s));
   }
   /** @brief Of a server: the next connection. */
-  [[nodiscard]] result<mbedtls_dtls_session> server_session() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<mbedtls_dtls_session> server_session() const noexcept RELOCO_LIFETIMEBOUND {
     return finish(tls_.server_session());
   }
 
@@ -298,34 +327,15 @@ public:
   [[nodiscard]] ::mbedtls_ssl_config *native() noexcept RELOCO_LIFETIMEBOUND { return tls_.native(); }
 
 private:
-  /** @brief At an address of its own, which the configuration has. */
-  struct state {
-    explicit state(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : keys(alloc) {
-#if RELOCO_DETAIL_MBEDTLS_DTLS_SERVER
-      RELOCO_UNSAFE("it is this object's own") { ::mbedtls_ssl_cookie_init(&cookies); }
-#endif
-    }
-    state(const state &) = delete;
-    state &operator=(const state &) = delete;
-    ~state() {
-#if RELOCO_DETAIL_MBEDTLS_DTLS_SERVER
-      RELOCO_UNSAFE("it is this object's own") { ::mbedtls_ssl_cookie_free(&cookies); }
-#endif
-    }
-    detail::dtls_keys keys;
-#if RELOCO_DETAIL_MBEDTLS_DTLS_SERVER
-    ::mbedtls_ssl_cookie_ctx cookies{};
-#endif
-  };
-
-  mbedtls_dtls(mbedtls_tls tls, unique_ptr<state> s) noexcept : state_(std::move(s)), tls_(std::move(tls)) {}
+  mbedtls_dtls(mbedtls_tls tls, unique_ptr<detail::mbedtls_dtls_state> s) noexcept
+      : state_(std::move(s)), tls_(std::move(tls)) {}
 
   [[nodiscard]] static result<mbedtls_dtls> make(bool server, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
     auto tls = mbedtls_tls::make(server, alloc, true);
     if (!tls) {
       return reloco::unexpected(tls.error());
     }
-    auto s = unique_ptr<state>::try_allocate(alloc, alloc);
+    auto s = unique_ptr<detail::mbedtls_dtls_state>::try_allocate(alloc, alloc, server);
     if (!s) {
       return reloco::unexpected(s.error());
     }
@@ -348,11 +358,12 @@ private:
 #endif
     return mbedtls_dtls(std::move(*tls), std::move(*s));
   }
-  [[nodiscard]] result<mbedtls_dtls_session> finish(result<mbedtls_session> s) const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<mbedtls_dtls_session>
+  finish(result<mbedtls_session> &&s) const noexcept RELOCO_LIFETIMEBOUND {
     if (!s) {
       return reloco::unexpected(s.error());
     }
-    return mbedtls_dtls_session(std::move(*s), tls_.state_->server);
+    return mbedtls_dtls_session(std::move(*s), *state_);
   }
 
 #if RELOCO_DETAIL_MBEDTLS_DTLS_SERVER && RELOCO_DETAIL_MBEDTLS_DTLS_KEYS
@@ -365,13 +376,13 @@ private:
       if (!key) {
         return MBEDTLS_ERR_SSL_UNKNOWN_IDENTITY;
       }
-      static_cast<mbedtls_dtls_session *>(::mbedtls_ssl_get_user_data_p(ssl))->identity_ = tls_text(name);
+      static_cast<mbedtls_dtls_session *>(::mbedtls_ssl_get_user_data_p(ssl))->wire_->name(name);
       return ::mbedtls_ssl_set_hs_psk(ssl, reinterpret_cast<const unsigned char *>(key->data()), key->size());
     }
   }
 #endif
 
-  unique_ptr<state> state_; // destroyed after tls_
+  unique_ptr<detail::mbedtls_dtls_state> state_; // destroyed after tls_
   mbedtls_tls tls_;
 };
 

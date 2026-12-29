@@ -324,7 +324,8 @@ public:
 #endif
 
   /** @brief Of a client: a connection to @p host, a name or an address, which the certificate has to be for. */
-  [[nodiscard]] result<mbedtls_session> client_session(string_view host) const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<mbedtls_session>
+  client_session(string_view host) const noexcept RELOCO_LIFETIMEBOUND {
     if (!host.empty() && host.back() == '.') {
       host = host.substr(0, host.size() - 1); // a certificate has the name without it
     }
@@ -346,7 +347,7 @@ public:
     return s;
   }
   /** @brief Of a server: a connection it has accepted. */
-  [[nodiscard]] result<mbedtls_session> server_session() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<mbedtls_session> server_session() const noexcept RELOCO_LIFETIMEBOUND {
     if (!state_->server) {
       return reloco::unexpected(error::invalid_argument);
     }
@@ -457,7 +458,7 @@ private:
   }
 #endif
 
-  [[nodiscard]] result<mbedtls_session> session() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_NOINLINE result<mbedtls_session> session() const noexcept RELOCO_LIFETIMEBOUND {
     auto ssl = unique_ptr<mbedtls_session::context>::try_allocate(state_->alloc);
     if (!ssl) {
       return reloco::unexpected(ssl.error());

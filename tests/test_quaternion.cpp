@@ -40,7 +40,7 @@ public:
   static double off() { return std::is_same_v<T, double> ? 1e-8 : std::is_same_v<T, q16> ? 3e-4 : 3e-6; }
 };
 using types = testing::Types<float, double, q16, q24>;
-TYPED_TEST_SUITE(Quaternion, types);
+TYPED_TEST_SUITE(Quaternion, types, );
 
 TYPED_TEST(Quaternion, Turns) {
   using T = TypeParam;

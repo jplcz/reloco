@@ -167,7 +167,7 @@ public:
           size_ = 0;
           break;
         }
-        if (line == string_view::npos && text.size() <= 64) {
+        if (line == string_view::npos && text.size() < 64 + 2) { // spaces, and the line end after them
           return more();
         }
         if (line > 64 || !text.substr(0, line).trim_ascii().empty()) {
@@ -229,7 +229,14 @@ private:
     }
   }
   [[nodiscard]] static result<multipart_event> read_head(string_view head RELOCO_LIFETIMEBOUND) noexcept {
-    multipart_event e;
+    result<multipart_event> out{multipart_event()};
+    if (auto ok = read_head_into(head, *out); !ok) {
+      out = reloco::unexpected(ok.error());
+    }
+    return out;
+  }
+  [[nodiscard]] static RELOCO_NOINLINE result<void> read_head_into(string_view head RELOCO_LIFETIME_CAPTURE_BY(e),
+                                                                   multipart_event &e) noexcept {
     e.what = multipart_event::part;
     bool named = false;
     while (!head.empty()) {
@@ -257,7 +264,7 @@ private:
     if (!named) {
       return reloco::unexpected(error::bad_message);
     }
-    return e;
+    return {};
   }
 
   string_view boundary_;

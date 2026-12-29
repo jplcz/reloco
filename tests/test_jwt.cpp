@@ -439,4 +439,14 @@ template <pk_kind Kind> void rfc_example() {
 }
 TEST(Jwt, Rfc8037) { rfc_example<pk_kind::ed25519>(); }
 
+TEST(Jwt, TooDeep) {
+  // The JSON reader has an end to its depth, which is no lack of room.
+  std::string deep = "{\"a\":";
+  deep.append(200, '[');
+  const string_view json(deep.data(), deep.size());
+  std::vector<char> memory(400);
+  EXPECT_EQ(jwt_claims::parse(json, room(memory)).error(), error::bad_message);
+  EXPECT_EQ(reloco::find_jwk(json, "", room(memory)).error(), error::bad_message);
+}
+
 } // namespace

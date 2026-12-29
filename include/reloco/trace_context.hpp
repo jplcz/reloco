@@ -24,6 +24,7 @@
  */
 
 #include "array.hpp"
+#include "detail/text_out.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "hex.hpp"
@@ -186,7 +187,8 @@ private:
 
 namespace detail {
 /** @brief Takes the next `key=value` of a `tracestate` header; without spaces around it, and never an empty one. */
-[[nodiscard]] constexpr string_view next_trace_state(string_view &rest RELOCO_LIFETIMEBOUND) noexcept {
+[[nodiscard]] RELOCO_LT_RETURN(header) constexpr string_view
+    next_trace_state(string_view &rest RELOCO_LT_INNER(header)) noexcept {
   string_view one;
   while (one.empty() && !rest.empty()) {
     const std::size_t end = rest.find(',');
@@ -244,15 +246,10 @@ namespace detail {
   if (key.size() + value.size() + 1U > out.size()) {
     return reloco::unexpected(error::capacity_exceeded);
   }
-  std::size_t n = 0;
-  const auto put = [&out, &n](string_view text) noexcept {
-    for (const char c : text) {
-      out[n++] = c;
-    }
-  };
-  put(key);
-  put("=");
-  put(value);
+  detail::text_out w(out);
+  w.put(key);
+  w.put("=");
+  w.put(value);
   for (unsigned entries = 1; !state.empty() && entries < 32; ++entries) {
     const string_view one = detail::next_trace_state(state);
     const std::size_t equals = one.find('=');
@@ -260,13 +257,13 @@ namespace detail {
       --entries;
       continue;
     }
-    if (one.size() + 1U > out.size() - n) {
+    if (one.size() + 1U > out.size() - w.size) {
       break;
     }
-    put(",");
-    put(one);
+    w.put(",");
+    w.put(one);
   }
-  return string_view(span<const char>(out.first(n)));
+  return w.finish();
 }
 
 } // namespace reloco

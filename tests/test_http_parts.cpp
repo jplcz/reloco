@@ -95,6 +95,14 @@ std::string read_form(const std::string &body, std::size_t step, std::size_t mem
   return out + (form.ended() ? "." : "?");
 }
 
+TEST(Multipart, SpacesAfterABoundary) {
+  const std::string rest = "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\none\r\n--XX--";
+  for (const std::size_t step : {std::size_t{1}, std::size_t{7}, std::size_t{500}}) {
+    EXPECT_EQ(read_form("--XX" + std::string(64, ' ') + rest, step, 256), "[a]one.");
+    EXPECT_EQ(read_form("--XX" + std::string(65, ' ') + rest, step, 256), "!bad");
+  }
+}
+
 TEST(Multipart, Read) {
   const std::string body =
       "--XX\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\none\r\n--XY\r\n\r\n--XX  \r\n"

@@ -113,10 +113,29 @@ struct RELOCO_POINTER key_facts {
 /** @brief The key that was looked for, and how many there were. */
 struct RELOCO_POINTER key_search {
   explicit key_search(string_view id RELOCO_LIFETIMEBOUND) noexcept : key_id(id) {}
-  void look(const key_facts &k) noexcept {
+  RELOCO_NOINLINE void look(const key_facts &k) noexcept {
     if (k.kind() != jwk_kind::unknown && k.signs && (key_id.empty() || k.named)) {
       found = k;
       ++matches;
+    }
+  }
+  /** @brief Reads a set of keys, or one key into @p alone. */
+  [[nodiscard]] RELOCO_NOINLINE result<void> read(string_view json RELOCO_LIFETIME_CAPTURE_BY(alone),
+                                                  key_facts &alone) noexcept {
+    member_reader all(json);
+    for (;;) {
+      const auto more = all.next();
+      if (!more) {
+        return reloco::unexpected(more.error());
+      }
+      if (!*more) {
+        return {};
+      }
+      if (all.value.kind == data_kind::begin_array && is_text(all.name, "keys")) {
+        RELOCO_RETURN_IF_ERROR(read_all(all.reader));
+      } else {
+        alone.take(all.name, all.value, key_id);
+      }
     }
   }
   /** @brief Reads the objects in the array that has just begun. */
@@ -132,26 +151,23 @@ struct RELOCO_POINTER key_search {
       }
       key_facts one;
       while (r.depth() > depth) {
-        const auto name = r.next();
-        if (!name) {
-          return reloco::unexpected(name.error());
-        }
-        if (name->kind == data_kind::end_object) {
-          break;
-        }
-        const auto value = r.next();
-        if (!value) {
-          return reloco::unexpected(value.error());
-        }
-        one.take(*name, *value, key_id);
-        while (r.depth() > depth + 1) {
-          if (auto ok = r.skip(); !ok) {
-            return ok;
-          }
-        }
+        RELOCO_RETURN_IF_ERROR(read_member(r, one, depth + 1));
       }
       look(one);
     }
+  }
+  /** @brief Reads the next member of an object at @p depth, or its end. */
+  [[nodiscard]] RELOCO_NOINLINE result<void> read_member(json_reader &r, key_facts &one, std::size_t depth) noexcept {
+    const auto name = r.next();
+    if (!name || name->kind == data_kind::end_object) {
+      return name ? result<void>() : reloco::unexpected(error::bad_message);
+    }
+    const auto value = r.next();
+    if (!value) {
+      return reloco::unexpected(error::bad_message);
+    }
+    one.take(*name, *value, key_id);
+    return leave(r, depth);
   }
   string_view key_id;
   key_facts found{};
@@ -221,17 +237,7 @@ struct RELOCO_POINTER key_search {
                                           span<char> room RELOCO_LIFETIMEBOUND) noexcept {
   detail::jwt::key_search search(key_id);
   detail::jwt::key_facts alone;
-  const auto ok = detail::jwt::for_members(
-      json, [&](const data_event &name, const data_event &value, json_reader &r) noexcept -> result<void> {
-        if (value.kind == data_kind::begin_array && detail::jwt::is_text(name, "keys")) {
-          return search.read_all(r);
-        }
-        alone.take(name, value, key_id);
-        return {};
-      });
-  if (!ok) {
-    return reloco::unexpected(ok.error());
-  }
+  RELOCO_RETURN_IF_ERROR(search.read(json, alone));
   search.look(alone);
   if (search.matches != 1) {
     return reloco::unexpected(error::not_found);

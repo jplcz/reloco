@@ -144,7 +144,7 @@ public:
   }
 
 private:
-  [[nodiscard]] result<signature_type> raw(span<const std::byte> message) noexcept {
+  [[nodiscard]] RELOCO_NOINLINE result<signature_type> raw(span<const std::byte> message) noexcept {
     if (!ok_) {
       return reloco::unexpected(why_);
     }
@@ -204,7 +204,8 @@ public:
   }
 
 private:
-  [[nodiscard]] result<void> raw(span<const std::byte> message, const signature_type &signature) noexcept {
+  [[nodiscard]] RELOCO_NOINLINE result<void> raw(span<const std::byte> message,
+                                                 const signature_type &signature) noexcept {
     if (!engine_.verify(key_.as_span(), message, signature.as_span())) {
       return reloco::unexpected(error::security_violation);
     }

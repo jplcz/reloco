@@ -83,12 +83,12 @@ struct RELOCO_POINTER data_event {
    */
   std::uint64_t value = 0;
   /** @brief The input bytes of a string (between the quotes, or the CBOR payload) or of a `number_text`. */
-  span<const std::byte> raw;
+  span<const std::byte> raw RELOCO_LT(input);
 
   [[nodiscard]] constexpr std::int64_t as_int64() const noexcept { return static_cast<std::int64_t>(value); }
   [[nodiscard]] constexpr std::uint64_t as_uint64() const noexcept { return value; }
   /** @brief The text of a `text` event that is not `encoded`, or of a `number_text`. */
-  [[nodiscard]] string_view text() const noexcept {
+  [[nodiscard]] RELOCO_LT_RETURN(input) string_view text() const noexcept {
 
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes of UTF-8 text viewed as characters
     RELOCO_UNSAFE("raw holds the event's text bytes; viewing bytes as chars of the same size reads them as written") {
@@ -96,7 +96,7 @@ struct RELOCO_POINTER data_event {
     }
   }
   /** @brief The bytes of a `bytes` event that is not `encoded`. */
-  [[nodiscard]] constexpr span<const std::byte> bytes() const noexcept { return raw; }
+  [[nodiscard]] RELOCO_LT_RETURN(input) constexpr span<const std::byte> bytes() const noexcept { return raw; }
 };
 
 /** @brief Where a writer sends its output: called with each piece, in order. */

@@ -386,13 +386,15 @@ public:
       if (token == 'e') {
         them_once_.as_span().copy_from(message.subspan(at, 32));
         at += 32;
-        RELOCO_RETURN_IF_ERROR(mix_new_key(them_once_));
+        const x25519_public_key key = them_once_;
+        RELOCO_RETURN_IF_ERROR(mix_new_key(key));
       } else if (token == 's') {
         const std::size_t size = 32U + (cipher_.has_key() ? Aead::tag_size : 0U);
-        them_.emplace(x25519_public_key{});
-        RELOCO_RETURN_IF_ERROR(open(message.subspan(at, size), them_->as_span()));
+        x25519_public_key key{};
+        RELOCO_RETURN_IF_ERROR(open(message.subspan(at, size), key.as_span()));
+        them_ = key;
         at += size;
-        if (expected_ && *expected_ != *them_) {
+        if (expected_ && *expected_ != key) {
           return reloco::unexpected(error::security_violation);
         }
       } else {
@@ -480,11 +482,7 @@ private:
     if (size <= hash_.size()) {
       hash_.as_span().first(size).copy_from(name.as_span().first(size));
     } else {
-      const auto h = sha256(name.as_span().first(size));
-      if (!h) {
-        return reloco::unexpected(h.error());
-      }
-      hash_ = *h;
+      RELOCO_RETURN_IF_ERROR(first_hash(name.as_span().first(size)));
     }
     chain_ = hash_;
     RELOCO_RETURN_IF_ERROR(mix_hash(prologue));
@@ -494,9 +492,18 @@ private:
     }
     return p.responder_known ? mix_known(!initiator_) : result<void>();
   }
-  [[nodiscard]] result<void> mix_known(bool ours) noexcept {
+  [[nodiscard]] RELOCO_NOINLINE result<void> first_hash(span<const std::byte> name) noexcept {
+    const auto h = sha256(name);
+    if (!h) {
+      return reloco::unexpected(h.error());
+    }
+    hash_ = *h;
+    return {};
+  }
+  [[nodiscard]] RELOCO_NOINLINE result<void> mix_known(bool ours) noexcept {
     if (!ours) {
-      return mix_hash(them_->as_span());
+      const x25519_public_key key = *them_;
+      return mix_hash(key.as_span());
     }
     const auto key = me_->public_key();
     return key ? mix_hash(key->as_span()) : result<void>(reloco::unexpected(key.error()));
@@ -525,7 +532,13 @@ private:
   }
   [[nodiscard]] result<void> mix_psk(unsigned place) noexcept {
     const bool here = psk_at_ == place && (place != 0 || message_ == 0);
-    return here ? mix_key(psk_.as_span(), true) : result<void>();
+    if (!here) {
+      return {};
+    }
+    auto key = psk_;
+    const auto done = mix_key(key.as_span(), true);
+    secure_wipe(key);
+    return done;
   }
   [[nodiscard]] result<void> mix_new_key(const x25519_public_key &key) noexcept {
     RELOCO_RETURN_IF_ERROR(mix_hash(key.as_span()));

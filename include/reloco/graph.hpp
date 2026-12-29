@@ -127,7 +127,9 @@ public:
       }
     }
     for (std::size_t i = 0; i < n / 2; ++i) {
-      std::swap(room[i], room[n - 1 - i]);
+      const std::uint32_t other = room[n - 1 - i];
+      room[n - 1 - i] = room[i];
+      room[i] = other;
     }
     return span<const std::uint32_t>(room.first(n));
   }
@@ -152,7 +154,8 @@ public:
   /** @brief Adds a node, or moves it after its distance became less. */
   void push(std::uint32_t node) noexcept {
     if (nodes_[node].place == path_node::none) {
-      put(size_++, node);
+      const std::size_t last = size_++;
+      put(last, node);
     }
     std::size_t at = nodes_[node].place;
     for (; at != 0 && distance((at - 1) / 2) > nodes_[node].distance; at = (at - 1) / 2) {
@@ -277,7 +280,10 @@ public:
   }
   [[nodiscard]] bool same(std::uint32_t a, std::uint32_t b) noexcept { return find(a) == find(b); }
   /** @brief How many are in the group of @p node. */
-  [[nodiscard]] std::size_t size_of(std::uint32_t node) noexcept { return parents_[find(node)] & ~root; }
+  [[nodiscard]] std::size_t size_of(std::uint32_t node) noexcept {
+    const std::uint32_t top = find(node);
+    return parents_[top] & ~root;
+  }
   /** @brief How many groups there are. */
   [[nodiscard]] std::size_t groups() const noexcept { return groups_; }
   [[nodiscard]] std::size_t size() const noexcept { return parents_.size(); }
