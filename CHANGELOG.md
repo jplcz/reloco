@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.13.0
+
 ### Added
 
 - `flash_files.hpp`: a small file system in flash memory that survives a loss of power, with wear levelling.
