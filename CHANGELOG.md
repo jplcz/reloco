@@ -9,6 +9,7 @@
 - `net/ip_network.hpp`: networks such as `10.1.0.0/16`, and what kind of address one is.
 - `graph.hpp`: topological sort, shortest paths and disjoint sets, in memory of the caller.
 - `sketch.hpp`: counts different values, and how often each comes, in little fixed memory (HyperLogLog, count-min).
+- `trace_context.hpp`: the `traceparent` and `tracestate` headers, which follow a request across services.
 
 ## v0.13.0
 

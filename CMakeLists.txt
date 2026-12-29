@@ -691,6 +691,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_heatshrink.cpp
         tests/test_fft.cpp
         tests/test_patterns.cpp
+        tests/test_trace_context.cpp
         tests/test_sketch.cpp
         tests/test_graph.cpp
         tests/test_ip_network.cpp

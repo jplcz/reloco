@@ -403,6 +403,7 @@
 
 #ifndef _MSC_VER
 #include <reloco/speculation_defense.hpp>
+#include <reloco/trace_context.hpp>
 #include <reloco/websocket.hpp>
 #include <reloco/zstd.hpp>
 #endif
