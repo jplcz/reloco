@@ -336,6 +336,7 @@
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/grouped_list.hpp>
+#include <reloco/bit_set.hpp>
 #include <reloco/brotli.hpp>
 #include <reloco/xz.hpp>
 #include <reloco/zip.hpp>

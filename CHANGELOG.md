@@ -9,6 +9,7 @@
 - `net/stun.hpp` and `io/stun.hpp`: by which address and port others see a socket behind a router (STUN).
 - `tar.hpp`, `cpio.hpp` and `zip.hpp`: read and write archives, without allocating.
 - `xz.hpp` and `brotli.hpp`: decompress .xz, .lzma and Brotli, in the caller's memory.
+- `bit_set.hpp`: sets of bits whose size is known at run time, or fixed, with ranges, searching and joining.
 - `grouped_list.hpp`: many short lists, one for each number, in one array, such as the edges of a graph.
 - `vector::try_assign(count, value)`.
 
