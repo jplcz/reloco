@@ -13,6 +13,7 @@
 #include "clang/AST/ParentMap.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/StmtCXX.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
 
@@ -2112,7 +2113,10 @@ static const Expr *stmtExprValue(const StmtExpr *se) {
   return llvm::dyn_cast<Expr>(cs->body_back());
 }
 
-bool Facts::flowsFrom(const Expr *e, const Origin &o) { return flows(e, o, 0); }
+bool Facts::flowsFrom(const Expr *e, const Origin &o) {
+  const llvm::SaveAndRestore<Locals> fresh(locals_, Locals{&o, {}});
+  return flows(e, o, 0);
+}
 
 // A view (std's, or a [[gsl::Pointer]] class) built from the origin itself: its constructor keeps the argument
 // itself, as `std::reference_wrapper<T>(x)` does. What the view hands out then refers to the origin itself.
@@ -2432,6 +2436,34 @@ static bool copyKeepsBorrow(const Expr *e) {
   return false;
 }
 
+// Whether what a local variable was made from, or assigned, flows from the origin. Each local is looked at once for a
+// question, or the ways through many that are made from one another would multiply.
+bool Facts::localFlows(const VarDecl *vd, const Origin &o, int depth) {
+  if (locals_.origin != &o) {
+    const llvm::SaveAndRestore<Locals> fresh(locals_, Locals{&o, {}});
+    return localFlows(vd, o, depth);
+  }
+  // Known from this question already, or being asked further out. A no from deeper down may be the depth limit's.
+  for (const Locals::Known &k : locals_.known)
+    if (k.local == vd && (k.flows || k.depth <= depth))
+      return k.flows;
+  const size_t first = locals_.known.size();
+  locals_.known.push_back({vd, depth, false});
+  llvm::SmallVector<const Expr *, 4> values;
+  localValues(this, vd, values);
+  localStores(vd, values);
+  // What is assigned to a variable is copied into it.
+  const bool copied = !o.throughCopies && !vd->getType()->isReferenceType();
+  for (const Expr *v : values)
+    if ((!copied || !v->isGLValue() || !v->getType()->isRecordType() || copyKeepsBorrow(v)) && flows(v, o, depth + 1)) {
+      // Those that led back to this one were told no.
+      locals_.known.truncate(first);
+      locals_.known.push_back({vd, depth, true});
+      return true;
+    }
+  return false;
+}
+
 bool Facts::flows(const Expr *e, const Origin &o, int depth) {
   if (!e || depth > 32)
     return false;
@@ -2489,15 +2521,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     // A local holding a value that cannot carry a borrow (an integer address) refers to nothing it was made from.
     if (!vd->getType()->isReferenceType() && !carrier(vd->getType()))
       return false;
-    llvm::SmallVector<const Expr *, 4> values;
-    localValues(this, vd, values);
-    localStores(vd, values);
-    // What is assigned to a variable is copied into it.
-    const bool copied = !o.throughCopies && !vd->getType()->isReferenceType();
-    for (const Expr *v : values)
-      if ((!copied || !v->isGLValue() || !v->getType()->isRecordType() || copyKeepsBorrow(v)) && flows(v, o, depth + 1))
-        return true;
-    return false;
+    return localFlows(vd, o, depth);
   }
   if (llvm::isa<CXXThisExpr>(e))
     return o.anyThis || o.field || o.thisValue;
@@ -3854,7 +3878,7 @@ int Facts::paramLevel(const FunctionDecl *fd, unsigned i) {
         level = std::min(level, l);
         // A flow the levels cannot trace; not one through a recursion still in progress, which passes on nothing
         // more than the other returns.
-        if (l == noLevel && facts->approx_ == seen && facts->flows(rv, o, 0))
+        if (l == noLevel && facts->approx_ == seen && facts->flowsFrom(rv, o))
           untraced = true;
       }
       return level > 0;
@@ -3892,7 +3916,7 @@ int Facts::captureLevel(const CXXMethodDecl *md, const ValueDecl *var) {
         const int l = facts->levelOf(rv, o, 0);
         level = std::min(level, l);
         // A flow the levels cannot trace: the variable itself, as for a parameter whose level is untold.
-        if (l == noLevel && facts->flows(rv, o, 0))
+        if (l == noLevel && facts->flowsFrom(rv, o))
           untraced = true;
       }
       return level > 0 && !untraced;

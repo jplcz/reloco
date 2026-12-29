@@ -318,6 +318,7 @@ private:
   bool exprWritesObject(const clang::Stmt *s, clang::ASTContext &ctx);
   bool writesVia(const clang::Stmt *body, const clang::ValueDecl *root, int depth);
   bool flows(const clang::Expr *e, const Origin &o, int depth);
+  bool localFlows(const clang::VarDecl *vd, const Origin &o, int depth);
   // The shallowest level (see paramLevel) at which `e` relates to `o`; a place's level is its depth below the
   // origin, a value's the depth of what it refers to. noLevel when it does not.
   int levelOf(const clang::Expr *e, const Origin &o, int depth);
@@ -415,6 +416,17 @@ private:
   llvm::DenseMap<const clang::CXXMethodDecl *, std::optional<llvm::SmallPtrSet<const clang::FieldDecl *, 4>>>
       resultSlots_;
   int depth_ = 0;
+  // The locals that one question of `flows` has come to.
+  struct Locals {
+    struct Known {
+      const clang::VarDecl *local;
+      int depth;
+      bool flows;
+    };
+    const Origin *origin = nullptr;
+    llvm::SmallVector<Known, 8> known;
+  };
+  Locals locals_;
 };
 
 // The expression with parentheses, implicit casts, temporaries and cleanups looked through.

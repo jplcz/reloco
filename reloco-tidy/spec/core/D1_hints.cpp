@@ -924,3 +924,51 @@ private:
   bool ok_;
 };
 } // namespace d1n
+
+// case: good many_locals_made_from_one_another
+namespace d1o {
+// Each made from the two before it: 2^24 ways lead to the first, which the analyzer must not walk one by one.
+inline int longest(d1::view in, bool c) {
+  const d1::view v0 = in;
+  const d1::view v1 = in;
+  const d1::view v2 = c ? v1 : v0;
+  const d1::view v3 = c ? v2 : v1;
+  const d1::view v4 = c ? v3 : v2;
+  const d1::view v5 = c ? v4 : v3;
+  const d1::view v6 = c ? v5 : v4;
+  const d1::view v7 = c ? v6 : v5;
+  const d1::view v8 = c ? v7 : v6;
+  const d1::view v9 = c ? v8 : v7;
+  const d1::view v10 = c ? v9 : v8;
+  const d1::view v11 = c ? v10 : v9;
+  const d1::view v12 = c ? v11 : v10;
+  const d1::view v13 = c ? v12 : v11;
+  const d1::view v14 = c ? v13 : v12;
+  const d1::view v15 = c ? v14 : v13;
+  const d1::view v16 = c ? v15 : v14;
+  const d1::view v17 = c ? v16 : v15;
+  const d1::view v18 = c ? v17 : v16;
+  const d1::view v19 = c ? v18 : v17;
+  const d1::view v20 = c ? v19 : v18;
+  const d1::view v21 = c ? v20 : v19;
+  const d1::view v22 = c ? v21 : v20;
+  const d1::view v23 = c ? v22 : v21;
+  const d1::view v24 = c ? v23 : v22;
+  const d1::view v25 = c ? v24 : v23;
+  const d1::view v26 = c ? v25 : v24;
+  d1::view out;
+  out = v26;
+  return static_cast<int>(sizeof(out)) + (c ? 1 : 0);
+}
+inline d1::view last(d1::view in [[clang::lifetimebound]], bool c) {
+  d1::view a = in;
+  d1::view b = in;
+  d1::view d = in;
+  for (int i = 0; i < 3; ++i) { // and in a circle
+    a = c ? b : d;
+    b = c ? d : a;
+    d = c ? a : b;
+  }
+  return d;
+}
+} // namespace d1o
