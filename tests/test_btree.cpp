@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <reloco/btree_map.hpp>
 #include <reloco/btree_set.hpp>
+#include <reloco/ptr.hpp>
 #include <reloco/vector.hpp>
 
 #include <cstdint>
@@ -428,8 +429,10 @@ TEST_F(BtreeTest, StringKeysWithHeterogeneousLookup) {
   // Removing by a key that lives inside the tree itself.
   const auto first = map->try_first_key_value();
   ASSERT_TRUE(first);
-  const std::string &first_key = first->first.get();
-  EXPECT_TRUE(map->try_remove(first_key));
+  const std::string *first_key = reloco::ptr::from_ref(first->first.get());
+  RELOCO_UNSAFE("try_remove looks at the key only before it changes anything, as btree_base.hpp says") {
+    EXPECT_TRUE(map->try_remove(*first_key));
+  }
   EXPECT_EQ(map->size(), 198U);
 }
 

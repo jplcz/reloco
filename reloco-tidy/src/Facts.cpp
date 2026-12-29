@@ -2433,7 +2433,7 @@ static bool copyKeepsBorrow(const Expr *e) {
 }
 
 bool Facts::flows(const Expr *e, const Origin &o, int depth) {
-  if (!e || depth > 16)
+  if (!e || depth > 32)
     return false;
   // A null pointer made from a value (`void *p = std::forward<U>(u)` with `u` a `nullptr_t`) refers to nothing,
   // as Rust's `ptr::null()`.

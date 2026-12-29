@@ -873,3 +873,22 @@ void use_known() {
   (void)k;
 }
 } // namespace d1i
+
+// case: good borrow_through_many_steps
+namespace d1m {
+struct [[gsl::Pointer]] got {
+  d1::view v;
+  explicit got(d1::view x [[clang::lifetimebound]]) : v(x) {}
+};
+// However many locals there are between the parameter and the result, it refers to it.
+inline d1::view last(d1::view in [[clang::lifetimebound]], bool c) {
+  const got a(in);
+  const got b = c ? got(a.v) : got(d1::view());
+  const got d = c ? got(b.v) : got(d1::view());
+  const got e = c ? got(d.v) : got(d1::view());
+  const got f = c ? got(e.v) : got(d1::view());
+  d1::view out;
+  out = f.v;
+  return out;
+}
+} // namespace d1m

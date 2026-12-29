@@ -941,13 +941,35 @@ private:
     }
     Sources refs;
     value(e, refs);
+    // A member of what a call hands out (`c->content` through a `result`'s `operator->`, `f(x).content`): the object
+    // it lies in is what that pointer or reference refers to, so it carries what that object does.
+    const FieldDecl *member = nullptr;
+    const size_t first = out.size();
+    if (const auto *me = llvm::dyn_cast<MemberExpr>(e->IgnoreParenImpCasts()); me && refs.empty())
+      if ((member = llvm::dyn_cast<FieldDecl>(me->getMemberDecl()))) {
+        if (me->isArrow())
+          value(me->getBase(), refs);
+        else if (me->getBase()->isGLValue())
+          pointeeCopy(me->getBase(), out);
+      }
     for (const Source &s : refs) {
       if (s.kind == Source::loan) {
-        out.push_back({Source::copy, body_.loans[s.id].place.root});
-        selectFieldSlot(body_.loans[s.id].place, out.back()); // what a member referred to carries: its slot's
+        const Place &place = body_.loans[s.id].place;
+        out.push_back({place.deref ? Source::deref : Source::copy, place.root});
+        if (!place.deref)
+          selectFieldSlot(place, out.back()); // what a member referred to carries: its slot's
       } else
         out.push_back({Source::deref, s.id});
     }
+    // Of a member with a lifetime of its own, only what that one holds.
+    if (member)
+      if (const auto *rd = llvm::dyn_cast<CXXRecordDecl>(member->getParent()); rd && facts_.holdsSlotsOf(rd, member))
+        for (size_t i = first; i < out.size(); ++i)
+          if (!out[i].select) {
+            out[i].select = member;
+            out[i].selectIn = rd;
+            out[i].keepSlots = false;
+          }
   }
 
   // The loans an argument passes on: for a reference parameter, a borrow of the argument when the callee keeps the

@@ -233,3 +233,49 @@ void bad_borrow_outlives_an_extended_temporary() {
     sink(*p);
   } // expect: reloco-borrow @dies
 }
+
+// A member of what a call hands out (`got->bytes` through an `operator->` that is no owner's) carries what the object
+// it lies in does, as `got.as_ref().unwrap().bytes` in Rust.
+namespace b3m {
+struct [[gsl::Pointer]] piece {
+  toy::span<int> bytes;
+};
+class outcome {
+public:
+  outcome(piece p) : value_(p), good_(true) {}
+  const piece *operator->() const [[clang::lifetimebound]] { return &value(); }
+  const piece &value() const [[clang::lifetimebound]] { return value_; }
+  explicit operator bool() const { return good_; }
+
+  int code = 0;
+
+private:
+  piece value_;
+  bool good_;
+};
+inline outcome read(toy::span<int> in [[clang::lifetimebound]]) { return outcome(piece{in}); }
+struct [[gsl::Pointer]] reader {
+  toy::span<int> rest;
+  explicit reader(toy::span<int> in [[clang::lifetimebound]]) : rest(in) {}
+};
+} // namespace b3m
+
+// case: bad member_through_the_arrow_of_a_result
+int bad_member_through_the_arrow_of_a_result() {
+  toy::vec<int> other;
+  b3m::reader all{toy::span<int>(other)};
+  {
+    toy::vec<int> v;
+    const b3m::outcome got = b3m::read(toy::span<int>(v)); // expect: reloco-borrow @member
+    all = b3m::reader(got->bytes);
+  } // expect: reloco-borrow @member
+  return all.rest[0];
+}
+
+// case: good member_through_the_arrow_of_a_result_in_time
+int good_member_through_the_arrow_of_a_result() {
+  toy::vec<int> v;
+  const b3m::outcome got = b3m::read(toy::span<int>(v));
+  const b3m::reader all(got->bytes);
+  return all.rest[0];
+}

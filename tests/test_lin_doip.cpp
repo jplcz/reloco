@@ -222,6 +222,7 @@ TEST(Doip, Identity) {
 TEST(Doip, Conversation) {
   array<std::byte, 128> up{};
   array<std::byte, 128> down{};
+  array<std::byte, 128> more{};
   doip::tester t(0x0E80, 0x1000);
   doip::entity v(0x1000);
   const bytes request = make({0x22, 0xF1, 0x90});
@@ -235,7 +236,7 @@ TEST(Doip, Conversation) {
   ASSERT_TRUE(welcome);
   EXPECT_EQ(welcome->what, doip::event::active);
   EXPECT_EQ(v.peer(), 0x0E80);
-  const auto known = t.take(parse(welcome->send), up.as_span());
+  const auto known = t.take(parse(welcome->send), more.as_span());
   ASSERT_TRUE(known);
   EXPECT_EQ(known->what, doip::event::active);
 
@@ -246,7 +247,6 @@ TEST(Doip, Conversation) {
   EXPECT_EQ(got->what, doip::event::diagnostic);
   EXPECT_EQ(copy(got->data), request);
   EXPECT_EQ(copy(got->send), make({2, 0xFD, 0x80, 2, 0, 0, 0, 5, 0x10, 0, 0x0E, 0x80, 0}));
-  array<std::byte, 128> more{};
   const auto receipt = t.take(parse(got->send), more.as_span());
   ASSERT_TRUE(receipt);
   EXPECT_EQ(receipt->what, doip::event::accepted);
@@ -264,7 +264,7 @@ TEST(Doip, Conversation) {
   const auto here = t.take(parse(*alive), more.as_span());
   ASSERT_TRUE(here);
   EXPECT_EQ(copy(here->send), make({2, 0xFD, 0, 8, 0, 0, 0, 2, 0x0E, 0x80}));
-  const auto quiet = v.take(parse(here->send), down.as_span());
+  const auto quiet = v.take(parse(here->send), up.as_span());
   ASSERT_TRUE(quiet);
   EXPECT_TRUE(quiet->send.empty());
 }
