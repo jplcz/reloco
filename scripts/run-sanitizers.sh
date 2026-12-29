@@ -30,4 +30,4 @@ cmake --build "${build_dir}" --parallel "${parallel}"
 
 ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:strict_string_checks=1}" \
 UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}" \
-  ctest --test-dir "${build_dir}" --output-on-failure
+  ctest --test-dir "${build_dir}" --output-on-failure --parallel "${parallel}"
