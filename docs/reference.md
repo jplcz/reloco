@@ -161,6 +161,7 @@ where, not a tutorial.
 | `path.hpp` | `path_view`, `path_buf`, `path_components` | Paths as text, after Rust's `Path` and `PathBuf`: parent, file name, extension, joining, components. Never touches the disk |
 | `glob.hpp` | `glob_match`, `glob_match_path` | Patterns for names and paths, as in a shell |
 | `regex.hpp` | `regex<States, Sets>`, `regex_of` | Small regular expressions of a fixed size, also compiled by the compiler, in a time proportional to the text |
+| `semver.hpp` | `semantic_version`, `version_requirement` | Semantic versions: which one is newer, and requirements such as `^1.4` or `>=1.2, <2`, as in Cargo |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
 | `value_ptr.hpp` | `value_ptr<T>` | Nullable, non-owning pointer that rejects binding to prvalue temporaries |

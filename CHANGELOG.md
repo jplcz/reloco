@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `semver.hpp`: semantic versions, which one is newer, and requirements such as `^1.4`.
+
 ## v0.13.0
 
 ### Added

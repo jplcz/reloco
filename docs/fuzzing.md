@@ -49,6 +49,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_flash_files` | `flash_files.hpp` | After a loss of power at any step the files are those of a model, but that the last operation may or may not have happened; removing a file always works |
 | `fuzz_heatshrink` | `heatshrink.hpp` | What was compressed comes back; anything can be unpacked without harm, the same in any pieces |
 | `fuzz_patterns` | `glob.hpp`, `regex.hpp` | A glob matches what a plain table says; any expression compiles or is refused, and `find`, `contains` and `matches` agree |
+| `fuzz_semver` | `semver.hpp` | What was parsed is the text again; versions have one order; requirements agree with it |
 | `fuzz_sse` | `sse.hpp` | The events are the same in any pieces, and after writing and reading them again |
 | `fuzz_dfu` | `dfu.hpp` | Whatever the host asks for, the target gets a download in order and without gaps, and `finish` once |
 | `fuzz_canbus` | `j1939.hpp`, `canopen.hpp` | Any frames do no harm; what is sent arrives, and if a frame is lost, both ends come to an end |

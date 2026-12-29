@@ -368,6 +368,7 @@
 #include <reloco/ring_buffer.hpp>
 #include <reloco/saturating.hpp>
 #include <reloco/scope_guard.hpp>
+#include <reloco/semver.hpp>
 #include <reloco/shared_lock.hpp>
 #include <reloco/sso_flat_map.hpp>
 #include <reloco/sso_flat_set.hpp>
