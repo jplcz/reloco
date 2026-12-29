@@ -344,6 +344,7 @@
 #include <reloco/from_str.hpp>
 #include <reloco/function_ptr_adapter.hpp>
 #include <reloco/gdb_printers.hpp>
+#include <reloco/graph.hpp>
 #include <reloco/hash.hpp>
 #include <reloco/http.hpp>
 #include <reloco/http_router.hpp>
