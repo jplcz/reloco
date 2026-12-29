@@ -146,6 +146,7 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "civil_time.hpp"
 #include "default_allocator.hpp"
 #include "deflate.hpp"
+#include "detail/document_tree.hpp"
 #include "detail/rbtree_base.hpp"
 #include "detail/tree_base.hpp"
 #include "error.hpp"
@@ -183,4 +184,5 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "websocket.hpp"
 #include "x509.hpp"
 #include "xz.hpp"
+#include "yaml.hpp"
 #include "zstd.hpp"

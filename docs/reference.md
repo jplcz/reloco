@@ -4767,6 +4767,20 @@ Reads TOML 1.1 (and 1.0) configuration files, and writes 1.0.
 
 See [CBOR and JSON](cbor-json.md#toml).
 
+## `yaml.hpp`
+
+`include/reloco/yaml.hpp`
+
+Reads YAML 1.2 files.
+
+- **`read_yaml(text, v)`:** into any type `json_serialize.hpp` converts; with a `data_path`, says which value did not
+  fit.
+- **`parse_yaml(text)`:** as a `json` value.
+- **`yaml_document::parse(text, alloc, where)`:** also gives the line and column of an error; `to_json`, `reader()` for
+  its `data_event`s, and `rest()`, the text after it, for files with several documents.
+
+See [CBOR and JSON](cbor-json.md#yaml).
+
 ## `http.hpp`
 
 `include/reloco/http.hpp`

@@ -512,6 +512,28 @@ Dates and times are strings, as written. A key defined twice is `error::already_
 tables]]`. TOML has no null: such members are left out, and one in an array is `error::unsupported_operation`. Comments of
 a file that was read are not kept.
 
+## YAML
+
+`<reloco/yaml.hpp>` reads YAML 1.2 files into the same types:
+
+```cpp
+settings s;
+auto ok = reloco::read_yaml("name: web\nport: 8080\n", s);
+auto j = reloco::parse_yaml(text);                                  // or a json value
+
+for (reloco::string_view rest = text; !rest.empty();) {             // several documents in one file
+  auto doc = reloco::yaml_document::parse(rest, alloc, where);      // where.line, where.column of an error
+  if (!doc) return ...;
+  use(doc->to_json(alloc));
+  rest = doc->rest();
+}
+```
+
+Mappings, sequences, all kinds of strings, anchors and aliases are there. `yes`, `no` and dates are strings, as YAML 1.2
+says. Rare parts are `error::unsupported_operation`: keys that are not plain or quoted strings, `<<` merge keys, pairs in
+a `[sequence]`, and tags other than those such as `!!str`. A small file whose aliases would make it huge is
+`error::capacity_exceeded`.
+
 ## Floating point
 
 Floating point is off by default, so code built without an FPU

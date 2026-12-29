@@ -10,10 +10,10 @@
 namespace detail {
 
 /** @brief Fills a `toml_document` from its text. */
-class RELOCO_OWNER toml_parser {
+class RELOCO_OWNER toml_parser : public document_builder {
 public:
   toml_parser(toml_document &doc RELOCO_LIFETIMEBOUND, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
-      : text_(doc.text_), nodes_(doc.nodes_), pool_(doc.pool_), index_(alloc) {}
+      : document_builder(doc.text_, doc.nodes_, doc.pool_, alloc) {}
 
   [[nodiscard]] result<void> run() noexcept {
     if (text_.size() >= UINT32_MAX) {
@@ -22,8 +22,8 @@ public:
     if (auto ok = check_characters(); !ok) {
       return ok;
     }
-    toml_node root;
-    root.origin = toml_origin::header;
+    document_node root;
+    root.origin = document_origin::header;
     root.depth = 1;
     if (auto ok = nodes_.try_push_back(root); !ok) {
       return fail(ok.error());
@@ -60,56 +60,13 @@ public:
     }
   }
 
-  /** @brief Where the text was found wrong. */
-  [[nodiscard]] toml_location location() const noexcept {
-    toml_location w{1, 1};
-    for (std::size_t i = 0; i < pos_ && i < text_.size(); ++i) {
-      if (text_[i] == '\n') {
-        ++w.line;
-        w.column = 1;
-      } else {
-        ++w.column;
-      }
-    }
-    return w;
-  }
 
 private:
-  using status = result<void>;
   static constexpr std::size_t no_date = 0;
 
   // ---- characters ----
 
-  [[nodiscard]] unexpected<error> fail(error e = error::bad_message) const noexcept { return reloco::unexpected(e); }
-  [[nodiscard]] unexpected<error> fail_at(std::size_t pos, error e = error::bad_message) noexcept {
-    pos_ = pos;
-    return reloco::unexpected(e);
-  }
-  [[nodiscard]] bool at_end() const noexcept { return pos_ >= text_.size(); }
-  /** @brief The character @p ahead of here, 0 past the end (the text itself has none). */
-  [[nodiscard]] char peek(std::size_t ahead = 0) const noexcept { return char_at(pos_ + ahead); }
-  [[nodiscard]] char char_at(std::size_t i) const noexcept { return i < text_.size() ? text_[i] : '\0'; }
-  [[nodiscard]] bool starts(string_view s) const noexcept { return text_.substr(pos_).starts_with(s); }
-  [[nodiscard]] static bool digit(char c) noexcept { return c >= '0' && c <= '9'; }
 
-  /** @brief UTF-8, and no control characters but tabs and line ends: true of comments and all strings alike. */
-  [[nodiscard]] status check_characters() noexcept {
-    for (std::size_t i = 0; i < text_.size();) {
-      const auto c = static_cast<unsigned char>(text_[i]);
-      if (c >= 0x80) {
-        const auto d = decode_utf8(text_, i);
-        if (!d.valid) {
-          return fail_at(i);
-        }
-        i += d.length;
-      } else if ((c < 0x20 && c != '\t' && c != '\n' && !(c == '\r' && char_at(i + 1) == '\n')) || c == 0x7F) {
-        return fail_at(i);
-      } else {
-        ++i;
-      }
-    }
-    return {};
-  }
 
   /** @brief Spaces, tabs, and the CR of a line end. */
   void skip_blank() noexcept {
@@ -137,19 +94,9 @@ private:
 
   // ---- strings ----
 
-  [[nodiscard]] string_view view(const toml_text &t) const noexcept RELOCO_LIFETIMEBOUND {
-    return (t.pooled ? pool_.view() : text_).substr(t.at, t.size);
-  }
-  [[nodiscard]] static toml_text in_source(std::size_t from, std::size_t to) noexcept {
-    return {static_cast<std::uint32_t>(from), static_cast<std::uint32_t>(to - from), false};
-  }
-  /** @brief What was added to the pool since it had @p from characters; never more than the text is long. */
-  [[nodiscard]] toml_text in_pool(std::size_t from) const noexcept {
-    return {static_cast<std::uint32_t>(from), static_cast<std::uint32_t>(pool_.size() - from), true};
-  }
 
   /** @brief At a quote. */
-  [[nodiscard]] result<toml_text> quoted(bool may_span_lines) noexcept {
+  [[nodiscard]] result<document_text> quoted(bool may_span_lines) noexcept {
     const char quote = peek();
     if (peek(1) != quote || peek(2) != quote) {
       return line_string(quote);
@@ -160,7 +107,7 @@ private:
     return long_string(quote);
   }
 
-  [[nodiscard]] result<toml_text> line_string(char quote) noexcept {
+  [[nodiscard]] result<document_text> line_string(char quote) noexcept {
     const std::size_t begin = ++pos_;
     std::size_t plain = begin; // from here on, not yet in the pool
     const std::size_t pooled = pool_.size();
@@ -196,7 +143,7 @@ private:
     return in_pool(pooled);
   }
 
-  [[nodiscard]] result<toml_text> long_string(char quote) noexcept {
+  [[nodiscard]] result<document_text> long_string(char quote) noexcept {
     pos_ += 3;
     if (peek() == '\r') {
       ++pos_;
@@ -246,9 +193,6 @@ private:
     return in_pool(pooled);
   }
 
-  [[nodiscard]] status keep(std::size_t from, std::size_t to) noexcept {
-    return pool_.try_append(text_.substr(from, to - from));
-  }
 
   /** @brief At a backslash: if nothing but blanks follows on its line, skips to the next character that is not blank.
    */
@@ -319,23 +263,10 @@ private:
     return {};
   }
 
-  /** @brief The value of a digit in any base up to 16, or 16. */
-  [[nodiscard]] static int digit_of(char c) noexcept {
-    if (digit(c)) {
-      return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-      return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-      return c - 'A' + 10;
-    }
-    return 16;
-  }
 
   // ---- keys and tables ----
 
-  [[nodiscard]] result<toml_text> simple_key() noexcept {
+  [[nodiscard]] result<document_text> simple_key() noexcept {
     if (peek() == '"' || peek() == '\'') {
       return quoted(false);
     }
@@ -361,76 +292,9 @@ private:
     return true;
   }
 
-  [[nodiscard]] static std::uint32_t hash_of(std::uint32_t table, string_view key) noexcept {
-    return xxh32(key.as_bytes(), table);
-  }
-  /** @brief The entry @p key of @p table, or 0. */
-  [[nodiscard]] std::uint32_t find(std::uint32_t table, string_view key, std::uint32_t hash) const noexcept {
-    if (index_.empty()) {
-      return 0;
-    }
-    std::uint32_t i = index_[hash & (index_.size() - 1)];
-    while (i != 0 && !(nodes_[i].hash == hash && nodes_[i].parent == table && view(nodes_[i].key) == key)) {
-      i = nodes_[i].same_slot;
-    }
-    return i;
-  }
 
-  [[nodiscard]] status grow_index() noexcept {
-    const std::size_t slots = index_.empty() ? 16 : index_.size() * 2;
-    index_.clear();
-    if (auto ok = index_.try_resize(slots); !ok) {
-      return ok;
-    }
-    for (std::size_t i = 1; i < nodes_.size(); ++i) {
-      if (nodes_[nodes_[i].parent].kind == data_kind::begin_object) {
-        enter(static_cast<std::uint32_t>(i));
-      }
-    }
-    return {};
-  }
-  void enter(std::uint32_t node) noexcept {
-    std::uint32_t &slot = index_[nodes_[node].hash & (index_.size() - 1)];
-    nodes_[node].same_slot = slot;
-    slot = node;
-  }
 
-  /** @brief Adds @p n to the end of @p parent; if that is a table, under n.key, which it does not have. */
-  [[nodiscard]] result<std::uint32_t> add(std::uint32_t parent, toml_node n) noexcept {
-    const bool container = n.kind == data_kind::begin_object || n.kind == data_kind::begin_array;
-    n.parent = parent;
-    n.depth = static_cast<std::uint8_t>(nodes_[parent].depth + (container ? 1 : 0));
-    if (n.depth > data_max_depth) {
-      return fail(error::capacity_exceeded);
-    }
-    const auto at = static_cast<std::uint32_t>(nodes_.size()); // each node takes a character of the text at least
-    if (auto ok = nodes_.try_push_back(n); !ok) {
-      return fail(ok.error());
-    }
-    if (const std::uint32_t last = std::exchange(nodes_[parent].last, at); last != 0) {
-      nodes_[last].next = at;
-    } else {
-      nodes_[parent].first = at;
-    }
-    if (nodes_.size() > index_.size()) {
-      if (auto ok = grow_index(); !ok) { // enters the new one too
-        return fail(ok.error());
-      }
-    } else if (nodes_[parent].kind == data_kind::begin_object) {
-      enter(at);
-    }
-    return at;
-  }
 
-  [[nodiscard]] result<std::uint32_t> add_container(std::uint32_t parent, const toml_text &key, std::uint32_t hash,
-                                                    data_kind kind, toml_origin origin) noexcept {
-    toml_node n;
-    n.kind = kind;
-    n.origin = origin;
-    n.key = key;
-    n.hash = hash;
-    return add(parent, n);
-  }
 
   /** @brief `[a.b]` or `[[a.b]]`: the table that the next lines fill. */
   [[nodiscard]] result<std::uint32_t> header() noexcept {
@@ -447,7 +311,7 @@ private:
       const std::uint32_t hash = hash_of(table, view(*key));
       const std::uint32_t found = find(table, view(*key), hash);
       if (dot()) {
-        auto t = found == 0 ? add_container(table, *key, hash, data_kind::begin_object, toml_origin::implied)
+        auto t = found == 0 ? add_container(table, *key, hash, data_kind::begin_object, document_origin::implied)
                             : enter_table(found, begin);
         if (!t) {
           return t;
@@ -465,41 +329,41 @@ private:
 
   /** @brief The table a header goes through at @p node. */
   [[nodiscard]] result<std::uint32_t> enter_table(std::uint32_t node, std::size_t where) noexcept {
-    const toml_node &n = nodes_[node];
-    if (n.origin == toml_origin::tables) {
+    const document_node &n = nodes_[node];
+    if (n.origin == document_origin::tables) {
       return n.last;
     }
-    if (n.kind != data_kind::begin_object || n.origin == toml_origin::closed) {
+    if (n.kind != data_kind::begin_object || n.origin == document_origin::closed) {
       return fail_at(where, error::already_exists);
     }
     return node;
   }
 
-  [[nodiscard]] result<std::uint32_t> define(std::uint32_t parent, const toml_text &key, std::uint32_t hash,
+  [[nodiscard]] result<std::uint32_t> define(std::uint32_t parent, const document_text &key, std::uint32_t hash,
                                              std::uint32_t found, std::size_t where) noexcept {
     if (found == 0) {
-      return add_container(parent, key, hash, data_kind::begin_object, toml_origin::header);
+      return add_container(parent, key, hash, data_kind::begin_object, document_origin::header);
     }
-    if (nodes_[found].kind != data_kind::begin_object || nodes_[found].origin != toml_origin::implied) {
+    if (nodes_[found].kind != data_kind::begin_object || nodes_[found].origin != document_origin::implied) {
       return fail_at(where, error::already_exists);
     }
-    nodes_[found].origin = toml_origin::header;
+    nodes_[found].origin = document_origin::header;
     return found;
   }
 
-  [[nodiscard]] result<std::uint32_t> add_element(std::uint32_t parent, const toml_text &key, std::uint32_t hash,
+  [[nodiscard]] result<std::uint32_t> add_element(std::uint32_t parent, const document_text &key, std::uint32_t hash,
                                                   std::uint32_t found, std::size_t where) noexcept {
     std::uint32_t array = found;
     if (array == 0) {
-      auto a = add_container(parent, key, hash, data_kind::begin_array, toml_origin::tables);
+      auto a = add_container(parent, key, hash, data_kind::begin_array, document_origin::tables);
       if (!a) {
         return a;
       }
       array = *a;
-    } else if (nodes_[array].origin != toml_origin::tables) {
+    } else if (nodes_[array].origin != document_origin::tables) {
       return fail_at(where, error::already_exists);
     }
-    return add_container(array, toml_text{}, 0, data_kind::begin_object, toml_origin::header);
+    return add_container(array, document_text{}, 0, data_kind::begin_object, document_origin::header);
   }
 
   // ---- values ----
@@ -531,7 +395,7 @@ private:
       if (need_comma) {
         return fail();
       }
-      auto opened = array ? item(node, toml_node{}) : keyed_item(node);
+      auto opened = array ? item(node, document_node{}) : keyed_item(node);
       if (!opened) {
         return reloco::unexpected(opened.error());
       }
@@ -543,14 +407,6 @@ private:
     return {};
   }
 
-  /** @brief The open bracket around @p node, or 0. */
-  [[nodiscard]] std::uint32_t enclosing(std::uint32_t node) const noexcept {
-    std::uint32_t i = nodes_[node].parent;
-    while (i != 0 && !nodes_[i].open) {
-      i = nodes_[i].parent;
-    }
-    return i;
-  }
 
   /** @brief `a.b = value` in @p table, as `item`. */
   [[nodiscard]] result<std::uint32_t> keyed_item(std::uint32_t table) noexcept {
@@ -571,34 +427,34 @@ private:
         }
         ++pos_;
         skip_blank();
-        toml_node n;
+        document_node n;
         n.key = *key;
         n.hash = hash;
         return item(table, n);
       }
       if (found == 0) {
-        auto t = add_container(table, *key, hash, data_kind::begin_object, toml_origin::dotted);
+        auto t = add_container(table, *key, hash, data_kind::begin_object, document_origin::dotted);
         if (!t) {
           return t;
         }
         table = *t;
         continue;
       }
-      toml_node &n = nodes_[found];
-      if (n.kind != data_kind::begin_object || n.origin == toml_origin::header || n.origin == toml_origin::closed) {
+      document_node &n = nodes_[found];
+      if (n.kind != data_kind::begin_object || n.origin == document_origin::header || n.origin == document_origin::closed) {
         return fail_at(begin, error::already_exists);
       }
-      n.origin = toml_origin::dotted;
+      n.origin = document_origin::dotted;
       table = found;
     }
   }
 
   /** @brief A value, added to @p parent as @p n. @return The array or table that it opens, or 0. */
-  [[nodiscard]] result<std::uint32_t> item(std::uint32_t parent, toml_node n) noexcept {
+  [[nodiscard]] result<std::uint32_t> item(std::uint32_t parent, document_node n) noexcept {
     const char c = peek();
     if (c == '[' || c == '{') {
       n.kind = c == '[' ? data_kind::begin_array : data_kind::begin_object;
-      n.origin = toml_origin::closed;
+      n.origin = document_origin::closed;
       n.open = true;
       auto at = add(parent, n);
       if (at) {
@@ -622,7 +478,7 @@ private:
     return 0U;
   }
 
-  [[nodiscard]] status scalar(toml_node &n) noexcept {
+  [[nodiscard]] status scalar(document_node &n) noexcept {
     if (const std::size_t length = date_or_time(); length != no_date) {
       n.kind = data_kind::text;
       n.text = in_source(pos_, pos_ + length);
@@ -647,7 +503,7 @@ private:
     return {};
   }
 
-  [[nodiscard]] status number(string_view word, toml_node &n) noexcept {
+  [[nodiscard]] status number(string_view word, document_node &n) noexcept {
     const bool sign = word.starts_with("+") || word.starts_with("-");
     const bool negative = word.starts_with("-");
     const string_view digits = word.substr(sign ? 1 : 0);
@@ -663,7 +519,7 @@ private:
     return base == 10 ? decimal(word, digits, negative, n) : integer(digits.substr(2), base, false, n);
   }
 
-  [[nodiscard]] status integer(string_view digits, unsigned base, bool negative, toml_node &n) noexcept {
+  [[nodiscard]] status integer(string_view digits, unsigned base, bool negative, document_node &n) noexcept {
     std::uint64_t v = 0;
     bool after_digit = false;
     for (std::size_t i = 0; i < digits.size(); ++i) {
@@ -693,7 +549,7 @@ private:
   }
 
   /** @brief A decimal number: an integer, or the text of a float, without `_` and `+`, as JSON writes it. */
-  [[nodiscard]] status decimal(string_view word, string_view digits, bool negative, toml_node &n) noexcept {
+  [[nodiscard]] status decimal(string_view word, string_view digits, bool negative, document_node &n) noexcept {
     std::size_t i = 0;
     if (!digit_run(digits, i) || (digits[0] == '0' && i > 1)) {
       return fail();
@@ -818,12 +674,6 @@ private:
     }
     return length;
   }
-
-  string_view text_;
-  vector<toml_node> &nodes_;
-  string &pool_;
-  vector<std::uint32_t> index_; ///< Keys by hash: the first node of each slot. A power of two, or empty.
-  std::size_t pos_{0};
 };
 
 } // namespace detail
@@ -840,88 +690,6 @@ RELOCO_API result<toml_document> toml_document::parse(string_view text, allocato
   }
   return doc;
 }
-
-RELOCO_API data_event toml_reader::text_event(data_kind kind, const detail::toml_text &t) const noexcept {
-  data_event e;
-  e.kind = kind;
-  e.encoded = t.pooled && kind == data_kind::text; // it is not in the text, and dies with the document
-  e.value = t.size;
-  e.raw = (t.pooled ? pool_ : source_).substr(t.at, t.size).as_bytes();
-  return e;
-}
-
-RELOCO_API result<data_event> toml_reader::next() noexcept {
-  data_event e;
-  if (state_ == state::done) {
-    return e;
-  }
-  if (state_ == state::start) {
-    state_ = state::inside;
-    at_ = nodes_[0].first;
-    e.kind = data_kind::begin_object;
-    return e;
-  }
-  const bool table = nodes_[in_].kind == data_kind::begin_object;
-  if (at_ == 0) {
-    e.kind = table ? data_kind::end_object : data_kind::end_array;
-    if (in_ == 0) {
-      state_ = state::done;
-    }
-    at_ = nodes_[in_].next;
-    in_ = nodes_[in_].parent;
-    return e;
-  }
-  const detail::toml_node &n = nodes_[at_];
-  if (table && !key_given_) {
-    key_given_ = true;
-    return text_event(data_kind::text, n.key);
-  }
-  key_given_ = false;
-  if (n.kind == data_kind::text || n.kind == data_kind::number_text) {
-    e = text_event(n.kind, n.text);
-  } else {
-    e.kind = n.kind;
-    e.boolean = n.kind == data_kind::boolean && n.value != 0;
-    e.value = n.value;
-  }
-  if (n.kind == data_kind::begin_object || n.kind == data_kind::begin_array) {
-    in_ = at_;
-    at_ = n.first;
-  } else {
-    at_ = n.next;
-  }
-  return e;
-}
-
-RELOCO_API result<void> toml_reader::skip() noexcept {
-  if (state_ == state::inside) {
-    at_ = 0;
-    key_given_ = false;
-    if (auto e = next(); !e) {
-      return reloco::unexpected(e.error());
-    }
-  }
-  return {};
-}
-
-RELOCO_API result<std::size_t> toml_reader::decode_string(const data_event &e, span<char> out) noexcept {
-  if (e.raw.size() > out.size()) {
-    return reloco::unexpected(error::capacity_exceeded);
-  }
-  out.first(e.raw.size()).as_writable_bytes().copy_from(e.raw);
-  return e.raw.size();
-}
-
-RELOCO_API result<json> toml_reader::read_json_value_with(const data_event &first, allocator_ref alloc,
-                                                          detail::json_float_parser parse_float) noexcept {
-  auto decode = [](const data_event &e, span<std::byte> out) noexcept -> result<std::size_t> {
-    out.first(e.raw.size()).copy_from(e.raw); // the builder allocated what the event asked for
-    return e.raw.size();
-  };
-  return detail::json_impl::build(*this, alloc, parse_float, json_cbor_tags::error, decode, &first);
-}
-
-// ---- writer -------------------------------------------------------------------------------------------------------
 
 namespace detail {
 

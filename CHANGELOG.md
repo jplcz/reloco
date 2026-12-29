@@ -1,10 +1,10 @@
 # Changelog
 
 ## Unreleased
+
 ### Added
 
 - `shamir.hpp`: splits a secret into parts, any few of which give it back (Shamir's secret sharing).
-
 - `qr_code.hpp`: makes QR codes for displays and labels, without allocating.
 - `net/stun.hpp` and `io/stun.hpp`: by which address and port others see a socket behind a router (STUN).
 - `tar.hpp`, `cpio.hpp` and `zip.hpp`: read and write archives, without allocating.
@@ -13,6 +13,7 @@
 - `grouped_list.hpp`: many short lists, one for each number, in one array, such as the edges of a graph.
 - `vector::try_assign(count, value)`.
 - `json_pointer.hpp`: JSON Pointer, JSON Patch and JSON Merge Patch; `json::try_insert`.
+- `yaml.hpp`: reads YAML 1.2 into a `json` value or your own types.
 
 ## v0.14.0
 
