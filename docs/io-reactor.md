@@ -925,6 +925,13 @@ io::http_router<io::https_connection_of<io::reactor, io::openssl_tls>> routes;
 auto ended = co_await io::serve_https(r, listener, *server, {}, routes, shutdown);
 ```
 
+Through a proxy, put `io::proxy_dialer` (`<reloco/io/proxy.hpp>`) between the two:
+
+```cpp
+const io::proxy_dialer proxy(tcp, reloco::net::socks5_proxy{"localhost", 1080}); // or net::http_proxy
+const io::tls_dialer dialer(proxy, *tls);
+```
+
 - A client always checks the server's certificate and name; a wrong one is `security_violation`. `failure()` of the stream
   says what was wrong. Only TLS 1.2 and later are allowed.
 - Mbed TLS does not know the system's certificates: give its `client` the ones to trust.

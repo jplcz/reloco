@@ -13,9 +13,12 @@
 #include <reloco/io/coroutine.hpp>
 #include <reloco/io/http_client.hpp>
 #include <reloco/io/platform.hpp>
+#include <reloco/io/proxy.hpp>
 #include <reloco/lifetime.hpp>
 
 #if RELOCO_IO_HAS_DEFAULT_PLATFORM && RELOCO_IO_HAS_SOCKETS
+
+#include "proxy_server.hpp"
 
 #include <atomic>
 #include <functional>
@@ -407,6 +410,98 @@ TEST_F(IoHttpClientTest, KeepsOnlySoMany) {
   std::this_thread::sleep_for(std::chrono::milliseconds(80));
   EXPECT_TRUE(get(client, b.url("/")));
   EXPECT_EQ(b.connections(), 2);
+}
+
+// ---- through a proxy
+
+/** The body that @p dialer gets, or the error's name. */
+template <typename Dialer> std::string through(const reactor &r, const Dialer &dialer, const std::string &url) {
+  const io::http_client<Dialer> client(r, dialer);
+  io::http_request request;
+  request.url = sv(url);
+  const test_cell<std::string> out{};
+  io::http_fetch<Dialer> op(client);
+  op.start(request, [&out](result<io::http_response> got) noexcept {
+    *out = got ? str(got->text()) : std::string(string_view(reloco::error_name(got.error())).to_std());
+  });
+  EXPECT_TRUE(r.run());
+  return *out;
+}
+
+TEST_F(IoHttpClientTest, ThroughProxies) {
+  const server s([](const std::string &q) { return ok(q.substr(0, 8)); });
+  const proxy_server open;
+  const proxy_server guarded(true);
+  net::socks5_proxy socks{"127.0.0.1", open.port};
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, socks), s.url("/abc")), "GET /abc");
+  net::http_proxy web{"127.0.0.1", open.port};
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, web), s.url("/abd")), "GET /abd");
+  EXPECT_EQ(open.tunnels(), 2);
+
+  socks.port = guarded.port;
+  web.port = guarded.port;
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, socks), s.url("/")), "permission_denied");
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, web), s.url("/")), "permission_denied");
+  socks.user = "ann";
+  socks.password = "PW";
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, socks), s.url("/")), "permission_denied");
+  EXPECT_EQ(guarded.tunnels(), 0);
+  socks.password = "pw";
+  web.authorization = "Basic YW5uOnB3";
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, socks), s.url("/abe")), "GET /abe");
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, web), s.url("/abf")), "GET /abf");
+
+  // One behind the other.
+  const io::proxy_dialer first(dialer, web);
+  EXPECT_EQ(through(r, io::proxy_dialer(first, net::socks5_proxy{"localhost", open.port}), s.url("/abg")), "GET /abg");
+  EXPECT_EQ(guarded.tunnels(), 3);
+  EXPECT_EQ(open.tunnels(), 3);
+}
+
+TEST_F(IoHttpClientTest, ProxyFailures) {
+  const proxy_server p;
+  std::uint16_t nobody = 0;
+  {
+    const auto l = net::tcp_listener::bind(net::socket_address(net::ipv4_address::loopback(), 0));
+    ASSERT_TRUE(l);
+    const auto at = l->local_address();
+    ASSERT_TRUE(at);
+    nobody = at->port();
+  }
+  const std::string url = "http://127.0.0.1:" + std::to_string(nobody) + "/";
+  const net::socks5_proxy socks{"127.0.0.1", p.port};
+  const net::http_proxy web{"127.0.0.1", p.port};
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, socks), url), "connection_refused");
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, web), url), "connection_refused");
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, web), "https://127.0.0.1/"), "protocol_not_supported");
+  EXPECT_EQ(p.tunnels(), 0);
+  // No proxy there at all, and one that is an ordinary server.
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, net::socks5_proxy{"127.0.0.1", nobody}), url), "connection_refused");
+  const server s([](const std::string &) { return answer{"HTTP/1.1 404 No\r\n\r\n", true}; });
+  EXPECT_EQ(through(r, io::proxy_dialer(dialer, net::http_proxy{"127.0.0.1", s.port}), url), "connection_refused");
+
+  // One that says nothing: the time limit of the fetch ends it, and so does dropping it.
+  const auto silent = net::tcp_listener::bind(net::socket_address(net::ipv4_address::loopback(), 0));
+  ASSERT_TRUE(silent);
+  const auto at = silent->local_address();
+  ASSERT_TRUE(at);
+  const io::proxy_dialer mute(dialer, net::socks5_proxy{"127.0.0.1", at->port()});
+  options.timeout = duration::from_millis(50);
+  const io::http_client client(r, mute, options);
+  io::http_request request;
+  request.url = sv(url);
+  const test_cell<error> why{};
+  io::http_fetch op(client);
+  op.start(request, [&why](result<io::http_response> got) noexcept { *why = got ? error{} : got.error(); });
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(*why, error::timed_out);
+  {
+    io::http_fetch dropped(client);
+    dropped.start(request, [&why](result<io::http_response>) noexcept { *why = error{}; });
+    EXPECT_TRUE(r.run_one());
+  }
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(*why, error::timed_out);
 }
 
 #if RELOCO_HAS_COROUTINES

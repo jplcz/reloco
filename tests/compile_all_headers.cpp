@@ -158,6 +158,7 @@
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/posix.hpp>
+#include <reloco/io/proxy.hpp>
 #include <reloco/io/reactor.hpp>
 #include <reloco/io/retry.hpp>
 #include <reloco/io/select_platform.hpp>
@@ -204,6 +205,7 @@
 #include <reloco/net/dns.hpp>
 #include <reloco/net/ip_network.hpp>
 #include <reloco/net/mdns.hpp>
+#include <reloco/net/proxy.hpp>
 #include <reloco/net/socket.hpp>
 #include <reloco/obfuscated_string.hpp>
 #include <reloco/once.hpp>
@@ -350,6 +352,9 @@
 #include <reloco/graph.hpp>
 #include <reloco/hash.hpp>
 #include <reloco/http.hpp>
+#include <reloco/http_auth.hpp>
+#include <reloco/http_cookies.hpp>
+#include <reloco/http_multipart.hpp>
 #include <reloco/http_router.hpp>
 #include <reloco/ini.hpp>
 #include <reloco/inline_vec_deque.hpp>

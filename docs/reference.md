@@ -177,6 +177,11 @@ where, not a tutorial.
 | `one_time_password.hpp` | `totp`, `hotp`, `check_totp`, `check_hotp`, `write_otp_uri` | The codes that an app shows to log in with (RFC 6238 and 4226); needs a crypto library to be secure |
 | `jwt.hpp` | `jwt`, `jwt_claims`, `jwt_sign`, `jwt_verify` | JSON Web Tokens: who somebody is and until when, signed; by a crypto library of your choice, without allocating |
 | `jwk.hpp` | `find_jwk`, `jwk` | The public keys that identity providers publish for their tokens |
+| `http_multipart.hpp` | `http::multipart_reader`, `http::multipart_writer` | Forms with files (`multipart/form-data`), piece by piece, in little memory |
+| `http_cookies.hpp` | `http::find_cookie`, `http::set_cookie`, `http::cookie_jar` | Cookies, for servers and clients |
+| `http_auth.hpp` | `http::write_basic`, `http::parse_basic`, `http::digest_challenge`, `http::digest_answer`, `http::digest_nonce` | Logging in with a name and password: Basic and Digest, for servers and clients |
+| `net/proxy.hpp` | `net::socks5_handshake`, `net::http_tunnel_handshake` | Asks a proxy for a connection, on any connection |
+| `io/proxy.hpp` | `io::proxy_dialer` | `http_client` through a SOCKS5 or HTTP proxy |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
 | `value_ptr.hpp` | `value_ptr<T>` | Nullable, non-owning pointer that rejects binding to prvalue temporaries |

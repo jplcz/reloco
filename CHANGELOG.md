@@ -15,6 +15,8 @@
 - `lin.hpp` and `doip.hpp`: the LIN bus, and vehicle diagnostics over Ethernet.
 - `one_time_password.hpp` and `base32.hpp`: codes by time or counter (TOTP, HOTP) to log in with.
 - `jwt.hpp` and `jwk.hpp`: JSON Web Tokens, and the keys that identity providers publish.
+- `http_multipart.hpp`, `http_cookies.hpp` and `http_auth.hpp`: uploads, cookies, and Basic and Digest logins.
+- `net/proxy.hpp` and `io/proxy.hpp`: connections, and `http_client`, through SOCKS5 and HTTP proxies.
 
 ## v0.13.0
 

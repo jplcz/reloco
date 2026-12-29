@@ -34,6 +34,12 @@
 
 #if RELOCO_IO_HAS_DEFAULT_PLATFORM
 
+#if RELOCO_IO_HAS_SOCKETS && RELOCO_HAS_COROUTINES
+#include "proxy_server.hpp"
+
+#include <reloco/io/proxy.hpp>
+#endif
+
 #include <atomic>
 #include <string>
 #include <utility>
@@ -658,7 +664,19 @@ TEST_F(IoTlsKeychainTest, TrustsWhatTheSystemDoes) {
 
 #if RELOCO_IO_HAS_SOCKETS && RELOCO_HAS_COROUTINES
 
-template <typename Reactor, typename Sides> void fetch_many(int threads) {
+/** One of two dialers. */
+template <bool Second, typename A, typename B>
+const auto &pick(const A &a RELOCO_LIFETIMEBOUND, const B &b RELOCO_LIFETIMEBOUND) {
+  if constexpr (Second) {
+    (void)a;
+    return b;
+  } else {
+    (void)b;
+    return a;
+  }
+}
+
+template <typename Reactor, typename Sides, bool Proxied = false> void fetch_many(int threads) {
   using client_tls = typename Sides::client;
   using server_tls = typename Sides::server;
   using connection = io::https_connection_of<Reactor, server_tls>;
@@ -692,8 +710,10 @@ template <typename Reactor, typename Sides> void fetch_many(int threads) {
     co_await co_await c.respond(302, to.as_span());
   }));
 
+  const proxy_server proxy;
   const io::tcp_dialer<Reactor> tcp(r, pool);
-  const io::tls_dialer dialer(tcp, ct);
+  const io::proxy_dialer tunnel(tcp, net::http_proxy{"127.0.0.1", proxy.port});
+  const io::tls_dialer dialer(pick<Proxied>(tcp, tunnel), ct);
   const io::http_client client(r, dialer);
   typename Reactor::cancel_signal shutdown(r);
   io::http_server_options options;
@@ -736,6 +756,7 @@ template <typename Reactor, typename Sides> void fetch_many(int threads) {
   }
   run_on(r, threads);
   EXPECT_EQ(good, 48);
+  EXPECT_EQ(proxy.tunnels() != 0, Proxied);
 }
 
 TYPED_TEST(IoTlsTest, Https) { fetch_many<reactor, TypeParam>(1); }
@@ -747,6 +768,7 @@ TYPED_TEST(IoTlsTest, HttpsOnManyThreads) {
   }
 }
 
+TYPED_TEST(IoTlsTest, HttpsThroughAProxy) { fetch_many<reactor, TypeParam, true>(1); }
 TYPED_TEST(IoTlsTest, HttpsFailures) {
   io::blocking_pool pool;
   ASSERT_TRUE(pool.start(1));
