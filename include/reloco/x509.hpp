@@ -156,6 +156,8 @@ public:
   [[nodiscard]] static RELOCO_API result<x509_certificate>
   parse(span<const std::byte> in RELOCO_LIFETIMEBOUND) noexcept;
 
+  /** @brief All of it, as `parse` took it. */
+  [[nodiscard]] RELOCO_LT_RETURN(input) constexpr span<const std::byte> whole() const noexcept { return whole_; }
   [[nodiscard]] constexpr unsigned version() const noexcept { return version_; } ///< 1 to 3.
   /** @brief The number that its issuer gave it, highest byte first. */
   [[nodiscard]] RELOCO_LT_RETURN(input) constexpr span<const std::byte> serial() const noexcept { return serial_; }
@@ -219,6 +221,7 @@ private:
                                                    span<const std::byte> in RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept;
   [[nodiscard]] static RELOCO_API result<x509_extension> next_extension(der::reader &all) noexcept;
 
+  span<const std::byte> whole_ RELOCO_LT(input){};
   span<const std::byte> signed_part_ RELOCO_LT(input){};
   span<const std::byte> signature_ RELOCO_LT(input){};
   span<const std::byte> serial_ RELOCO_LT(input){};

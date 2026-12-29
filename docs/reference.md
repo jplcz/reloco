@@ -177,6 +177,7 @@ where, not a tutorial.
 | `lin.hpp` | `lin::node`, `lin::schedule`, `lin::header`, `lin::checksum` | The LIN bus of vehicles, for the commander and the responders; no I/O |
 | `doip.hpp` | `doip::tester`, `doip::entity`, `doip::vehicle`, `doip::read` | Vehicle diagnostics over Ethernet (ISO 13400-2), which carries `uds.hpp`; no I/O |
 | `base32.hpp` | `base32_encode`, `base32_decode` | Base32 (RFC 4648), also as people type it |
+| `cms.hpp`, `cms_verify.hpp`, `cms_sign.hpp` | `cms_signed_data`, `cms_check_signature`, `cms_sign` | Signed messages (CMS, PKCS #7): `.p7s` files, S/MIME, signed firmware |
 | `json_pointer.hpp` | `json_at`, `json_patch`, `json_merge_patch`, `json_equivalent` | Places in a `json` by text, and patches |
 | `xz.hpp` | `xz_decompress`, `lzma_decompress`, `xz_uncompressed_size` | Decompresses .xz and .lzma |
 | `brotli.hpp` | `brotli_decompress` | Decompresses Brotli |
@@ -4968,7 +4969,27 @@ auto ok = reloco::x509_check_issued(*c, authority, rsa); // the same, also for a
 `der::reader` reads any ASN.1 in DER, value by value. The functions of `x509.hpp` say what a certificate says; whether to
 trust it is for the program, or for the library of its TLS: there is no search for a chain and no revocation.
 `der::read_ecdsa_p256` and `write_ecdsa_p256`, and the same for `p384`, turn signatures from the form of X.509 into that
-of `signature.hpp` and back.
+of `signature.hpp` and back. `der::writer` writes any ASN.1 in DER, from the end to the start.
+
+## `cms.hpp` / `cms_verify.hpp` / `cms_sign.hpp`
+
+`include/reloco/cms.hpp`, `include/reloco/cms_verify.hpp`, `include/reloco/cms_sign.hpp`
+
+Signed messages in CMS, also known as PKCS #7: `.p7s` files, S/MIME, signed firmware and kernel modules.
+
+```cpp
+auto m = reloco::cms_signed_data::parse(der);                      // views into der; nothing is allocated
+auto signer = m->first_signer();
+auto who = m->find_certificate(*signer);                           // then x509_check_issued: do you trust it?
+auto ok = reloco::cms_check_signature(*signer, content, who->public_key());
+auto made = reloco::cms_sign(me, certificate, content, room);      // me: a signer of signature.hpp
+```
+
+- The content may be in the message or apart. `cms_check_digest` is for content that comes in pieces.
+- It checks what `x509_verify.hpp` can: ECDSA, Ed25519 and, with a `rsa_verifier`, RSA. It signs with ECDSA and Ed25519.
+- Messages have to be DER. Encrypted ones are `unsupported_operation`.
+
+**The built-in crypto, used when no library is chosen, is not meant for security.**
 
 ## Firmware files
 

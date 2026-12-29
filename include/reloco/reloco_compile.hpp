@@ -144,6 +144,7 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "bytes.hpp"
 #include "cbor.hpp"
 #include "civil_time.hpp"
+#include "cms.hpp"
 #include "default_allocator.hpp"
 #include "deflate.hpp"
 #include "detail/document_tree.hpp"

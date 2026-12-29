@@ -312,6 +312,7 @@ RELOCO_API result<void> x509_certificate::read(span<const std::byte> in) noexcep
       !read_name(false) || !read_key()) {
     return reloco::unexpected(error::bad_message);
   }
+  whole_ = in;
   return read_rest();
 }
 

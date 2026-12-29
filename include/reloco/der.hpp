@@ -5,8 +5,8 @@
 #pragma once
 
 /** @file der.hpp
- * @brief Reads ASN.1 in DER (X.690), the form of certificates, keys and signatures: no allocation, and views into the
- * input.
+ * @brief Reads and writes ASN.1 in DER (X.690), the form of certificates, keys and signatures: no allocation, and views
+ * into the input.
  *
  * @code
  * reloco::der::reader all(bytes);                          // SEQUENCE { r INTEGER, s INTEGER }
@@ -14,6 +14,16 @@
  * auto r = pair->positive();                               // result<span<const std::byte>>: without leading zeros
  * auto s = pair->positive();
  * if (!pair->finish() || !all.finish()) ...                // nothing may follow
+ * @endcode
+ *
+ * `der::writer` writes from the end to the start, so that every length is known when its turn comes:
+ *
+ * @code
+ * reloco::der::writer w(room);
+ * w.positive(s);                                           // the last one first
+ * w.positive(r);
+ * w.wrap(reloco::der::tag::sequence);                      // around all that is there; or since a `w.size()` before
+ * auto bytes = w.finish();                                 // result: the end of `room`
  * @endcode
  *
  * - DER has one way to write each value. Whatever is written in another, as BER allows, is `bad_message`: indefinite
@@ -392,5 +402,133 @@ template <std::size_t Half>
                                                           span<std::byte> out) noexcept {
   return detail::write_ecdsa<48>(signature, out);
 }
+
+/** @brief Writes values into memory of the caller from its end to its start; see the file comment. What did not fit
+ * shows in `finish`. */
+class RELOCO_POINTER writer {
+public:
+  explicit constexpr writer(span<std::byte> out RELOCO_LIFETIMEBOUND) noexcept : out_(out), at_(out.size()) {}
+
+  /** @brief How many bytes there are, for `wrap`. */
+  [[nodiscard]] constexpr std::size_t size() const noexcept { return out_.size() - at_; }
+
+  /** @brief Bytes as they are, such as a value that is already DER. */
+  void raw(span<const std::byte> bytes) noexcept {
+    if (bytes.size() > at_ || full_) {
+      full_ = true;
+      return;
+    }
+    at_ -= bytes.size();
+    out_.subspan(at_, bytes.size()).copy_from(bytes);
+  }
+  void byte(std::uint8_t b) noexcept {
+    const array<std::byte, 1> one{static_cast<std::byte>(b)};
+    raw(one.as_span());
+  }
+  /** @brief Makes a @p t of all that was written since the size was @p from. */
+  void wrap(tag t, std::size_t from = 0) noexcept {
+    std::size_t length = size() - from;
+    if (length >= 0x80) {
+      std::uint8_t bytes = 0;
+      for (; length != 0; length >>= 8U, ++bytes) {
+        byte(static_cast<std::uint8_t>(length & 0xFFU));
+      }
+      byte(static_cast<std::uint8_t>(0x80U | bytes));
+    } else {
+      byte(static_cast<std::uint8_t>(length));
+    }
+    byte(static_cast<std::uint8_t>(t));
+  }
+  /** @brief Makes a @p t of the value that was written last, for `[number]` IMPLICIT. */
+  void retag(tag t) noexcept {
+    if (!full_ && at_ < out_.size()) {
+      out_[at_] = static_cast<std::byte>(t);
+    }
+  }
+  void value(tag t, span<const std::byte> content) noexcept {
+    const std::size_t from = size();
+    raw(content);
+    wrap(t, from);
+  }
+  void null() noexcept { value(tag::null, {}); }
+  void boolean(bool v) noexcept {
+    byte(v ? 0xFF : 0);
+    byte(1);
+    byte(static_cast<std::uint8_t>(tag::boolean));
+  }
+  /** @brief A number of any size that is not negative, highest byte first. */
+  void positive(span<const std::byte> v) noexcept {
+    while (!v.empty() && v[0] == std::byte{0}) {
+      v = v.subspan(1);
+    }
+    const std::size_t from = size();
+    raw(v);
+    if (v.empty() || (std::to_integer<unsigned>(v[0]) & 0x80U) != 0) {
+      byte(0); // or else it were negative
+    }
+    wrap(tag::integer, from);
+  }
+  void integer(std::int64_t v) noexcept {
+    const std::size_t from = size();
+    for (;;) {
+      const auto low = static_cast<std::uint8_t>(static_cast<std::uint64_t>(v) & 0xFFU);
+      byte(low);
+      v = v < 0 ? -((-(v + 1)) / 256) - 1 : v / 256;
+      if ((v == 0 && low < 0x80) || (v == -1 && low >= 0x80)) {
+        break;
+      }
+    }
+    wrap(tag::integer, from);
+  }
+  /** @brief An object identifier by its content, as `is_oid` takes it. */
+  template <std::size_t N> void oid(const array<std::uint8_t, N> &content) noexcept {
+    const std::size_t from = size();
+    for (std::size_t i = N; i-- != 0;) {
+      byte(content[i]);
+    }
+    wrap(tag::object_identifier, from);
+  }
+  /** @brief A UTCTime for the years 1950 to 2049 and a GeneralizedTime for others, as RFC 5280 wants it; fractions of a
+   * second are dropped. */
+  void time(const civil_time &t) noexcept {
+    const std::size_t from = size();
+    const int year = t.year();
+    if (year < 0 || year > 9999) {
+      full_ = true;
+      return;
+    }
+    byte('Z');
+    digits(t.second());
+    digits(t.minute());
+    digits(t.hour());
+    digits(t.day());
+    digits(t.month());
+    digits(static_cast<unsigned>(year) % 100U);
+    const bool brief = year >= 1950 && year < 2050;
+    if (!brief) {
+      digits(static_cast<unsigned>(year) / 100U);
+    }
+    wrap(brief ? tag::utc_time : tag::generalized_time, from);
+  }
+
+  /** @brief What there is, at the end of the memory. `capacity_exceeded` if something did not fit, or if it was a time
+   * that has no four digits for the year. */
+  [[nodiscard]] result<span<std::byte>> finish() const noexcept RELOCO_LIFETIMEBOUND {
+    if (full_) {
+      return reloco::unexpected(error::capacity_exceeded);
+    }
+    return out_.subspan(at_);
+  }
+
+private:
+  void digits(unsigned v) noexcept {
+    byte(static_cast<std::uint8_t>('0' + v % 10U));
+    byte(static_cast<std::uint8_t>('0' + v / 10U));
+  }
+
+  span<std::byte> out_;
+  std::size_t at_;
+  bool full_{false};
+};
 
 } // namespace reloco::der

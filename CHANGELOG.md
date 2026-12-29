@@ -14,6 +14,7 @@
 - `vector::try_assign(count, value)`.
 - `json_pointer.hpp`: JSON Pointer, JSON Patch and JSON Merge Patch; `json::try_insert`.
 - `yaml.hpp`: reads YAML 1.2 into a `json` value or your own types.
+- `cms.hpp`, `cms_verify.hpp` and `cms_sign.hpp`: read, check and make signed messages (CMS, PKCS #7); `der::writer`; `x509_certificate::whole`.
 
 ## v0.14.0
 
