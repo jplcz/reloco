@@ -818,8 +818,11 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
            AND JPLCZ_RELOCO_MBEDTLS_X509_LIBRARY AND JPLCZ_RELOCO_MBEDTLS_LIBRARY)
             file(STRINGS "${JPLCZ_RELOCO_MBEDTLS_SSL_INCLUDE_DIR}/mbedtls/build_info.h" version_line
                 REGEX "define MBEDTLS_VERSION_NUMBER +0x")
-            if(version_line MATCHES "0x([0-9A-Fa-f]+)" AND "0x${CMAKE_MATCH_1}" GREATER_EQUAL "0x03060000")
-                set(JPLCZ_RELOCO_HAS_MBEDTLS_SSL ON)
+            if(version_line MATCHES "0x([0-9A-Fa-f]+)")
+                math(EXPR version "0x${CMAKE_MATCH_1}") # not in one if: that is expanded before it matches
+                if(version GREATER_EQUAL 50724864) # 0x03060000
+                    set(JPLCZ_RELOCO_HAS_MBEDTLS_SSL ON)
+                endif()
             endif()
         endif()
         set(JPLCZ_RELOCO_HAS_BOTAN_TLS OFF) # Botan 3; the headers of 2 are elsewhere
