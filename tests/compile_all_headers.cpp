@@ -374,6 +374,7 @@
 #include <reloco/scope_guard.hpp>
 #include <reloco/semver.hpp>
 #include <reloco/shared_lock.hpp>
+#include <reloco/sketch.hpp>
 #include <reloco/sso_flat_map.hpp>
 #include <reloco/sso_flat_set.hpp>
 #include <reloco/sso_string.hpp>

@@ -8,6 +8,7 @@
 - `csv.hpp` and `ini.hpp`: read tables and settings from text, without allocating.
 - `net/ip_network.hpp`: networks such as `10.1.0.0/16`, and what kind of address one is.
 - `graph.hpp`: topological sort, shortest paths and disjoint sets, in memory of the caller.
+- `sketch.hpp`: counts different values, and how often each comes, in little fixed memory (HyperLogLog, count-min).
 
 ## v0.13.0
 
