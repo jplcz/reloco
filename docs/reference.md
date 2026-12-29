@@ -227,6 +227,8 @@ where, not a tutorial.
 | `serial_settings.hpp`, `posix/serial_port.hpp`, `windows/serial_port.hpp` | `serial_settings`, `posix::serial_port`, `windows::serial_port` | Serial ports: speed, format, control lines (on a reactor: `io/serial_port.hpp`) |
 | `galois.hpp` | `gf256<Poly, Generator, Mode>`, `gf_mode` | Arithmetic in GF(2^8), with tables or without |
 | `reed_solomon.hpp` | `reed_solomon<Parity, Field, FirstRoot>` | Corrects damaged bytes, twice as many if it is known where they are |
+| `png.hpp` | `png_reader`, `write_png`, `picture` | Reads every kind of PNG and writes them, in the caller's memory |
+| `qoi.hpp` | `read_qoi`, `write_qoi` | The same for QOI files: larger, and many times faster |
 | `qr_code.hpp` | `qr_code<MaxVersion>`, `qr_protection` | Makes QR codes, without allocating |
 | `erasure_code.hpp` | `erasure_encode`, `erasure_update`, `erasure_rebuild`, `erasure_workspace` | Blocks that are lost come back from the others, as in RAID |
 | `secded.hpp` | `secded_encode`, `secded_decode`, `secded_state` | One wrong bit of a word is corrected and two are noticed, as in ECC memory |
@@ -4990,6 +4992,31 @@ if (!boot.finish()) { /* do not start it */ }
 - `lms.hpp` needs SHA-256 only, which is `digest.hpp`'s.
 
 **The built-in SHA-256, used when no library is chosen, is not meant for security.**
+
+## `picture.hpp` / `png.hpp` / `qoi.hpp`
+
+`include/reloco/picture.hpp`, `include/reloco/png.hpp`, `include/reloco/qoi.hpp`
+
+Icons, boot logos and screenshots, without an allocation. A `picture` says where pixels are and what they are like:
+`gray8`, `rgb8`, `rgba8` or `bgra8`, with any number of bytes from one row to the next.
+
+```cpp
+static reloco::inflate_workspace work;
+auto png = reloco::png_reader::open(file);
+if (png && png->room(reloco::picture_format::bgra8) <= memory.size()) {
+  auto logo = png->read(reloco::picture_format::bgra8, memory, work);          // result<picture>
+}
+
+reloco::picture screen;
+screen.pixels = framebuffer; screen.width = 320; screen.height = 240; screen.format = reloco::picture_format::bgra8;
+static reloco::basic_deflate_workspace<10> pack;                               // 11 KiB; the default packs better
+auto size = reloco::write_png(screen, out, scratch, pack, reloco::deflate_level::fastest);
+```
+
+- All kinds of PNG are read, and converted to the format that you ask for. Gamma and colour profiles are ignored.
+- Compare `room` with what you have before you get memory: a tiny file may declare a picture of any size.
+- `write_png` needs `png_scratch(picture)` bytes besides the output, about as much as the pixels.
+- QOI needs only a `qoi_workspace` of 256 bytes, and takes a tenth of the time.
 
 ## `mail.hpp` / `smtp.hpp` / `io/smtp.hpp`
 

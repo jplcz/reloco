@@ -683,6 +683,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_archives.cpp
         tests/test_stun.cpp
         tests/test_qr_code.cpp
+        tests/test_pictures.cpp
         tests/test_shamir.cpp
         tests/test_protobuf.cpp
         tests/test_filter.cpp

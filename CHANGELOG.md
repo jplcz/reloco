@@ -19,6 +19,7 @@
 - `lms.hpp`: checks LMS and HSS signatures, for secure boot.
 - `ssh.hpp` and `io/ssh.hpp`: an SSH server for a remote shell on a device, with post-quantum key agreement if the crypto library has it.
 - `mail.hpp`, `smtp.hpp` and `io/smtp.hpp`: write mail with attachments, and send it through a mail server, with STARTTLS and login.
+- `png.hpp` and `qoi.hpp`: read and write pictures, in the caller's memory.
 
 ### Fixed
 
