@@ -744,17 +744,19 @@ TEST_F(IoMqttTest, Ends) {
 }
 
 TEST_F(IoMqttTest, Silence) {
-  io::mqtt_client_options co;
-  co.connect_timeout = reloco::duration::from_millis(20);
-  const client_type client(co);
   const test_cell<log> l{};
-  run_type run(r, client);
   { // the server never says a word
+    io::mqtt_client_options co;
+    co.connect_timeout = reloco::duration::from_millis(20);
+    const client_type client(co);
+    run_type run(r, client);
     const auto [s, server] = connection();
     start(run, s, l);
     ASSERT_TRUE(r.run());
     EXPECT_EQ(l->end, error::timed_out);
   }
+  const client_type client(io::mqtt_client_options{});
+  run_type run(r, client);
   const auto [s, server] = connection();
   mqtt::connect_options o;
   o.keep_alive = 1;
