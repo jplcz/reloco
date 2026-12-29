@@ -28,7 +28,9 @@ using reloco::jwt_claims;
 using reloco::jwt_secret;
 using reloco::span;
 using reloco::string_view;
+#if !defined(RELOCO_CRYPTO_COMMONCRYPTO)
 using reloco::detail::pk_kind;
+#endif
 
 // Made with the "cryptography" package of Python; `rfc8037` is the example in A.4 there.
 constexpr string_view payload =
@@ -188,6 +190,7 @@ TEST(Jwt, Secrets) {
   EXPECT_EQ(with(64, jwt_algorithm::es256)(*token).error(), error::invalid_argument);
 }
 
+#if !defined(RELOCO_CRYPTO_COMMONCRYPTO)
 template <pk_kind Kind> void signatures(string_view text, jwt_algorithm algorithm, string_view id) {
   if constexpr (reloco::detail::pk_engine<Kind>::verifies) {
     std::vector<char> memory(97);
@@ -235,6 +238,7 @@ template <pk_kind Kind> void signs() {
 TEST(Jwt, SignsEs256) { signs<pk_kind::ecdsa_p256>(); }
 TEST(Jwt, SignsEs384) { signs<pk_kind::ecdsa_p384>(); }
 TEST(Jwt, SignsEdDsa) { signs<pk_kind::ed25519>(); }
+#endif
 
 TEST(Jwt, SignsWithSecrets) {
   std::vector<char> out(token_hs512.size());
@@ -418,6 +422,7 @@ TEST(Jwk, Sets) {
   EXPECT_EQ(look(R"({"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"})", ""), error{});
 }
 
+#if !defined(RELOCO_CRYPTO_COMMONCRYPTO)
 template <pk_kind Kind> void rfc_example() {
   if constexpr (reloco::detail::pk_engine<Kind>::verifies) {
     std::vector<char> memory(400);
@@ -438,6 +443,7 @@ template <pk_kind Kind> void rfc_example() {
   }
 }
 TEST(Jwt, Rfc8037) { rfc_example<pk_kind::ed25519>(); }
+#endif
 
 TEST(Jwt, TooDeep) {
   // The JSON reader has an end to its depth, which is no lack of room.

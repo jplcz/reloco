@@ -112,8 +112,8 @@ inline constexpr std::int64_t shorter = 667681663043;
     y += back ? -dy : dy;
     rest += back ? detail::cordic::angles[i] : -detail::cordic::angles[i];
   }
-  constexpr std::int64_t one = std::int64_t{1} << 30U;
   const auto round = [](std::int64_t v) noexcept {
+    constexpr std::int64_t one = std::int64_t{1} << 30U;
     const std::int64_t r = detail::cordic::shift(v + 512, 10);
     return r > one ? one : r < -one ? -one : r;
   };

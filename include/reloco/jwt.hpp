@@ -27,7 +27,7 @@
  *
  * | Algorithm | Key |
  * |---|---|
- * | `ES256`, `ES384`, `EdDSA` | the signers and verifiers of `signature.hpp` |
+ * | `ES256`, `ES384`, `EdDSA` | the signers and verifiers of `signature.hpp`; not with CommonCrypto |
  * | `HS256`, `HS384`, `HS512` | `jwt_secret`: whoever can check these can make them as well |
  * | `RS256` to `RS512`, `PS256` to `PS512` | `rsa_verifier` (`rsa.hpp`), only to check |
  *
@@ -56,9 +56,11 @@
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "rsa_key.hpp"
-#include "signature.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
+#if !defined(RELOCO_CRYPTO_COMMONCRYPTO) // which has no signatures
+#include "signature.hpp"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -266,6 +268,7 @@ private:
 
 /** @brief What a key type of reloco is in a token. */
 template <typename Key> struct jwt_algorithm_of;
+#if !defined(RELOCO_CRYPTO_COMMONCRYPTO)
 template <> struct jwt_algorithm_of<ed25519_signer> {
   static constexpr jwt_algorithm value = jwt_algorithm::eddsa;
 };
@@ -278,6 +281,7 @@ template <> struct jwt_algorithm_of<ecdsa_p384_signer> {
   static constexpr jwt_algorithm value = jwt_algorithm::es384;
 };
 template <> struct jwt_algorithm_of<ecdsa_p384_verifier> : jwt_algorithm_of<ecdsa_p384_signer> {};
+#endif
 
 /** @brief A key that both sides have, of at least as many bytes as the hash has: 32, 48 or 64, all random. A password
  * is none. */

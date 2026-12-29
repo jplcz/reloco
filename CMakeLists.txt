@@ -844,6 +844,9 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
             target_link_libraries(${target} PRIVATE jplcz_reloco GTest::gtest_main)
             set_target_properties(${target} PROPERTIES
                 CXX_STANDARD ${standard} CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+            if(MSVC)
+                target_compile_options(${target} PRIVATE /bigobj) # a session of each library with each reactor
+            endif()
             if(TARGET OpenSSL::SSL)
                 target_link_libraries(${target} PRIVATE OpenSSL::SSL)
                 target_compile_definitions(${target} PRIVATE RELOCO_TEST_TLS_OPENSSL=1)
