@@ -909,9 +909,11 @@ private:
   // out takes `'r`, not the `'a` of `b.views`). The deepest member on the path that holds slots of the local's
   // class (one, or several its own class splits into) selects; loans held in no known slot still go with it.
   void selectFieldSlot(const Place &p, Source &s) {
-    if (p.deref || p.path.empty() || !body_.locals[p.root].decl)
+    const auto &local = body_.locals[p.root];
+    if (p.deref || p.path.empty() || (!local.decl && !local.temp))
       return;
-    const CXXRecordDecl *rd = body_.locals[p.root].decl->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    const QualType type = local.decl ? local.decl->getType() : local.temp->getType();
+    const CXXRecordDecl *rd = type.getNonReferenceType()->getAsCXXRecordDecl();
     if (!rd || rd->isLambda())
       return;
     for (auto it = p.path.rbegin(); it != p.path.rend(); ++it)
@@ -1097,15 +1099,37 @@ private:
       // A result read from some slots of the object carries only their borrows (Rust: `fn view(&self) -> View<'b>` of
       // a `Bound<'a, 'b>`).
       if (const auto slots = facts_.resultSlots(md); !slots.empty())
-        for (size_t k = first; k < out.size(); ++k) {
-          out[k].select.assign(slots.begin(), slots.end());
-          out[k].selectIn = md->getParent();
-          out[k].keepSlots = false;
-        }
+        selectSlots(md->getParent(), slots, first, out);
     }
     if (sharedSelf)
       markShared(out, firstObject);
     args(md, range, skip, out);
+  }
+
+  // Of what the object of class @p rd carries (the sources from @p first on), only what it holds in @p slots.
+  void selectSlots(const CXXRecordDecl *rd, llvm::ArrayRef<const FieldDecl *> slots, size_t first, Sources &out) {
+    size_t kept = first;
+    for (size_t k = first; k < out.size(); ++k) {
+      Source &s = out[k];
+      if (s.into.empty()) {
+        s.select.assign(slots.begin(), slots.end());
+        s.selectIn = rd;
+      } else if (llvm::none_of(s.into, [&](const FieldDecl *held) {
+                   // A temporary (`Cutter(parts, memory).run()`): its constructor's arguments, which say where it
+                   // holds them.
+                   return !facts_.slotOf(rd, held) || llvm::any_of(slots, [&](const FieldDecl *f) {
+                     return facts_.slotWithin(f, held) || facts_.slotsMix(rd, f, held);
+                   });
+                 })) {
+        continue;
+      }
+      s.into.clear();
+      s.keepSlots = false;
+      if (kept != k)
+        out[kept] = std::move(s);
+      ++kept;
+    }
+    out.truncate(kept);
   }
 
   static void markShared(Sources &out, size_t first) {

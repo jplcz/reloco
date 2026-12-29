@@ -24,6 +24,7 @@
 #include "rules.hpp"
 
 #include <array>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -407,6 +408,64 @@ std::span<const int> good_aggregate_keeps_its_borrows_apart(std::span<const int>
   const std::array<int, 2> local{1, 2};
   const d4::two_views v{local, kept};
   return v.second();
+}
+
+// case: good member_without_borrows_is_copied
+namespace d4 {
+struct item {
+  int number = 0;
+};
+struct text {
+  explicit text(std::span<const int> m [[clang::lifetimebound]]) : memory(m) {}
+  std::span<const int> memory;
+  std::optional<item> one; // a value: copying it borrows nothing
+  std::optional<std::span<const int>> part;
+};
+text copy_of(const text &from, std::span<const int> memory [[clang::lifetimebound]]) {
+  text to(memory);
+  to.one = from.one;
+  return to;
+}
+class [[gsl::Pointer]] copier {
+public:
+  copier(const text &from [[clang::lifetimebound]], std::span<const int> memory [[clang::lifetimebound]])
+      : from_(from), memory_(memory) {}
+  D4_LT_RETURN(memory) text copy() const { return copy_of(from_, memory_); }
+
+private:
+  const text &from_;
+  std::span<const int> memory_ D4_LT(memory);
+};
+} // namespace d4
+d4::text good_member_without_borrows_is_copied(std::span<const int> kept [[clang::lifetimebound]]) {
+  const std::array<int, 1> local{1};
+  const d4::text from(local);
+  return d4::copier(from, kept).copy();
+}
+
+// case: bad member_with_a_borrow_is_copied
+namespace d4 {
+text with_part(std::span<const int> part [[clang::lifetimebound]]) {
+  text to({});
+  to.part = part;
+  return to;
+}
+} // namespace d4
+d4::text bad_member_with_a_borrow_is_copied() {
+  const std::array<int, 1> local{1};
+  return d4::with_part(local); // expect: reloco-borrow
+}
+
+// case: bad own_field_of_a_temporary
+std::span<const int> bad_own_field_of_a_temporary(std::span<const int> other) {
+  const std::array<int, 2> local{1, 2};
+  return d4::pair_reader(local, other).left(); // expect: reloco-borrow
+}
+
+// case: good other_field_of_a_temporary
+std::span<const int> good_other_field_of_a_temporary(std::span<const int> kept [[clang::lifetimebound]]) {
+  const std::array<int, 2> local{1, 2};
+  return d4::pair_reader(local, kept).right();
 }
 
 #include "D4_named_lifetimes.inc"

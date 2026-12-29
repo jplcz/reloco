@@ -2280,10 +2280,11 @@ static void localValues(Facts *facts, const VarDecl *vd, llvm::SmallVectorImpl<c
     llvm::SmallVectorImpl<const Expr *> *out;
     bool target(const Expr *lhs) const {
       const Expr *e = lhs->IgnoreParenImpCasts();
-      // A member that holds a number, a flag or an enum carries no borrow, whatever its value was computed from.
+      // A member that holds a number, a flag, or a class of such (`optional<int>`) carries no borrow, whatever its
+      // value was computed from.
       if (llvm::isa<MemberExpr>(e)) {
         const QualType t = e->getType().getCanonicalType();
-        if (t->isArithmeticType() || t->isEnumeralType())
+        if (t->isArithmeticType() || t->isEnumeralType() || (facts && t->isRecordType() && !facts->carrier(t)))
           return false;
       }
       return partOfLocal(facts, e, vd);
