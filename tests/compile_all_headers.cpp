@@ -330,6 +330,7 @@
 #include <reloco/control_flow.hpp>
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
+#include <reloco/cordic.hpp>
 #include <reloco/cose.hpp>
 #include <reloco/cow.hpp>
 #include <reloco/csv.hpp>
@@ -363,6 +364,7 @@
 #include <reloco/owner_from_member.hpp>
 #include <reloco/packed_header.hpp>
 #include <reloco/ptr.hpp>
+#include <reloco/quaternion.hpp>
 #include <reloco/random.hpp>
 #include <reloco/range.hpp>
 #include <reloco/range_compare.hpp>

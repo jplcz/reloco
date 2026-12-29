@@ -691,6 +691,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_heatshrink.cpp
         tests/test_fft.cpp
         tests/test_patterns.cpp
+        tests/test_quaternion.cpp
+        tests/test_cordic.cpp
         tests/test_nmea.cpp
         tests/test_trace_context.cpp
         tests/test_sketch.cpp
