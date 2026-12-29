@@ -45,7 +45,8 @@
  * |                                | `signature.hpp` and `key_exchange.hpp`                     |
  * |                                | `crypto_custom_pk_engine` (`pk_engine.hpp`), and for       |
  * |                                | `password.hpp` `crypto_custom_kdf_engine`                  |
- * |                                | (`kdf_engine.hpp`)                                         |
+ * |                                | (`kdf_engine.hpp`), and for `ml_kem.hpp` and `ml_dsa.hpp`  |
+ * |                                | those of `pq_engine.hpp`                                   |
  */
 
 #include "array.hpp"

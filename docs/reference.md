@@ -136,6 +136,9 @@ where, not a tutorial.
 | `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256`, and the same for P-384 | ASN.1 DER, read value by value |
 | `x509.hpp`, `x509_verify.hpp` | `x509_certificate`, `x509_public_key`, `x509_check_issued` | Certificates: what they say, whom they are for, and who issued them |
 | `key_exchange.hpp` | `x25519` | A shared secret with whoever has the other key; the built-in one is not meant for security |
+| `lms.hpp` | `lms_verifier`, `lms_verify` | Checks LMS and HSS signatures, by hashes only: for secure boot |
+| `ml_dsa.hpp` | `ml_dsa_65_signer`, `ml_dsa_65_verifier` | Signatures that quantum computers do not forge, by a crypto library |
+| `ml_kem.hpp` | `ml_kem_768_key`, `ml_kem_768_sender` | A shared secret that quantum computers do not break, by a crypto library |
 | `hpke.hpp` | `hpke_sender<Aead>`, `hpke_receiver<Aead>` | Encryption for whoever has a secret key (RFC 9180); without a crypto library it is not meant for security |
 | `firmware_update.hpp` | `firmware_slots<Flash, Verifier>`, `make_firmware_header`, `read_firmware_header` | Two signed images in flash, resumed downloads, and a way back if the new one does not work |
 | `delta.hpp` | `make_delta`, `delta_patcher`, `delta_memory` | Sends only what changed between two versions of an image, and applies it in a fixed amount of memory, also after an interruption |
@@ -4952,6 +4955,38 @@ ECDSA.
 
 **The built-in Ed25519 and X25519, used when no library is chosen, are not meant for security.** Choose a library, or a
 device's own engine. There is no built-in ECDSA.
+
+## `ml_kem.hpp` / `ml_dsa.hpp` / `lms.hpp`
+
+`include/reloco/ml_kem.hpp`, `include/reloco/ml_dsa.hpp`, `include/reloco/lms.hpp`
+
+What quantum computers do not break:
+
+```cpp
+reloco::ml_kem_768_key me(seed);                              // 64 random bytes; me.public_key(mine)
+auto theirs = other.encapsulate(mine, random, ciphertext);    // an ml_kem_768_sender, with 32 random bytes
+auto ours = me.decapsulate(ciphertext);                       // the same secret
+
+reloco::ml_dsa_65_verifier v;
+auto ok = v.verify(key, message, signature);
+
+reloco::lms_verifier boot(key, signature);                    // HSS; both may stay in flash
+boot.update(firmware);
+if (!boot.finish()) { /* do not start it */ }
+```
+
+| | OpenSSL 3.5 | Botan 3.8 | libgcrypt 1.12 | wolfSSL | Mbed TLS, CNG, none |
+|---|---|---|---|---|---|
+| ML-KEM | yes | yes | yes | if built with it | no |
+| ML-DSA | yes | yes | yes | no | no |
+| LMS and HSS, checking only | yes | yes | yes | yes | yes |
+
+- reloco has no ML-KEM or ML-DSA of its own: without a library that has them they do not compile. `can_use_ml_kem` and
+  `can_use_ml_dsa` say so beforehand.
+- Use ML-KEM together with X25519, with both secrets in one `hkdf`, as TLS does.
+- `lms.hpp` needs SHA-256 only, which is `digest.hpp`'s.
+
+**The built-in SHA-256, used when no library is chosen, is not meant for security.**
 
 ## `der.hpp` / `x509.hpp` / `x509_verify.hpp`
 

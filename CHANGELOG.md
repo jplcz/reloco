@@ -15,6 +15,12 @@
 - `json_pointer.hpp`: JSON Pointer, JSON Patch and JSON Merge Patch; `json::try_insert`.
 - `yaml.hpp`: reads YAML 1.2 into a `json` value or your own types.
 - `cms.hpp`, `cms_verify.hpp` and `cms_sign.hpp`: read, check and make signed messages (CMS, PKCS #7); `der::writer`; `x509_certificate::whole`.
+- `ml_kem.hpp` and `ml_dsa.hpp`: post-quantum key agreement (ML-KEM) and signatures (ML-DSA), by a crypto library of your choice.
+- `lms.hpp`: checks LMS and HSS signatures, for secure boot.
+
+### Fixed
+
+- With libgcrypt, secret keys go through its secure memory if the program has set that up, so it wipes its copies.
 
 ## v0.14.0
 
