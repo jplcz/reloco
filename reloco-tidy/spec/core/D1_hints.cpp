@@ -829,3 +829,47 @@ private:
   slot slot_;
 };
 } // namespace d1r
+
+// case: good argument_for_a_member_of_a_parameter_type
+namespace d1i {
+struct settings {
+  int n = 0;
+};
+class copies {
+public:
+  explicit copies(const settings &s) : n_(s.n) {}
+
+private:
+  int n_;
+};
+// Another operation may keep them, so the hint is that of the generic signature.
+template <typename Operation> class awaiter {
+public:
+  template <typename With> explicit awaiter(const With &with [[clang::lifetimebound]]) : operation_(with) {}
+
+private:
+  Operation operation_;
+};
+void use() {
+  const settings s;
+  const awaiter<copies> a(s);
+  (void)a;
+}
+} // namespace d1i
+
+// case: bad argument_for_a_member_of_a_known_type
+namespace d1i {
+template <typename T> class knows {
+public:
+  explicit knows(const settings &s [[clang::lifetimebound]]) : copy_(s) {} // expect: reloco-annotation
+
+private:
+  copies copy_;
+  T more_{};
+};
+void use_known() {
+  const settings s;
+  const knows<int> k(s);
+  (void)k;
+}
+} // namespace d1i

@@ -987,6 +987,15 @@ bool passedToDependentCall(const FunctionDecl *fd, unsigned i) {
   } v;
   v.param = pattern->getParamDecl(i);
   v.TraverseStmt(pattern->getBody());
+  // A member or base of a parameter type (`operation_(r, with)`): its constructor is such a call too.
+  if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(pattern))
+    for (const CXXCtorInitializer *init : ctor->inits()) {
+      const QualType to = init->isAnyMemberInitializer() ? init->getAnyMember()->getType()
+                          : init->isBaseInitializer()    ? QualType(init->getBaseClass(), 0)
+                                                         : QualType();
+      if (!v.found && init->isWritten() && init->getInit() && !to.isNull() && to->isDependentType())
+        v.found = v.uses(init->getInit());
+    }
   return v.found;
 }
 } // namespace
