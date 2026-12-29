@@ -326,6 +326,7 @@ private:
   // statics: instead, a variable with static storage (a global, a static member or local), and what it leads to.
   bool storesInto(const clang::Stmt *body, const Origin &o, int depth, const clang::ParmVarDecl *into = nullptr,
                   bool statics = false);
+  bool codeStoresInto(const clang::FunctionDecl *def, const Origin &o, const clang::ParmVarDecl *into = nullptr);
   bool releases(const clang::Stmt *body, const Origin &o);
   // The function overwrites `field` of the argument bound to `param`: what it read from there was taken.
   bool takenFrom(const clang::ParmVarDecl *param, const clang::FieldDecl *field);

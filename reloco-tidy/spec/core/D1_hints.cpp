@@ -892,3 +892,35 @@ inline d1::view last(d1::view in [[clang::lifetimebound]], bool c) {
   return out;
 }
 } // namespace d1m
+
+// case: good kept_by_a_call_in_an_initializer
+namespace d1n {
+class [[gsl::Pointer]] reader {
+public:
+  explicit reader(d1::view in [[clang::lifetimebound]]) : ok_(open(in)) {}
+
+private:
+  bool open(d1::view in [[clang::lifetime_capture_by(this)]]) {
+    kept_ = in;
+    return true;
+  }
+  d1::view kept_;
+  bool ok_;
+};
+} // namespace d1n
+
+// case: bad kept_by_a_call_in_an_initializer_without_a_hint
+namespace d1n {
+class [[gsl::Pointer]] forgets {
+public:
+  explicit forgets(d1::view in) : ok_(open(in)) {} // expect: reloco-annotation
+
+private:
+  bool open(d1::view in [[clang::lifetime_capture_by(this)]]) {
+    kept_ = in;
+    return true;
+  }
+  d1::view kept_;
+  bool ok_;
+};
+} // namespace d1n

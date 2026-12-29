@@ -2730,6 +2730,17 @@ std::optional<bool> Facts::closureCallFlows(const FunctionDecl *fd, unsigned i, 
   return false;
 }
 
+// The body of a function, and of a constructor also what its initializers call (`ok_(open(key))`).
+bool Facts::codeStoresInto(const FunctionDecl *def, const Origin &o, const ParmVarDecl *into) {
+  if (def->getBody() && storesInto(def->getBody(), o, depth_, into))
+    return true;
+  if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(def))
+    for (const CXXCtorInitializer *init : ctor->inits())
+      if (init->isWritten() && init->getInit() && storesInto(init->getInit(), o, depth_, into))
+        return true;
+  return false;
+}
+
 // Whether `body` stores a borrow flowing from `o` into its object: assigns it to a member, or passes it to a
 // member's function that stores it.
 bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl *into, bool statics) {
@@ -3430,7 +3441,7 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself, bool sa
   o.param = def->getParamDecl(i);
   o.throughCopies = !itself;
   o.skipRawStores = safeOnly;
-  bool result = storesInto(def->getBody(), o, depth_);
+  bool result = codeStoresInto(def, o);
   if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(def))
     for (const CXXCtorInitializer *init : ctor->inits()) {
       if (result)
@@ -3483,7 +3494,7 @@ bool Facts::storesParamInto(const FunctionDecl *fd, unsigned i, unsigned j, bool
   Origin o;
   o.param = def->getParamDecl(i);
   o.throughCopies = !itself;
-  const bool result = def->getBody() && storesInto(def->getBody(), o, depth_, def->getParamDecl(j));
+  const bool result = codeStoresInto(def, o, def->getParamDecl(j));
   --depth_;
   return settle(stores_, key, result, before);
 }
@@ -3512,7 +3523,7 @@ bool Facts::storesThisInto(const FunctionDecl *fd, unsigned j, bool itself) {
   o.anyThis = true;
   o.throughCopies = !itself;
   o.skipRawStores = true;
-  const bool result = def->getBody() && storesInto(def->getBody(), o, depth_, def->getParamDecl(j));
+  const bool result = codeStoresInto(def, o, def->getParamDecl(j));
   --depth_;
   return settle(stores_, key, result, before);
 }
@@ -4227,7 +4238,7 @@ Facts::Slot Facts::paramSlot(const FunctionDecl *fd, unsigned i) {
       }
       found = joinSlots(found, slotIn(init->getInit(), p, 0).value_or(Slot{})); // a base or member built from it
     }
-    if (def->getBody() && storesInto(def->getBody(), o, depth_))
+    if (codeStoresInto(def, o))
       found = Slot{}; // kept by the body too: somewhere the analyzer does not follow
   } else {
     struct V : RecursiveASTVisitor<V> {
