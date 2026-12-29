@@ -198,6 +198,7 @@ where, not a tutorial.
 | `net/proxy.hpp` | `net::socks5_handshake`, `net::http_tunnel_handshake` | Asks a proxy for a connection, on any connection |
 | `io/proxy.hpp` | `io::proxy_dialer` | `http_client` through a SOCKS5 or HTTP proxy |
 | `noise.hpp` | `noise_handshake`, `noise_session`, `noise_options` | Encrypted connections between two that know each other's keys (Noise: `XX`, `IK`, `NK`, …), by a crypto library of your choice |
+| `ssh.hpp`, `io/ssh.hpp` | `ssh_server`, `ssh_event`, `ssh_settings`, `io::ssh_connection` | An SSH server for a remote shell or commands on a device, by a crypto library of your choice |
 | `io/dtls.hpp`, `io/dtls_openssl.hpp`, `io/dtls_mbedtls.hpp` | `io::dtls_socket`, `io::openssl_dtls`, `io::mbedtls_dtls`, `io::dtls_options` | Encrypted datagrams with one or many others (DTLS 1.2), by certificates or shared keys; also for CoAP |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
@@ -4987,6 +4988,51 @@ if (!boot.finish()) { /* do not start it */ }
 - `lms.hpp` needs SHA-256 only, which is `digest.hpp`'s.
 
 **The built-in SHA-256, used when no library is chosen, is not meant for security.**
+
+## `ssh.hpp` / `io/ssh.hpp`
+
+`include/reloco/ssh.hpp`, `include/reloco/io/ssh.hpp`
+
+A remote shell for a device, for OpenSSH and other clients. `ssh_server` takes bytes and gives events and bytes; it
+knows nothing of sockets and allocates nothing:
+
+```cpp
+reloco::ed25519_signer key(secret);                           // the host key: the same after each start
+reloco::ssh_server server(key, random, in_room, out_room);    // 4 KiB each, yours
+```
+
+`io::ssh_connection` runs it on a connection:
+
+```cpp
+io::ssh_connection ssh(r, stream, server);
+while (auto e = co_await ssh.next()) {                        // in C++17: start_next(handler)
+  switch (e->kind) {
+  case ssh_event_kind::login:   if (is_admin(e->user, e->key)) (void)ssh.allow(); break;
+  case ssh_event_kind::shell:   if (ssh.allow()) { (void)ssh.write(prompt); } break;
+  case ssh_event_kind::command: if (ssh.allow()) { run(e->text); } break;           // then ssh.finish(status)
+  case ssh_event_kind::data:    keys_typed(e->data); break;
+  case ssh_event_kind::closed:  ssh.disconnect(); break;
+  case ssh_event_kind::disconnected: co_return;
+  default: break;                                             // terminal, resized, signal, writable, ...
+  }
+}
+```
+
+| | Algorithms |
+|---|---|
+| Keys are agreed on with | `mlkem768x25519-sha256` if the crypto library has ML-KEM, `curve25519-sha256` |
+| Host key | Ed25519, ECDSA P-256 or P-384 |
+| Users log in with | Ed25519 or ECDSA P-256 keys, or a password |
+| Messages are protected by | `aes256-gcm@openssh.com` |
+
+- What asks something is refused unless `allow` is called before the next event.
+- `write` takes what fits; keep the rest until the event `writable`.
+- One shell or command for each connection. There are no forwarded ports and no file transfer, but you may answer the
+  subsystem `sftp` yourself.
+- `io::ssh_options::login` limits how long a login may take. Limit the connections with `io::server_options`.
+
+It needs a crypto library with AES-GCM, X25519 and the kind of the host key: OpenSSL, Botan, libgcrypt, wolfSSL, or Mbed
+TLS with an ECDSA host key. **Its security was not reviewed: do not open it to the internet.**
 
 ## `der.hpp` / `x509.hpp` / `x509_verify.hpp`
 

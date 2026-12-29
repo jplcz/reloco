@@ -17,6 +17,7 @@
 - `cms.hpp`, `cms_verify.hpp` and `cms_sign.hpp`: read, check and make signed messages (CMS, PKCS #7); `der::writer`; `x509_certificate::whole`.
 - `ml_kem.hpp` and `ml_dsa.hpp`: post-quantum key agreement (ML-KEM) and signatures (ML-DSA), by a crypto library of your choice.
 - `lms.hpp`: checks LMS and HSS signatures, for secure boot.
+- `ssh.hpp` and `io/ssh.hpp`: an SSH server for a remote shell on a device, with post-quantum key agreement if the crypto library has it.
 
 ### Fixed
 

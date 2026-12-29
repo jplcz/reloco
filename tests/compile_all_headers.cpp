@@ -341,6 +341,8 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/io/ssh.hpp>
+#include <reloco/ssh.hpp>
 #include <reloco/ml_kem.hpp>
 #include <reloco/ml_dsa.hpp>
 #include <reloco/lms.hpp>

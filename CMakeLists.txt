@@ -783,7 +783,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
             tests/test_websocket.cpp tests/test_cose.cpp tests/test_hpke.cpp
             tests/test_suit.cpp tests/test_merkle_tree.cpp tests/test_rsa.cpp tests/test_password.cpp tests/test_x509.cpp
             tests/test_cms.cpp tests/test_post_quantum.cpp tests/test_lms.cpp
-            tests/test_noise.cpp
+            tests/test_noise.cpp tests/test_ssh.cpp tests/test_io_ssh.cpp
             tests/test_http_parts.cpp
             tests/test_jwt.cpp
             tests/test_one_time_password.cpp)
@@ -792,6 +792,14 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         target_compile_definitions(${target} PRIVATE RELOCO_CRYPTO_${macro}=1 "RELOCO_TEST_CRYPTO_LIBRARY=\"${name}\"")
         jplcz_reloco_enable_warnings(${target})
         gtest_discover_tests(${target} TEST_PREFIX "${macro}.")
+        add_executable(${target}_coroutines tests/test_io_ssh.cpp) # what needs C++20
+        target_link_libraries(${target}_coroutines PRIVATE jplcz_reloco GTest::gtest_main ${libraries})
+        target_include_directories(${target}_coroutines SYSTEM PRIVATE ${includes})
+        target_compile_definitions(${target}_coroutines PRIVATE RELOCO_CRYPTO_${macro}=1)
+        set_target_properties(${target}_coroutines PROPERTIES
+            CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+        jplcz_reloco_enable_warnings(${target}_coroutines)
+        gtest_discover_tests(${target}_coroutines TEST_PREFIX "${macro}.Coroutines.")
         message(STATUS "Digest tests with ${name}")
     endfunction()
     if(WIN32)
