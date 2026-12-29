@@ -223,12 +223,12 @@ public:
   /** @brief With an HSS public key and an HSS signature, both as in RFC 8554. What is wrong with them, `finish`
    * says. */
   lms_verifier(span<const std::byte> key RELOCO_LIFETIMEBOUND,
-               span<const std::byte> signature RELOCO_LIFETIMEBOUND) noexcept
-      : lms_verifier(key, signature, true) {}
+               span<const std::byte> signature_bytes RELOCO_LIFETIMEBOUND) noexcept
+      : lms_verifier(key, signature_bytes, true) {}
   /** @brief With an LMS public key and an LMS signature, without the levels of HSS. */
   [[nodiscard]] static lms_verifier bare(span<const std::byte> key RELOCO_LIFETIMEBOUND,
-                                         span<const std::byte> signature RELOCO_LIFETIMEBOUND) noexcept {
-    return lms_verifier(key, signature, false);
+                                         span<const std::byte> signature_bytes RELOCO_LIFETIMEBOUND) noexcept {
+    return lms_verifier(key, signature_bytes, false);
   }
   lms_verifier(const lms_verifier &) = delete;
   lms_verifier &operator=(const lms_verifier &) = delete;
@@ -261,9 +261,9 @@ public:
   }
 
 private:
-  lms_verifier(span<const std::byte> key RELOCO_LIFETIMEBOUND, span<const std::byte> signature RELOCO_LIFETIMEBOUND,
-               bool levels) noexcept
-      : key_(), signatures_(signature), opened_(open(key, levels)) {}
+  lms_verifier(span<const std::byte> key RELOCO_LIFETIMEBOUND,
+               span<const std::byte> signature_bytes RELOCO_LIFETIMEBOUND, bool levels) noexcept
+      : key_(), signatures_(signature_bytes), opened_(open(key, levels)) {}
 
   /** @brief Reads all of it, and begins with the message at the last level. */
   [[nodiscard]] result<void> open(span<const std::byte> key RELOCO_LIFETIME_CAPTURE_BY_THIS, bool levels) noexcept {
@@ -315,10 +315,10 @@ private:
   result<void> opened_;
 };
 
-/** @brief Whether @p signature is an HSS signature of @p message by the owner of @p key; see `lms_verifier`. */
+/** @brief Whether @p signature_bytes is an HSS signature of @p message by the owner of @p key; see `lms_verifier`. */
 [[nodiscard]] inline result<void> lms_verify(span<const std::byte> key, span<const std::byte> message,
-                                             span<const std::byte> signature) noexcept {
-  lms_verifier v(key, signature);
+                                             span<const std::byte> signature_bytes) noexcept {
+  lms_verifier v(key, signature_bytes);
   return v.update(message).finish();
 }
 

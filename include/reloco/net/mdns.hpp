@@ -1207,7 +1207,8 @@ public:
   [[nodiscard]] std::size_t addresses() const noexcept { return addresses_.all().size(); }
   /** @brief Where to connect: @p i is less than `addresses()`. */
   [[nodiscard]] socket_address address(std::size_t i) const noexcept {
-    const socket_address &at = addresses_.all()[i];
+    const auto all = addresses_.all();
+    const socket_address &at = all[i];
     if (at.is_ipv4()) {
       const auto v4 = at.ipv4();
       return socket_address(*v4, port_);

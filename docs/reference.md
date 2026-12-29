@@ -177,7 +177,7 @@ where, not a tutorial.
 | `nmea.hpp` | `nmea::receiver`, `nmea::sentence`, `nmea::fix`, `nmea::motion`, `nmea::writer` | The sentences of GPS receivers and ship instruments (NMEA 0183), without floating point |
 | `cordic.hpp` | `angle32`, `sin_cos`, `to_polar` | Sine, cosine, angle and length of a vector, without floating point |
 | `quaternion.hpp` | `quaternion` | Rotations in space, from gyroscopes or angles, for `float`, `double` and `fixed_point` |
-| `lin.hpp` | `lin::node`, `lin::schedule`, `lin::header`, `lin::checksum` | The LIN bus of vehicles, for the commander and the responders; no I/O |
+| `lin.hpp` | `lin::node`, `lin::schedule`, `lin::header_of`, `lin::checksum` | The LIN bus of vehicles, for the commander and the responders; no I/O |
 | `doip.hpp` | `doip::tester`, `doip::entity`, `doip::vehicle`, `doip::read` | Vehicle diagnostics over Ethernet (ISO 13400-2), which carries `uds.hpp`; no I/O |
 | `base32.hpp` | `base32_encode`, `base32_decode` | Base32 (RFC 4648), also as people type it |
 | `cms.hpp`, `cms_verify.hpp`, `cms_sign.hpp` | `cms_signed_data`, `cms_check_signature`, `cms_sign` | Signed messages (CMS, PKCS #7): `.p7s` files, S/MIME, signed firmware |

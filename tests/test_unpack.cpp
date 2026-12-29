@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/array.hpp>
 #include <reloco/brotli.hpp>
 #include <reloco/hex.hpp>
 #include <reloco/xz.hpp>
@@ -100,8 +101,8 @@ TEST(Xz, Filters) {
   bytes out(120);
   ASSERT_TRUE(unxz(in, out));
   for (std::size_t i = 0; i < 120; ++i) {
-    const std::array<unsigned, 6> call{0xE8, 0x10, 0, 0, 0, 0x90};
-    EXPECT_EQ(std::to_integer<unsigned>(out.at(i)), call.at(i % 6)) << i;
+    constexpr reloco::array<unsigned, 6> call{{0xE8, 0x10, 0, 0, 0, 0x90}};
+    EXPECT_EQ(std::to_integer<unsigned>(out.at(i)), call[i % 6]) << i;
   }
 }
 

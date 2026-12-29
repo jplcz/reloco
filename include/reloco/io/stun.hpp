@@ -58,7 +58,8 @@ struct stun_protocol {
 
   [[nodiscard]] span<const std::byte> ask(std::uint64_t random) noexcept RELOCO_LIFETIMEBOUND {
     const auto written = reloco::net::stun::write_request(out.as_span(), id_of(random));
-    return written ? *written : span<const std::byte>(); // it has room enough
+    const std::size_t size = written ? written->size() : 0; // it has room enough
+    return out.as_span().first(size);
   }
   [[nodiscard]] static duration wait(const stun_options &options, unsigned n) noexcept {
     return duration::from_nanos(options.wait.as_nanos() << std::min(n, 16U));

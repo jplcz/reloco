@@ -162,7 +162,7 @@ public:
   constexpr void clear() noexcept { bits_ = {}; }
   [[nodiscard]] constexpr bool get(unsigned x, unsigned y) const noexcept {
     const std::size_t at = place(x, y);
-    return (bits_[at / 8] >> (at % 8) & 1U) != 0;
+    return (static_cast<unsigned>(bits_[at / 8]) >> (at % 8) & 1U) != 0;
   }
   constexpr void set(unsigned x, unsigned y, bool dark) noexcept {
     const std::size_t at = place(x, y);

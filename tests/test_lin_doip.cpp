@@ -72,7 +72,7 @@ TEST(Lin, Frames) {
     EXPECT_TRUE(c && d);
     return d ? d->what : lin::event::nothing;
   };
-  const auto head = lin::header(0x12);
+  const auto head = lin::header_of(0x12);
   EXPECT_EQ(to_all(head[0]), lin::event::nothing);
   EXPECT_EQ(to_all(head[1]), lin::event::header);
   const bytes state = make({1, 2, 3});

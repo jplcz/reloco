@@ -50,7 +50,7 @@ constexpr reloco::string_view ec_message =
     "s6G4R2KZ4EiXhcEFX1hMgsCEMAsGCWCGSAFlAwQCAaBpMBgGCSqGSIb3DQEJAzELBgkqhkiG9w0BBwEwHAYJKoZIhvcNAQkFMQ8XDTI2"
     "MTIyOTE0NTMzOVowLwYJKoZIhvcNAQkEMSIEIAnKfk6qborpx9JhFnEpGEiDZE0H37p8v7xMii4INg1bMAoGCCqGSM49BAMCBEcwRQIg"
     "LoZJ1oFF24JJ3GHHvpKDVZJ4MSvoORslW+MWpGWqMKwCIQDIdHE7gxM8uSO84dfQg7idX8AZIowsAa6Ust79L3+cFA==";
-constexpr reloco::string_view rsa_message =
+[[maybe_unused]] constexpr reloco::string_view rsa_message =
     "MIIBlQYJKoZIhvcNAQcCoIIBhjCCAYICAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMYIBXzCCAVsCAQEwNjAeMQ4wDAYDVQQK"
     "DAVUZXN0czEMMAoGA1UEAwwDcnNhAhRzVn2MCMgm0SnG3XtuNNBiov4W6DALBglghkgBZQMEAgEwDQYJKoZIhvcNAQEBBQAEggEAN6/Q"
     "pHoKS7eTdf9JQJGoFgfbQJHqO7I8wwaNy+kNP/PG4FSWSkH1G8p7Sztv0JvGGS6AsbqKf3Ep+ipcWatUymH5mFsjuXfOXzHoPjag7nZ7"
@@ -63,8 +63,8 @@ constexpr reloco::string_view ed_certificate =
     "uslayW5fPZ3kOEPv9O2vPguNT38JqIsEWqNHMEUwHQYDVR0OBBYEFDv8vQDyQ3f006G/jom8RZKzTJESMA8GA1UdEwEB/wQFMAMBAf8w"
     "EwYDVR0lBAwwCgYIKwYBBQUHAwQwBQYDK2VwA0EAZc8CXkNubXWVaZN1GgQl8rKGMMpXb7V0QB008ydX6sLGDOS2+en0IJrozaOp4AO0"
     "z44k9Zd+SgTyXBZHleL5BA==";
-constexpr reloco::string_view ed_secret = "7B6PPH+RwxjTZwz5CcjP/LIbkZNfBykJyd6a+vClluw=";
-constexpr reloco::string_view rsa_certificate =
+[[maybe_unused]] constexpr reloco::string_view ed_secret = "7B6PPH+RwxjTZwz5CcjP/LIbkZNfBykJyd6a+vClluw=";
+[[maybe_unused]] constexpr reloco::string_view rsa_certificate =
     "MIIDEzCCAfugAwIBAgIUc1Z9jAjIJtEpxt17bjTQYqL+FugwDQYJKoZIhvcNAQELBQAwHjEOMAwGA1UECgwFVGVzdHMxDDAKBgNVBAMM"
     "A3JzYTAgFw0yNjEyMjkxNDUxNTZaGA8yMTM2MDcwNTE0NTE1NlowHjEOMAwGA1UECgwFVGVzdHMxDDAKBgNVBAMMA3JzYTCCASIwDQYJ"
     "KoZIhvcNAQEBBQADggEPADCCAQoCggEBAMMzvTeKGhB01MSdj8LjrA4pMqIs6mTaGwp2HMXf60FLfthnCZV41xIqTFMl9USdrTbm99Le"

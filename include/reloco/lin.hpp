@@ -25,7 +25,7 @@
  * // the commander also begins each frame, when its table says so
  * constexpr reloco::array<lin::slot, 2> table{{{0x12, duration::from_millis(10)}, {0x20, duration::from_millis(20)}}};
  * lin::schedule plan(table.as_span());
- * if (auto id = plan.due(now)) { uart_break(); uart_write(lin::header(*id).as_span()); }
+ * if (auto id = plan.due(now)) { uart_break(); uart_write(lin::header_of(*id).as_span()); }
  * @endcode
  *
  * - The commander sees its own header come back, and then acts as the others do.
@@ -82,7 +82,7 @@ enum class checksum_kind : std::uint8_t { enhanced, classic };
 }
 
 /** @brief What the commander sends after a break. */
-[[nodiscard]] constexpr array<std::byte, 2> header(std::uint8_t id) noexcept { return {sync, protect(id)}; }
+[[nodiscard]] constexpr array<std::byte, 2> header_of(std::uint8_t id) noexcept { return {sync, protect(id)}; }
 
 /** @brief How long a frame with @p size bytes may take, from the break to the end. */
 [[nodiscard]] constexpr duration frame_time(std::size_t size, std::uint32_t bits_per_second) noexcept {
