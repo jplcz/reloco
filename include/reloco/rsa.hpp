@@ -62,20 +62,20 @@ public:
   rsa_verifier &operator=(const rsa_verifier &) = delete;
   ~rsa_verifier() = default;
 
-  /** @brief `security_violation` unless @p signature is one of the key's owner for the message with this @p digest;
+  /** @brief `security_violation` unless @p sig is one of the key's owner for the message with this @p digest;
    * `invalid_argument` if the key has another size, or is none: the modulus is odd, the exponent too, from 3 on, and
    * shorter than 5 bytes. */
   [[nodiscard]] result<void> verify_digest(const rsa_public_key &key, rsa_padding padding, const sha256_digest &digest,
-                                           span<const std::byte> signature) noexcept {
-    return check(key, padding, detail::hash_kind::sha256, digest.as_span(), signature);
+                                           span<const std::byte> sig) noexcept {
+    return check(key, padding, detail::hash_kind::sha256, digest.as_span(), sig);
   }
   [[nodiscard]] result<void> verify_digest(const rsa_public_key &key, rsa_padding padding, const sha384_digest &digest,
-                                           span<const std::byte> signature) noexcept {
-    return check(key, padding, detail::hash_kind::sha384, digest.as_span(), signature);
+                                           span<const std::byte> sig) noexcept {
+    return check(key, padding, detail::hash_kind::sha384, digest.as_span(), sig);
   }
   [[nodiscard]] result<void> verify_digest(const rsa_public_key &key, rsa_padding padding, const sha512_digest &digest,
-                                           span<const std::byte> signature) noexcept {
-    return check(key, padding, detail::hash_kind::sha512, digest.as_span(), signature);
+                                           span<const std::byte> sig) noexcept {
+    return check(key, padding, detail::hash_kind::sha512, digest.as_span(), sig);
   }
 
 private:
@@ -89,21 +89,21 @@ private:
     return !v.empty() && (v[v.size() - 1] & std::byte{1}) != std::byte{0};
   }
   [[nodiscard]] result<void> check(const rsa_public_key &key, rsa_padding padding, detail::hash_kind hash,
-                                   span<const std::byte> digest, span<const std::byte> signature) noexcept {
+                                   span<const std::byte> digest, span<const std::byte> sig) noexcept {
     detail::rsa_question q;
     q.modulus = without_zeros(key.modulus);
     q.exponent = without_zeros(key.exponent);
     q.padding = padding;
     q.hash = hash;
     q.digest = digest;
-    q.signature = signature;
+    q.signature = sig;
     if (!is_odd(q.modulus) || !is_odd(q.exponent) || q.modulus.size() < min_bits / 8 ||
         (q.modulus.size() == min_bits / 8 && (q.modulus[0] & std::byte{0x80}) == std::byte{0}) ||
         q.modulus.size() > max_bits / 8 || q.exponent.size() > 4 ||
         (q.exponent.size() == 1 && q.exponent[0] == std::byte{1})) {
       return reloco::unexpected(error::invalid_argument);
     }
-    if (signature.size() != q.modulus.size() || !engine_.verify(q)) {
+    if (sig.size() != q.modulus.size() || !engine_.verify(q)) {
       return reloco::unexpected(error::security_violation);
     }
     return {};

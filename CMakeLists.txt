@@ -691,6 +691,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_heatshrink.cpp
         tests/test_fft.cpp
         tests/test_patterns.cpp
+        tests/test_jwt.cpp
         tests/test_one_time_password.cpp
         tests/test_lin_doip.cpp
         tests/test_quaternion.cpp
@@ -766,6 +767,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_signature.cpp
             tests/test_websocket.cpp tests/test_cose.cpp tests/test_hpke.cpp
             tests/test_suit.cpp tests/test_merkle_tree.cpp tests/test_rsa.cpp tests/test_password.cpp tests/test_x509.cpp
+            tests/test_jwt.cpp
             tests/test_one_time_password.cpp)
         target_link_libraries(${target} PRIVATE jplcz_reloco GTest::gtest_main ${libraries})
         target_include_directories(${target} SYSTEM PRIVATE ${includes})

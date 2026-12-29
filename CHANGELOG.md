@@ -14,6 +14,7 @@
 - `cordic.hpp` and `quaternion.hpp`: sine, cosine and angles without floating point, and rotations in space.
 - `lin.hpp` and `doip.hpp`: the LIN bus, and vehicle diagnostics over Ethernet.
 - `one_time_password.hpp` and `base32.hpp`: codes by time or counter (TOTP, HOTP) to log in with.
+- `jwt.hpp` and `jwk.hpp`: JSON Web Tokens, and the keys that identity providers publish.
 
 ## v0.13.0
 

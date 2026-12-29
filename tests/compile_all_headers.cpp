@@ -356,6 +356,8 @@
 #include <reloco/intrusive_ptr.hpp>
 #include <reloco/intrusive_rbtree.hpp>
 #include <reloco/intrusive_splay_tree.hpp>
+#include <reloco/jwk.hpp>
+#include <reloco/jwt.hpp>
 #include <reloco/lin.hpp>
 #include <reloco/lock_tags.hpp>
 #include <reloco/mem.hpp>
