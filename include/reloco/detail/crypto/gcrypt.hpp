@@ -7,6 +7,8 @@
 /** @file gcrypt.hpp
  * @brief libgcrypt behind `digest.hpp`. */
 
+#include "../../lifetime.hpp"
+#include "../../secure_wipe.hpp"
 #include "../../span.hpp"
 #include "../assert.hpp"
 #include "../compat.hpp"
@@ -34,6 +36,40 @@ namespace reloco::detail {
     return ready;
   }
 }
+
+/**
+ * @brief A copy of a secret in the library's secure memory, so that the lists made from it are there too, which the
+ * library wipes when it frees them. In a program that has not set secure memory up, that is ordinary memory, and only
+ * this copy is wiped.
+ */
+class gcrypt_secret {
+public:
+  explicit gcrypt_secret(span<const std::byte> secret) noexcept : size_(secret.size()) {
+    RELOCO_UNSAFE("the room is for as many bytes") {
+      at_ = static_cast<std::byte *>(::gcry_malloc_secure(size_));
+      if (at_ != nullptr) {
+        span<std::byte>(at_, size_).copy_from(secret);
+      }
+    }
+  }
+  gcrypt_secret(const gcrypt_secret &) = delete;
+  gcrypt_secret &operator=(const gcrypt_secret &) = delete;
+  ~gcrypt_secret() {
+    RELOCO_UNSAFE("null or made here, and freed here only") {
+      if (at_ != nullptr) {
+        secure_wipe(span<std::byte>(at_, size_));
+      }
+      ::gcry_free(at_);
+    }
+  }
+  explicit operator bool() const noexcept { return at_ != nullptr; }
+  [[nodiscard]] int size() const noexcept { return static_cast<int>(size_); }
+  [[nodiscard]] const void *data() const noexcept RELOCO_LIFETIMEBOUND { return at_; }
+
+private:
+  std::byte *at_{nullptr};
+  std::size_t size_;
+};
 
 class gcrypt_engine {
 public:

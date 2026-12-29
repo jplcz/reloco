@@ -5,10 +5,10 @@
 #pragma once
 
 /** @file pk_gcrypt.hpp
- * @brief libgcrypt behind `signature.hpp` and `key_exchange.hpp`. */
+ * @brief libgcrypt behind `signature.hpp` and `key_exchange.hpp`. It wipes the lists that it keeps secret keys in only
+ * if the program has set up its secure memory. */
 
 #include "../../lifetime.hpp"
-#include "../../secure_wipe.hpp"
 #include "../../span.hpp"
 #include "../assert.hpp"
 #include "../compat.hpp"
@@ -34,12 +34,14 @@ public:
   [[nodiscard]] bool public_key(span<const std::byte> secret, span<std::byte> out) noexcept {
     drop();
     RELOCO_UNSAFE("objects of ours, freed by drop; the arguments are those that the formats name") {
-      if (!gcrypt_ready() ||
+      const bool ready = gcrypt_ready(); // before anything else of the library
+      const gcrypt_secret d(ready ? secret : span<const std::byte>());
+      if (!ready || !d ||
           ::gcry_sexp_build(&key_, nullptr,
                             p384 ? "(private-key(ecc(curve secp384r1)(d%b)))"
                             : ec ? "(private-key(ecc(curve secp256r1)(d%b)))"
                                  : "(private-key(ecc(curve Ed25519)(flags eddsa)(d%b)))",
-                            static_cast<int>(secret.size()), secret.data()) != 0 ||
+                            d.size(), d.data()) != 0 ||
           ::gcry_mpi_ec_new(&context_, key_, nullptr) != 0) {
         return false;
       }
@@ -64,13 +66,14 @@ public:
                           span<std::byte> out) noexcept {
     drop();
     RELOCO_UNSAFE("objects of ours, freed by drop; the arguments are those that the formats name") {
-      return gcrypt_ready() &&
+      const bool ready = gcrypt_ready();
+      const gcrypt_secret d(ready ? secret : span<const std::byte>());
+      return ready && d &&
              ::gcry_sexp_build(&key_, nullptr,
                                p384 ? "(private-key(ecc(curve secp384r1)(q%b)(d%b)))"
                                : ec ? "(private-key(ecc(curve secp256r1)(q%b)(d%b)))"
                                     : "(private-key(ecc(curve Ed25519)(flags eddsa)(q%b)(d%b)))",
-                               static_cast<int>(key.size()), key.data(), static_cast<int>(secret.size()),
-                               secret.data()) == 0 &&
+                               static_cast<int>(key.size()), key.data(), d.size(), d.data()) == 0 &&
              load_message(message) && ::gcry_pk_sign(&signature_, message_, key_) == 0 && part("r", out.first(half)) &&
              part("s", out.subspan(half));
     }
@@ -105,19 +108,7 @@ private:
   static constexpr std::size_t half = pk_secret_size(Kind); // of a signature
 
   void drop() noexcept {
-    RELOCO_UNSAFE("each is null or made here, and freed here only; the bytes of the secret are ours to wipe") {
-      if (key_ != nullptr) {
-        ::gcry_sexp_t d = ::gcry_sexp_find_token(key_, "d", 1);
-        std::size_t size = 0;
-        // both the list and the part of it that was looked for are copies
-        for (::gcry_sexp_t list : {d}) {
-          const char *const at = list == nullptr ? nullptr : ::gcry_sexp_nth_data(list, 1, &size);
-          if (at != nullptr) {
-            secure_wipe(span<char>(const_cast<char *>(at), size));
-          }
-        }
-        ::gcry_sexp_release(d);
-      }
+    RELOCO_UNSAFE("each is null or made here, and freed here only") {
       ::gcry_sexp_release(signature_);
       ::gcry_sexp_release(message_);
       ::gcry_sexp_release(key_);
