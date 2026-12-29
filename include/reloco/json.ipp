@@ -857,6 +857,32 @@ RELOCO_API result<json &> json::try_push_back(string_view s) & noexcept {
   return try_push_back(std::move(*v));
 }
 
+RELOCO_API result<json &> json::try_insert(std::size_t index, json v) & noexcept {
+  if (type_ != json_type::array) {
+    return reloco::unexpected(error::invalid_argument);
+  }
+  if (index > size()) {
+    return reloco::unexpected(error::out_of_bounds);
+  }
+  auto added = append(string_view(), std::move(v));
+  if (!added) {
+    return reloco::unexpected(added.error());
+  }
+  RELOCO_UNSAFE("the node just appended is the last of this value, and before is it or one that was there already") {
+    detail::json_node *n = *added;
+    detail::json_node *before = node_at(index);
+    detail::json_node *last = n->prev;
+    if (last != nullptr && before != nullptr && before != n) {
+      block_->last = last;
+      last->next = nullptr;
+      n->prev = before->prev;
+      n->next = before;
+      (n->prev != nullptr ? n->prev->next : block_->first) = n;
+      before->prev = n;
+    }
+    return n->value;
+  }
+}
 RELOCO_API bool json::erase(string_view key) noexcept {
   detail::json_node *n = find(key);
   if (n == nullptr) {

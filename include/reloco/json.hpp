@@ -350,6 +350,9 @@ public:
     }
     return try_push_back(std::move(*j));
   }
+  /** @brief Puts @p v before element @p index of an array, or at its end if that is `size()`; more is `out_of_bounds`.
+   */
+  [[nodiscard]] RELOCO_API result<json &> try_insert(std::size_t index, json v) & noexcept RELOCO_LIFETIMEBOUND;
   /** @brief Removes the entry @p key (the last one, if repeated); false when absent. */
   RELOCO_API bool erase(string_view key) noexcept;
   /** @brief Removes element @p index of an array; false when out of range. */

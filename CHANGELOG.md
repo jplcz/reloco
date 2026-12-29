@@ -12,6 +12,7 @@
 - `bit_set.hpp`: sets of bits whose size is known at run time, or fixed, with ranges, searching and joining.
 - `grouped_list.hpp`: many short lists, one for each number, in one array, such as the edges of a graph.
 - `vector::try_assign(count, value)`.
+- `json_pointer.hpp`: JSON Pointer, JSON Patch and JSON Merge Patch; `json::try_insert`.
 
 ## v0.14.0
 
