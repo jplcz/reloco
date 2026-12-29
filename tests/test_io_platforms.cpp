@@ -324,6 +324,40 @@ TYPED_TEST(IoPlatformTest, TimersUseTheRealClock) {
   EXPECT_GE(reloco::instant::now() - before, duration::from_millis(15));
 }
 
+TYPED_TEST(IoPlatformTest, RunForEndsAlsoIfThereIsAlwaysMoreToDo) {
+  using reactor = typename TestFixture::reactor;
+  auto &r = this->reactor_;
+  const test_cell<int> posted(0);
+  const test_cell<int> expired(0);
+  const test_cell<typename reactor::completion> again(r);
+  const test_cell<typename reactor::timer> timer{};
+  again->on_run([&]() noexcept {
+    ++*posted;
+    (void)again->post();
+  });
+  timer->on_expiry([&]() noexcept {
+    ++*expired;
+    timer->start_after(r, duration{});
+  });
+  ASSERT_TRUE(again->post());
+  timer->start_after(r, duration{});
+  const auto before = r.now();
+  ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+  EXPECT_GE(r.now(), before + duration::from_millis(5));
+  EXPECT_GT(*posted, 1);
+  EXPECT_GT(*expired, 1);
+  // What is ready runs even if there is no time left.
+  *posted = 0;
+  *expired = 0;
+  ASSERT_TRUE(r.run_for(duration{}));
+  EXPECT_GE(*posted, 1);
+  EXPECT_LE(*posted, 3);
+  EXPECT_GE(*expired, 1);
+  (void)again->cancel();
+  (void)timer->cancel();
+  ASSERT_TRUE(r.run());
+}
+
 TYPED_TEST(IoPlatformTest, PostFromAnotherThreadWakesRun) {
   auto &r = this->reactor_;
   constexpr int rounds = 2000;

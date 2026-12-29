@@ -20,6 +20,10 @@
 - `noise.hpp`: the Noise protocol, encrypted connections by known keys and without certificates.
 - `io/dtls.hpp`: encrypted datagrams (DTLS 1.2) by OpenSSL or Mbed TLS, with certificates or shared keys, also for CoAP.
 
+### Fixed
+
+- `run_for` and `run_until` of a reactor return on time even if its callbacks always have more to do.
+
 ## v0.13.0
 
 ### Added

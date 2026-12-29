@@ -1524,7 +1524,7 @@ public:
   /** @brief Runs callbacks until `stop` or until nothing is armed, pending, posted or running. @return Callbacks
    * this call ran. */
   [[nodiscard]] result<std::size_t> run() const noexcept { return run_loop(nullopt); }
-  /** @brief `run`, returning at @p deadline at the latest. */
+  /** @brief `run`, returning at @p deadline at the latest, after the callbacks that are ready then. */
   [[nodiscard]] result<std::size_t> run_until(reloco::instant deadline) const noexcept {
     return run_loop(optional<reloco::instant>(deadline));
   }
@@ -2585,6 +2585,11 @@ private:
         return total;
       }
       total += *n;
+      if (limit.has_value() && !(now() < *limit)) {
+        // Callbacks that always have more to do would go on for ever: only what is ready now.
+        const auto last = poll_pass(false);
+        return last ? result<std::size_t>(total + *last) : last;
+      }
     }
   }
 
