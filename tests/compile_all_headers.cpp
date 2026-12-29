@@ -355,6 +355,7 @@
 #include <reloco/intrusive_splay_tree.hpp>
 #include <reloco/lock_tags.hpp>
 #include <reloco/mem.hpp>
+#include <reloco/nmea.hpp>
 #include <reloco/non_zero.hpp>
 #include <reloco/ordering.hpp>
 #include <reloco/outline_vec_deque.hpp>
