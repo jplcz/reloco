@@ -1181,6 +1181,31 @@ public:
   }
 
   /**
+   * @brief Makes it @p count copies of @p value, whatever it held before (Rust: `clear` and `resize`). Memory that it
+   * has is used again. @p value may be one of its elements. After an error it is as before.
+   */
+  [[nodiscard]] result<void> try_assign(size_type count, const T &value) & noexcept {
+    static_assert(std::is_nothrow_copy_constructible_v<T>, "try_assign needs a value whose copies cannot fail");
+    const T copy(value);
+    if (auto ok = try_reserve(count); !ok) {
+      return ok;
+    }
+    clear();
+    if constexpr (std::is_trivially_copyable_v<T> && std::is_trivially_default_constructible_v<T>) {
+      this->size_ = count;
+      RELOCO_UNSAFE("count slots were reserved above, and their type needs no construction before it is written") {
+        T *const data = static_cast<T *>(this->data_);
+        for (size_type i = 0; i < count; ++i) {
+          data[i] = copy;
+        }
+      }
+      return {};
+    } else {
+      return try_resize(count, copy);
+    }
+  }
+
+  /**
    * @brief Destroys every element and resets size to zero, keeping the
    * backing allocation (advising the allocator that large buffers are no
    * longer needed).

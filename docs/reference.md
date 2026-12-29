@@ -167,6 +167,7 @@ where, not a tutorial.
 | `net/ip_network.hpp` | `net::ipv4_network`, `net::ipv6_network`, `is_private`, `is_link_local`, `is_loopback`, `is_multicast` | Networks such as `10.1.0.0/16`: what is in them, masks, splitting; for many at once, `prefix_table.hpp` |
 | `net/stun.hpp` | `net::stun::write_request`, `read_response`, `message`, `writer` | By which address others see a socket (STUN), without I/O |
 | `graph.hpp` | `topological_sort`, `shortest_paths`, `union_find` | An order in which everything comes after what it needs, the shortest ways, and what is connected; in memory of the caller |
+| `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch` | About how many different values went by, and how often each, in little fixed memory |
 | `trace_context.hpp` | `trace_context`, `find_trace_state`, `set_trace_state` | Which request a piece of work belongs to, across services: the `traceparent` and `tracestate` headers |
 | `nmea.hpp` | `nmea::receiver`, `nmea::sentence`, `nmea::fix`, `nmea::motion`, `nmea::writer` | The sentences of GPS receivers and ship instruments (NMEA 0183), without floating point |
