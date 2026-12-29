@@ -198,6 +198,8 @@ where, not a tutorial.
 | `net/proxy.hpp` | `net::socks5_handshake`, `net::http_tunnel_handshake` | Asks a proxy for a connection, on any connection |
 | `io/proxy.hpp` | `io::proxy_dialer` | `http_client` through a SOCKS5 or HTTP proxy |
 | `noise.hpp` | `noise_handshake`, `noise_session`, `noise_options` | Encrypted connections between two that know each other's keys (Noise: `XX`, `IK`, `NK`, …), by a crypto library of your choice |
+| `mail.hpp` | `mail::writer`, `mail::mailbox`, `mail::is_address` | Writes mail messages with attached files, piece by piece |
+| `smtp.hpp`, `io/smtp.hpp` | `smtp::client`, `smtp::envelope`, `smtp::credentials`, `io::smtp_connection` | Sends mail through a mail server |
 | `ssh.hpp`, `io/ssh.hpp` | `ssh_server`, `ssh_event`, `ssh_settings`, `io::ssh_connection` | An SSH server for a remote shell or commands on a device, by a crypto library of your choice |
 | `io/dtls.hpp`, `io/dtls_openssl.hpp`, `io/dtls_mbedtls.hpp` | `io::dtls_socket`, `io::openssl_dtls`, `io::mbedtls_dtls`, `io::dtls_options` | Encrypted datagrams with one or many others (DTLS 1.2), by certificates or shared keys; also for CoAP |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
@@ -4988,6 +4990,41 @@ if (!boot.finish()) { /* do not start it */ }
 - `lms.hpp` needs SHA-256 only, which is `digest.hpp`'s.
 
 **The built-in SHA-256, used when no library is chosen, is not meant for security.**
+
+## `mail.hpp` / `smtp.hpp` / `io/smtp.hpp`
+
+`include/reloco/mail.hpp`, `include/reloco/smtp.hpp`, `include/reloco/io/smtp.hpp`
+
+Mail from a device: `mail::writer` writes a message into your memory, and `smtp::client` gives it to a mail server.
+Neither allocates or knows of sockets.
+
+```cpp
+reloco::mail::writer w(memory);
+w.from({"Greenhouse 3", "greenhouse@example.org"}).to({"Ann", "ann@example.org"});
+w.subject("Too hot").date(now).message_id("20261229-17", "example.org");
+w.text("It is 41 °C.\n").attach("log.csv", "text/csv", log);
+auto message = w.finish();
+```
+
+`io::smtp_connection` runs the client on a connection, here one that is encrypted from the start (port 465):
+
+```cpp
+reloco::smtp::client c(room, "device.example.org", reloco::smtp::privacy::encrypted);   // room: 1 KiB or more
+io::smtp_connection mail(r, tls, c);                          // in C++17: start_greet(handler) and so on
+if (auto e = co_await mail.greet(); !e) co_return e;
+if (auto e = co_await mail.login({user, password}); !e) co_return e;
+auto sent = co_await mail.send({"device@example.org", receivers}, *message);
+(void)co_await mail.quit();
+```
+
+- Port 587 begins without encryption: `start_tls`, then the TLS handshake, then `encrypted` on a new
+  `smtp_connection` with the same client. See the header.
+- A password is never sent without encryption: `login` fails with `security_violation`.
+- A refusal is `try_again` (4xx) or `permission_denied` (5xx); `last_reply` has the server's words. The connection can
+  be used for the next message.
+- With `envelope::codes` a message goes to those who are accepted; without it, to all or to nobody.
+- Files larger than the memory: `writer::take` after each `add`, and `write` instead of `send`.
+- If the connection breaks during `end`, nobody knows whether the server has the message.
 
 ## `ssh.hpp` / `io/ssh.hpp`
 
