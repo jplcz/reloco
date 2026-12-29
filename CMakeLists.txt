@@ -672,6 +672,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_uds.cpp
         tests/test_can.cpp
         tests/test_sntp.cpp
+        tests/test_stun.cpp
         tests/test_qr_code.cpp
         tests/test_shamir.cpp
         tests/test_protobuf.cpp

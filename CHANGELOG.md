@@ -6,6 +6,7 @@
 - `shamir.hpp`: splits a secret into parts, any few of which give it back (Shamir's secret sharing).
 
 - `qr_code.hpp`: makes QR codes for displays and labels, without allocating.
+- `net/stun.hpp` and `io/stun.hpp`: by which address and port others see a socket behind a router (STUN).
 
 ## v0.14.0
 

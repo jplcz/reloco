@@ -821,6 +821,17 @@ if (a) { sntp::clock clock(*a); log(clock.at(r.now())); }
 
 `random` is any 64 bits that nobody can guess. In C++17, use `sntp_query`.
 
+### The address that others see
+
+Behind a router, a device does not know by which address and port the internet sees its socket. A STUN server tells it:
+
+```cpp
+auto me = co_await io::stun_ask(r, socket, server, random);                     // <reloco/io/stun.hpp>
+```
+
+Ask with the socket that others will talk to, and send something every 15 seconds or so, or the router forgets it. In
+C++17, use `stun_query`; `net/stun.hpp` has the messages, also for a server.
+
 ### Trying again
 
 `<reloco/io/retry.hpp>` starts an operation again until it succeeds, after growing pauses:

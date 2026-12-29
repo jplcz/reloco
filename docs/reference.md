@@ -165,6 +165,7 @@ where, not a tutorial.
 | `csv.hpp` | `csv_reader`, `csv_row`, `csv_field` | Tables as text (RFC 4180), read in place |
 | `ini.hpp` | `ini_reader`, `ini_find` | Settings as `key = value` in `[sections]`, read in place |
 | `net/ip_network.hpp` | `net::ipv4_network`, `net::ipv6_network`, `is_private`, `is_link_local`, `is_loopback`, `is_multicast` | Networks such as `10.1.0.0/16`: what is in them, masks, splitting; for many at once, `prefix_table.hpp` |
+| `net/stun.hpp` | `net::stun::write_request`, `read_response`, `message`, `writer` | By which address others see a socket (STUN), without I/O |
 | `graph.hpp` | `topological_sort`, `shortest_paths`, `union_find` | An order in which everything comes after what it needs, the shortest ways, and what is connected; in memory of the caller |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch` | About how many different values went by, and how often each, in little fixed memory |
 | `trace_context.hpp` | `trace_context`, `find_trace_state`, `set_trace_state` | Which request a piece of work belongs to, across services: the `traceparent` and `tracestate` headers |
@@ -304,6 +305,7 @@ where, not a tutorial.
 | `io/can.hpp` | `io::can_open`, `async_receive_can`, `async_send_can`, `isotp_exchange`, `isotp_ask`, `isotp_server` | CAN frames, and messages over them (ISO-TP), on Linux |
 | `io/uds.hpp` | `io::uds_exchange`, `uds_options` | A tester's requests over a CAN bus |
 | `io/sntp.hpp` | `io::sntp_query`, `sntp_ask` | Asks a time server |
+| `io/stun.hpp` | `io::stun_query`, `stun_ask` | Asks a STUN server by which address others see a socket |
 | `io/retry.hpp` | `io::retry_operation`, `retry` | Tries an operation again, with pauses, time limits and a circuit breaker |
 | `io/dns.hpp` | `io::system_resolver`, `dns_lookup`, `resolve`; `connect_host` and `tcp_dialer` with a `resolver_config` | Name lookup on the reactor itself, without threads |
 | `io/mdns.hpp` / `net/mdns.hpp` | `mdns::responder`, `mdns::browser`, `mdns::host_query`, `mdns_runner`, `mdns_run` | Offers and finds services and host names on the local network (mDNS and DNS-SD, as Bonjour and Avahi); the protocol also without sockets |

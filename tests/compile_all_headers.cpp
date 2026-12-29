@@ -335,6 +335,8 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/io/stun.hpp>
+#include <reloco/net/stun.hpp>
 #include <reloco/qr_code.hpp>
 #include <reloco/shamir.hpp>
 #include <reloco/cose.hpp>
