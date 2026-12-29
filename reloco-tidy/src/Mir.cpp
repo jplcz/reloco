@@ -818,13 +818,29 @@ private:
       inits = il->inits();
     else if (const auto *pl = llvm::dyn_cast<CXXParenListInitExpr>(e))
       inits = pl->getInitExprs();
-    if (!inits.empty() && facts_.carrier(e->getType()))
+    if (!inits.empty() && facts_.carrier(e->getType())) {
+      const auto *rd = e->getType()->getAsCXXRecordDecl();
+      const bool plain = rd && rd->hasDefinition() && !rd->isUnion() && rd->getDefinition()->getNumBases() == 0;
+      auto field = plain ? rd->getDefinition()->field_begin() : RecordDecl::field_iterator();
       for (const Expr *i : inits) {
+        const size_t first = out.size();
         if (i->isGLValue())
           bind(i, out);
         else
           value(i, out);
+        if (!plain)
+          continue;
+        while (field != rd->getDefinition()->field_end() && field->isUnnamedBitField())
+          ++field;
+        if (field == rd->getDefinition()->field_end())
+          break;
+        // Each member keeps its own borrow, as a constructor's argument does (paramSlot).
+        if (const FieldDecl *f = *field; facts_.slotOf(rd, f))
+          for (size_t k = first; k < out.size(); ++k)
+            out[k].into = {f};
+        ++field;
       }
+    }
   }
 
   // The loans of the value an expression designates when it is copied or moved: a local's loans, or a temporary's.
@@ -900,7 +916,7 @@ private:
       return;
     for (auto it = p.path.rbegin(); it != p.path.rend(); ++it)
       if (const FieldDecl *f = it->field(); f && facts_.holdsSlotsOf(rd, f)) {
-        s.select = f;
+        s.select = {f};
         s.selectIn = rd;
         s.keepSlots = false;
         return;
@@ -965,8 +981,8 @@ private:
     if (member)
       if (const auto *rd = llvm::dyn_cast<CXXRecordDecl>(member->getParent()); rd && facts_.holdsSlotsOf(rd, member))
         for (size_t i = first; i < out.size(); ++i)
-          if (!out[i].select) {
-            out[i].select = member;
+          if (out[i].select.empty()) {
+            out[i].select = {member};
             out[i].selectIn = rd;
             out[i].keepSlots = false;
           }
@@ -1016,7 +1032,9 @@ private:
       const Facts::Slot slot = facts_.paramSlot(fd, p);
       for (size_t k = first; k < out.size(); ++k) {
         out[k].keepSlots = slot.kind == Facts::Slot::keep;
-        out[k].into = slot.kind == Facts::Slot::field ? slot.member : nullptr;
+        out[k].into.clear();
+        if (slot.kind == Facts::Slot::field)
+          out[k].into.append(slot.members.begin(), slot.members.end());
       }
     }
   }
@@ -1076,11 +1094,11 @@ private:
         pointeeCopy(obj, out);
       else
         copyOf(obj, out);
-      // A result read from one slot of the object carries only that slot's borrows (Rust: `fn view(&self) ->
-      // View<'b>` of a `Bound<'a, 'b>`).
-      if (const clang::FieldDecl *slot = facts_.resultSlot(md))
+      // A result read from some slots of the object carries only their borrows (Rust: `fn view(&self) -> View<'b>` of
+      // a `Bound<'a, 'b>`).
+      if (const auto slots = facts_.resultSlots(md); !slots.empty())
         for (size_t k = first; k < out.size(); ++k) {
-          out[k].select = slot;
+          out[k].select.assign(slots.begin(), slots.end());
           out[k].selectIn = md->getParent();
           out[k].keepSlots = false;
         }
@@ -3165,13 +3183,13 @@ void dump(const Body &body, const SourceManager &sm) {
       static const char *const sources[] = {" loan", " copy", " copyStrong", " deref"};
       for (const Source &s : op.sources) {
         os << sources[s.kind] << ":" << (s.kind == Source::loan ? std::to_string(s.id) : body.locals[s.id].name());
-        if (s.select)
-          os << "[from " << s.select->getParent()->getName() << "::" << s.select->getName() << "@"
-             << static_cast<const void *>(s.select) << "]";
-        if (s.into)
-          os << "[into " << s.into->getParent()->getName() << "::" << s.into->getName() << "@"
-             << static_cast<const void *>(s.into) << "]";
-        else if (!s.keepSlots)
+        for (const FieldDecl *f : s.select)
+          os << "[from " << f->getParent()->getName() << "::" << f->getName() << "@" << static_cast<const void *>(f)
+             << "]";
+        for (const FieldDecl *f : s.into)
+          os << "[into " << f->getParent()->getName() << "::" << f->getName() << "@" << static_cast<const void *>(f)
+             << "]";
+        if (s.into.empty() && !s.keepSlots)
           os << "[reset]";
       }
       if (op.rawMember)

@@ -2647,10 +2647,13 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
       // view built from the origin itself hands out (`std::reference_wrapper<T> w(x); return w.get();`). A value
       // such a view returns (a parser's result) carries only what the origin borrows.
       const auto from = static_cast<int>(memberResult(md));
-      if (o.throughCopies && !o.thisValue ? from != 0 : (from & static_cast<int>(ResultFrom::object)) != 0)
+      const bool apart = from == static_cast<int>(ResultFrom::objectsBorrows) && heldApart(md, obj, o, depth);
+      if (apart)
+        ;
+      else if (o.throughCopies && !o.thisValue ? from != 0 : (from & static_cast<int>(ResultFrom::object)) != 0)
         return true;
       const QualType ret = md->getReturnType();
-      if (!o.throughCopies && (ret->isReferenceType() || ret->isPointerType()) &&
+      if (!apart && !o.throughCopies && (ret->isReferenceType() || ret->isPointerType()) &&
           (from & static_cast<int>(ResultFrom::objectsBorrows)) != 0 && !memberResultInner(md) &&
           viewOfItself(obj, o, depth + 1))
         return true;
@@ -4186,8 +4189,11 @@ bool Facts::holdsSlotsOf(const CXXRecordDecl *rd, const FieldDecl *f) {
 static Facts::Slot joinSlots(std::optional<Facts::Slot> a, Facts::Slot b) {
   if (!a)
     return b;
-  if (a->kind != b.kind || a->member != b.member)
+  if (a->kind != b.kind)
     return {};
+  for (const FieldDecl *f : b.members) // kept in several members: held in each of their slots
+    if (!llvm::is_contained(a->members, f))
+      a->members.push_back(f);
   return *a;
 }
 
@@ -4203,7 +4209,7 @@ std::optional<Facts::Slot> Facts::slotIn(const Expr *e, const ParmVarDecl *p, in
   if (depth > 8)
     return Slot{};
   if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e))
-    return dre->getDecl() == p ? Slot{Slot::keep, nullptr} : Slot{};
+    return dre->getDecl() == p ? Slot{Slot::keep, {}} : Slot{};
   auto through = [&](const FunctionDecl *fd, auto range) -> std::optional<Slot> {
     std::optional<Slot> found;
     unsigned i = 0;
@@ -4257,7 +4263,7 @@ Facts::Slot Facts::paramSlot(const FunctionDecl *fd, unsigned i) {
       if (!init->getInit() || !flowsFrom(init->getInit(), o))
         continue;
       if (const FieldDecl *f = init->getAnyMember(); f && leafSlot(f)) {
-        found = joinSlots(found, Slot{Slot::field, f});
+        found = joinSlots(found, Slot{Slot::field, {f}});
         continue;
       }
       found = joinSlots(found, slotIn(init->getInit(), p, 0).value_or(Slot{})); // a base or member built from it
@@ -4345,6 +4351,8 @@ bool Facts::slotsOf(const Expr *e, llvm::SmallPtrSetImpl<const FieldDecl *> &out
     return true; // carries nothing
   if (const auto *c = llvm::dyn_cast<ExplicitCastExpr>(e))
     return slotsOf(c->getSubExpr(), out, depth + 1);
+  if (const auto *co = llvm::dyn_cast<ConditionalOperator>(e))
+    return slotsOf(co->getTrueExpr(), out, depth + 1) && slotsOf(co->getFalseExpr(), out, depth + 1);
   // A local the body set once from a slot (`result<T &> made = arena_.try_alloc(); ... return made;`) carries what
   // its initializer carries, as Rust's `let made = self.arena.alloc(..);` keeps 's.
   if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
@@ -4396,35 +4404,10 @@ bool Facts::slotsOf(const Expr *e, llvm::SmallPtrSetImpl<const FieldDecl *> &out
     const FunctionDecl *def = definitionOf(md);
     if (!def)
       return false;
-    auto it = resultSlots_.find(md);
-    if (it == resultSlots_.end()) {
-      resultSlots_[md] = std::nullopt;
-      llvm::SmallPtrSet<const FieldDecl *, 4> inner;
-      bool known = true;
-      struct V : RecursiveASTVisitor<V> {
-        Facts *facts;
-        llvm::SmallPtrSetImpl<const FieldDecl *> *inner;
-        bool *known;
-        int depth;
-        bool TraverseLambdaExpr(LambdaExpr *) { return true; }
-        bool VisitReturnStmt(ReturnStmt *r) {
-          if (r->getRetValue() && !facts->slotsOf(r->getRetValue(), *inner, depth + 1))
-            *known = false;
-          return *known;
-        }
-      } v;
-      v.facts = this;
-      v.inner = &inner;
-      v.known = &known;
-      v.depth = depth;
-      v.TraverseStmt(def->getBody());
-      if (known)
-        resultSlots_[md] = inner;
-      it = resultSlots_.find(md);
-    }
-    if (!it->second)
+    const auto inner = derivedSlots(md, depth + 1);
+    if (!inner)
       return false;
-    out.insert(it->second->begin(), it->second->end());
+    out.insert(inner->begin(), inner->end());
     return true;
   }
   auto through = [&](const FunctionDecl *fd, auto range) {
@@ -4453,44 +4436,334 @@ bool Facts::slotsOf(const Expr *e, llvm::SmallPtrSetImpl<const FieldDecl *> &out
   return false;
 }
 
-const FieldDecl *Facts::resultSlot(const CXXMethodDecl *md) {
-  if (!md || md->isStatic() || !carrier(md->getReturnType()))
-    return nullptr;
-  llvm::SmallVector<const FieldDecl *, 4> all;
-  leafSlots(md->getParent(), all, 0);
-  if (all.size() < 2)
-    return nullptr; // one slot or none: nothing to tell apart
-  llvm::SmallPtrSet<const FieldDecl *, 4> found;
-  // The member call on the object itself, as slotsOf reads it.
+// The slots that every `return` of the body reads; none known when one of them cannot be told.
+std::optional<llvm::SmallPtrSet<const FieldDecl *, 4>> Facts::derivedSlots(const CXXMethodDecl *md, int depth) {
+  if (auto it = resultSlots_.find(md); it != resultSlots_.end())
+    return it->second;
+  resultSlots_[md] = std::nullopt; // recursion through itself tells nothing
   const FunctionDecl *def = definitionOf(md);
-  if (!def)
-    return nullptr;
-  auto it = resultSlots_.find(md);
-  if (it == resultSlots_.end()) {
-    resultSlots_[md] = std::nullopt;
-    bool known = true;
+  if (def) {
+    llvm::SmallPtrSet<const FieldDecl *, 4> found;
     struct V : RecursiveASTVisitor<V> {
       Facts *facts;
-      llvm::SmallPtrSetImpl<const FieldDecl *> *inner;
-      bool *known;
+      llvm::SmallPtrSetImpl<const FieldDecl *> *found;
+      int depth;
+      bool known = true;
       bool TraverseLambdaExpr(LambdaExpr *) { return true; }
       bool VisitReturnStmt(ReturnStmt *r) {
-        if (r->getRetValue() && !facts->slotsOf(r->getRetValue(), *inner, 0))
-          *known = false;
-        return *known;
+        if (r->getRetValue() && !facts->slotsOf(r->getRetValue(), *found, depth))
+          known = false;
+        return known;
       }
     } v;
     v.facts = this;
-    v.inner = &found;
-    v.known = &known;
+    v.found = &found;
+    v.depth = depth;
     v.TraverseStmt(def->getBody());
-    if (known)
+    if (v.known)
       resultSlots_[md] = found;
-    it = resultSlots_.find(md);
   }
-  if (!it->second || it->second->size() != 1)
+  return resultSlots_[md];
+}
+
+llvm::SmallVector<const FieldDecl *, 4> Facts::slotsIn(const FieldDecl *f) {
+  llvm::SmallVector<const FieldDecl *, 4> out;
+  if (!f || !carrier(f->getType()))
+    return out;
+  if (leafSlot(f))
+    out.push_back(f);
+  else
+    leafSlots(f->getType()->getAsCXXRecordDecl(), out, 0);
+  return out;
+}
+
+// Every field of the class and its bases.
+static void allFields(const CXXRecordDecl *rd, llvm::SmallVectorImpl<const FieldDecl *> &out, int depth = 0) {
+  if (!rd || !rd->hasDefinition() || depth > 8)
+    return;
+  rd = rd->getDefinition();
+  for (const CXXBaseSpecifier &b : rd->bases())
+    allFields(b.getType()->getAsCXXRecordDecl(), out, depth + 1);
+  out.append(rd->field_begin(), rd->field_end());
+}
+
+// The field is marked RELOCO_LT(@p name), itself or in the template it was made from.
+static bool fieldNamed(const FieldDecl *f, llvm::StringRef name) {
+  if (llvm::is_contained(Facts::lifetimes(f, "reloco_lt:"), name))
+    return true;
+  const auto *rd = llvm::dyn_cast<CXXRecordDecl>(f->getParent());
+  const CXXRecordDecl *pattern = rd ? rd->getTemplateInstantiationPattern() : nullptr;
+  if (!pattern || !(pattern = pattern->getDefinition()))
+    return false;
+  for (const FieldDecl *p : pattern->fields())
+    if (p->getFieldIndex() == f->getFieldIndex())
+      return llvm::is_contained(Facts::lifetimes(p, "reloco_lt:"), name);
+  return false;
+}
+
+llvm::SmallVector<const FieldDecl *, 2> Facts::namedSlots(const CXXMethodDecl *md) {
+  llvm::SmallVector<const FieldDecl *, 2> out;
+  const auto names = returnLifetimes(md);
+  if (names.empty())
+    return out;
+  llvm::SmallVector<const FieldDecl *, 8> fields;
+  allFields(md->getParent(), fields);
+  for (const FieldDecl *f : fields)
+    if (llvm::any_of(names, [&](llvm::StringRef n) { return fieldNamed(f, n); }))
+      for (const FieldDecl *s : slotsIn(f))
+        out.push_back(s);
+  return out;
+}
+
+const FieldDecl *Facts::unnamedInResult(const CXXMethodDecl *md) {
+  const auto named = namedSlots(md);
+  const FunctionDecl *def = named.empty() ? nullptr : definitionOf(md);
+  if (!def)
     return nullptr;
-  return *it->second->begin();
+  if (const auto derived = derivedSlots(md, 0)) {
+    for (const FieldDecl *f : *derived)
+      if (!llvm::is_contained(named, f))
+        return f;
+    return nullptr;
+  }
+  // The body is seen, but not all it returns can be told: any other field that reaches the result.
+  llvm::SmallVector<const FieldDecl *, 8> fields;
+  allFields(md->getParent(), fields);
+  struct V : RecursiveASTVisitor<V> {
+    llvm::SmallVector<const Expr *, 4> returned;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool VisitReturnStmt(ReturnStmt *r) {
+      if (r->getRetValue())
+        returned.push_back(r->getRetValue());
+      return true;
+    }
+  } v;
+  v.TraverseStmt(def->getBody());
+  for (const FieldDecl *f : fields) {
+    const auto slots = slotsIn(f);
+    if (slots.empty() || llvm::is_contained(named, slots.front()))
+      continue;
+    Origin o;
+    o.field = f;
+    o.opaqueFlows = false; // what no body shows, the declaration says
+    for (const Expr *e : v.returned)
+      if (flowsFrom(e, o))
+        return f;
+  }
+  return nullptr;
+}
+
+llvm::SmallVector<const FieldDecl *, 2> Facts::resultSlots(const CXXMethodDecl *md) {
+  llvm::SmallVector<const FieldDecl *, 2> out;
+  if (!md || md->isStatic() || !carrier(md->getReturnType()))
+    return out;
+  llvm::SmallVector<const FieldDecl *, 4> all;
+  leafSlots(md->getParent(), all, 0);
+  if (all.size() < 2)
+    return out; // one slot or none: nothing to tell apart
+  const auto derived = derivedSlots(md, 0);
+  const auto named = namedSlots(md);
+  if (!derived && (named.empty() || unnamedInResult(md)))
+    return out;
+  if (derived)
+    out.append(derived->begin(), derived->end());
+  for (const FieldDecl *f : named)
+    if (!llvm::is_contained(out, f))
+      out.push_back(f);
+  return out;
+}
+
+static const FieldDecl *groupOf(const llvm::DenseMap<const FieldDecl *, const FieldDecl *> &groups,
+                                const FieldDecl *f) {
+  for (auto it = groups.find(f); it != groups.end() && it->second != f; it = groups.find(f))
+    f = it->second;
+  return f;
+}
+
+// Joins the slots between which the member functions of the class, of its bases and of its members pass borrows.
+void Facts::mixSlots(const CXXRecordDecl *rd, Groups &groups, int depth) {
+  if (!rd || !rd->hasDefinition() || depth > 8 || rd->isLambda() || rd->isInStdNamespace())
+    return;
+  rd = rd->getDefinition();
+  for (const CXXBaseSpecifier &b : rd->bases())
+    mixSlots(b.getType()->getAsCXXRecordDecl(), groups, depth + 1);
+  llvm::SmallVector<const FieldDecl *, 8> fields;
+  allFields(rd, fields);
+  llvm::erase_if(fields, [&](const FieldDecl *f) { return slotsIn(f).empty(); });
+  for (const FieldDecl *f : rd->fields())
+    if (!f->getType()->isReferenceType() && slotsIn(f).size() > 1)
+      mixSlots(f->getType()->getAsCXXRecordDecl(), groups, depth + 1);
+  if (fields.size() < 2)
+    return;
+  struct V : RecursiveASTVisitor<V> {
+    Facts *facts;
+    Groups *groups;
+    llvm::ArrayRef<const FieldDecl *> fields;
+    // The member of the object that @p e is in: the deepest that holds slots.
+    const FieldDecl *memberOf(const Expr *e) const {
+      e = strip(e);
+      const FieldDecl *found = nullptr;
+      while (const auto *me = llvm::dyn_cast_or_null<MemberExpr>(e)) {
+        const auto *f = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
+        if (!f)
+          return nullptr;
+        if (!found && !facts->slotsIn(f).empty())
+          found = f;
+        if (isThisObject(me->getBase()))
+          return found;
+        if (me->isArrow())
+          return nullptr; // in another object
+        e = strip(me->getBase());
+      }
+      return nullptr;
+    }
+    void join(const FieldDecl *a, const FieldDecl *b) {
+      a = groupOf(*groups, a);
+      b = groupOf(*groups, b);
+      if (a != b)
+        (*groups)[a] = b;
+    }
+    void stored(const FieldDecl *into, const Expr *value) {
+      if (!into || !value)
+        return;
+      const auto slots = facts->slotsIn(into);
+      if (slots.empty())
+        return;
+      for (const FieldDecl *f : fields) {
+        if (f == into)
+          continue;
+        Origin o;
+        o.field = f;
+        o.opaqueFlows = false;
+        if (!facts->flowsFrom(value, o))
+          continue;
+        for (const FieldDecl *from : facts->slotsIn(f))
+          for (const FieldDecl *to : slots)
+            join(from, to);
+      }
+    }
+    void call(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args) {
+      if (!fd)
+        return;
+      const unsigned n = std::min<unsigned>(args.size(), fd->getNumParams());
+      const bool swaps = isStd(fd, "swap") || isStd(fd, "iter_swap");
+      for (unsigned j = 0; j < n; ++j) {
+        const QualType t = fd->getParamDecl(j)->getType();
+        if (!t->isLValueReferenceType() || t->getPointeeType().isConstQualified())
+          continue;
+        const FieldDecl *into = memberOf(args[j]);
+        for (unsigned i = 0; into && i < n; ++i)
+          if (i != j && (swaps || facts->storesParamInto(fd, i, j)))
+            stored(into, args[i]);
+      }
+    }
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      if (b->getOpcode() == BO_Assign)
+        stored(memberOf(b->getLHS()), b->getRHS());
+      return true;
+    }
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+      if (c->getOperator() == OO_Equal && c->getNumArgs() == 2)
+        stored(memberOf(c->getArg(0)), c->getArg(1));
+      return true;
+    }
+    bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
+      const CXXMethodDecl *md = c->getMethodDecl();
+      const FieldDecl *into = md ? memberOf(c->getImplicitObjectArgument()) : nullptr;
+      if (into)
+        for (unsigned i = 0; i < c->getNumArgs() && i < md->getNumParams(); ++i)
+          if (facts->storesParam(md, i) || md->getNameAsString() == "swap")
+            stored(into, c->getArg(i));
+      call(md, llvm::ArrayRef<const Expr *>(c->getArgs(), c->getNumArgs()));
+      return true;
+    }
+    bool VisitCallExpr(CallExpr *c) {
+      if (!llvm::isa<CXXMemberCallExpr>(c) && !llvm::isa<CXXOperatorCallExpr>(c))
+        call(c->getDirectCallee(), llvm::ArrayRef<const Expr *>(c->getArgs(), c->getNumArgs()));
+      return true;
+    }
+  } v;
+  v.facts = this;
+  v.groups = &groups;
+  v.fields = fields;
+  auto body = [&](const FunctionDecl *fd) {
+    const FunctionDecl *def = fd ? definitionOf(fd) : nullptr;
+    if (!def)
+      return;
+    if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(def); ctor && !ctor->isCopyOrMoveConstructor())
+      for (const CXXCtorInitializer *init : ctor->inits())
+        if (init->getInit() && init->getAnyMember())
+          v.stored(init->getAnyMember(), init->getInit());
+    v.TraverseStmt(def->getBody());
+  };
+  for (const Decl *d : rd->decls()) {
+    if (const auto *t = llvm::dyn_cast<FunctionTemplateDecl>(d)) {
+      for (const FunctionDecl *spec : t->specializations())
+        body(spec);
+    } else if (const auto *m = llvm::dyn_cast<CXXMethodDecl>(d); m && !m->isImplicit()) {
+      body(m);
+    }
+  }
+}
+
+// A local or a temporary whose constructor put the origin into some slots (`Cutter cutter(parts, memory); return
+// cutter.run();`): Rust's `Cutter<'p, 'm>`, of which `run` hands out `'m`.
+bool Facts::heldApart(const CXXMethodDecl *md, const Expr *obj, const Origin &o, int depth) {
+  const auto slots = resultSlots(md);
+  if (slots.empty() || !obj)
+    return false;
+  llvm::SmallVector<const Expr *, 4> values;
+  obj = strip(obj);
+  if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(obj)) {
+    const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
+    if (!vd || !vd->isLocalVarDecl() || !vd->hasLocalStorage() || !vd->getType()->isRecordType())
+      return false;
+    localValues(this, vd, values);
+    localStores(vd, values);
+  } else {
+    values.push_back(obj);
+  }
+  for (const Expr *v : values) {
+    v = strip(v);
+    const auto *ce = llvm::dyn_cast_or_null<CXXConstructExpr>(v);
+    if (!ce || ce->getConstructor()->isCopyOrMoveConstructor()) {
+      if (flows(v, o, depth + 1))
+        return false;
+      continue;
+    }
+    const CXXConstructorDecl *ctor = ce->getConstructor();
+    for (unsigned i = 0; i < ce->getNumArgs() && i < ctor->getNumParams(); ++i) {
+      if (objectLent(*this, ctor, i, ce->getArg(i), o))
+        return false;
+      if (!flows(ce->getArg(i), o, depth + 1) || !paramFlows(ctor, i))
+        continue;
+      const Slot kept = paramSlot(ctor, i);
+      if (kept.kind != Slot::field || llvm::any_of(kept.members, [&](const FieldDecl *f) {
+            return !slotOf(md->getParent(), f) || llvm::any_of(slots, [&](const FieldDecl *s) {
+              return slotWithin(s, f) || slotsMix(md->getParent(), s, f);
+            });
+          }))
+        return false;
+    }
+  }
+  return true;
+}
+
+bool Facts::slotsMix(const CXXRecordDecl *rd, const FieldDecl *a, const FieldDecl *b) {
+  if (!rd || !rd->hasDefinition())
+    return false;
+  rd = rd->getDefinition();
+  auto it = mixed_.find(rd);
+  if (it == mixed_.end()) {
+    Groups groups;
+    mixSlots(rd, groups, 0);
+    it = mixed_.insert({rd, std::move(groups)}).first;
+  }
+  for (const FieldDecl *x : slotsIn(a))
+    for (const FieldDecl *y : slotsIn(b))
+      if (groupOf(it->second, x) == groupOf(it->second, y))
+        return true;
+  return false;
 }
 
 } // namespace reloco::tidy

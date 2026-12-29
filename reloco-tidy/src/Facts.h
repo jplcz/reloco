@@ -152,12 +152,22 @@ public:
   // class or of its bases and members; it is global, so a slot survives copies of the value into other objects.
   struct Slot {
     enum Kind { reset, keep, field } kind = reset; // reset: no slot known; keep: the argument's own slots
-    const clang::FieldDecl *member = nullptr;
+    llvm::SmallVector<const clang::FieldDecl *, 2> members; // field: every member that keeps it
   };
   // Where the result of a call (the object, for a constructor) keeps what argument `i` carries.
   Slot paramSlot(const clang::FunctionDecl *fd, unsigned i);
-  // The one slot of its object a member function's result carries the borrows of; null when it may be several.
-  const clang::FieldDecl *resultSlot(const clang::CXXMethodDecl *md);
+  // The slots of its object whose borrows a member function's result carries: what its body shows, or the fields that
+  // its RELOCO_LT_RETURN names (Rust: `fn run(&mut self) -> Made<'m>` of a `Cutter<'p, 'm>`). Empty: any of them.
+  llvm::SmallVector<const clang::FieldDecl *, 2> resultSlots(const clang::CXXMethodDecl *md);
+  // The slots of the fields that carry a lifetime the function's RELOCO_LT_RETURN names.
+  llvm::SmallVector<const clang::FieldDecl *, 2> namedSlots(const clang::CXXMethodDecl *md);
+  // A field whose borrow reaches the result, as the body shows, though RELOCO_LT_RETURN names others only.
+  const clang::FieldDecl *unnamedInResult(const clang::CXXMethodDecl *md);
+  // Code of the class stores what slot `a` borrows in slot `b`, or the other way round, perhaps through a third: they
+  // are one lifetime (Rust would refuse the store for a struct that tells them apart).
+  bool slotsMix(const clang::CXXRecordDecl *rd, const clang::FieldDecl *a, const clang::FieldDecl *b);
+  // The slots that member `f` holds: itself, or those its class splits into.
+  llvm::SmallVector<const clang::FieldDecl *, 4> slotsIn(const clang::FieldDecl *f);
   // The member is one of the class's slots.
   bool slotOf(const clang::CXXRecordDecl *rd, const clang::FieldDecl *f);
   // The slot lies in member `f`: it is `f`, or one of the slots `f`'s own class splits into.
@@ -415,6 +425,13 @@ private:
   Memo<std::pair<const clang::FunctionDecl *, unsigned>, Slot> paramSlot_;
   llvm::DenseMap<const clang::CXXMethodDecl *, std::optional<llvm::SmallPtrSet<const clang::FieldDecl *, 4>>>
       resultSlots_;
+  // Of a class: a number for each group of slots that its code mixes.
+  using Groups = llvm::DenseMap<const clang::FieldDecl *, const clang::FieldDecl *>;
+  llvm::DenseMap<const clang::CXXRecordDecl *, Groups> mixed_;
+  // Object @p obj holds what flows from the origin only in slots that a result of @p md does not carry.
+  bool heldApart(const clang::CXXMethodDecl *md, const clang::Expr *obj, const Origin &o, int depth);
+  void mixSlots(const clang::CXXRecordDecl *rd, Groups &groups, int depth);
+  std::optional<llvm::SmallPtrSet<const clang::FieldDecl *, 4>> derivedSlots(const clang::CXXMethodDecl *md, int depth);
   int depth_ = 0;
   // The locals that one question of `flows` has come to.
   struct Locals {

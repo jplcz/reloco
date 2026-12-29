@@ -17,6 +17,7 @@
 // Required:  on a declaration whose definition is in another file (a library's source): its callers see only the
 //            declaration. Elsewhere the body is seen and the borrow derived; a name the body contradicts is reported.
 // Honored:   a written name binds callers, as a Rust signature does: it can only add a borrow.
+//            Of what an object borrows, the result has what the named fields hold, and what its body is seen to read.
 
 // checks: reloco-annotation,reloco-borrow
 
@@ -189,7 +190,6 @@ private:
 };
 } // namespace d4v
 
-#include "D4_named_lifetimes.inc"
 
 // A member copied out of a local carries only the borrows its own slot holds, as a field of a Rust struct carries
 // only the lifetime parameters its type names: `struct Builder<'a, 'r> { a: &'a Arena, list: &'r [i32] }`, so
@@ -296,3 +296,117 @@ void bad_view_read_outlives_the_memory() {
   }
   sink(static_cast<int>(text.front()));
 }
+
+// Rule D4, slots: an object that borrows several things tells them apart by its fields, as Rust's `Cutter<'p, 'm>`
+// does by its lifetime parameters. A result borrows what the fields that RELOCO_LT_RETURN names borrow, or what the
+// fields that its body reads do.
+namespace d4 {
+class [[gsl::Pointer]] pair_reader {
+public:
+  pair_reader(std::span<const int> left [[clang::lifetimebound]], std::span<const int> right [[clang::lifetimebound]])
+      : left_(left), right_(right), again_(right) {}
+  D4_LT_RETURN(left) std::span<const int> left() const;
+  D4_LT_RETURN(right) std::span<const int> right() const;
+  std::span<const int> either(bool first) const { return first ? right_ : again_; }
+
+private:
+  std::span<const int> left_ D4_LT(left);
+  std::span<const int> right_ D4_LT(right);
+  std::span<const int> again_; // the same argument, kept twice
+};
+std::span<const int> right_of(std::span<const int> left, std::span<const int> right [[clang::lifetimebound]]) {
+  const pair_reader r(left, right);
+  return r.right();
+}
+} // namespace d4
+
+// case: good named_result_does_not_borrow_the_other_field
+std::span<const int> good_named_result_does_not_borrow_the_other_field(std::span<const int> kept
+                                                                       [[clang::lifetimebound]]) {
+  const std::array<int, 2> local{1, 2};
+  const d4::pair_reader r(local, kept);
+  return r.right();
+}
+
+// case: bad named_result_borrows_its_own_field
+std::span<const int> bad_named_result_borrows_its_own_field(std::span<const int> other) {
+  const std::array<int, 2> local{1, 2};
+  const d4::pair_reader r(local, other); // expect: reloco-borrow
+  return r.left();
+}
+
+// case: good result_read_from_two_fields_of_one_argument
+std::span<const int> good_result_read_from_two_fields(std::span<const int> kept [[clang::lifetimebound]]) {
+  const std::array<int, 2> local{1, 2};
+  const d4::pair_reader r(local, kept);
+  return r.either(true);
+}
+
+// case: good other_field_through_a_function
+std::span<const int> good_other_field_through_a_function(std::span<const int> kept [[clang::lifetimebound]]) {
+  const std::array<int, 2> local{1, 2};
+  return d4::right_of(local, kept);
+}
+
+// case: bad own_field_through_a_function
+std::span<const int> bad_own_field_through_a_function(std::span<const int> other) {
+  const std::array<int, 2> local{1, 2};
+  return d4::right_of(other, local); // expect: reloco-borrow
+}
+
+// case: bad name_of_another_field_than_the_body_reads
+namespace d4 {
+class [[gsl::Pointer]] mislabelled {
+public:
+  mislabelled(std::span<const int> a [[clang::lifetimebound]], std::span<const int> b [[clang::lifetimebound]])
+      : a_(a), b_(b) {}
+  D4_LT_RETURN(b) std::span<const int> get() const { return a_; } // expect: reloco-annotation
+
+private:
+  std::span<const int> a_;
+  std::span<const int> b_ D4_LT(b);
+};
+} // namespace d4
+
+// Fields between which the class passes borrows have one lifetime: Rust refuses `self.b = self.a` for two.
+namespace d4 {
+class [[gsl::Pointer]] mixer {
+public:
+  mixer(std::span<const int> a [[clang::lifetimebound]], std::span<const int> b [[clang::lifetimebound]])
+      : a_(a), b_(b) {}
+  void swap() {
+    const std::span<const int> t = a_;
+    a_ = b_;
+    b_ = t;
+  }
+  std::span<const int> b() const { return b_; }
+
+private:
+  std::span<const int> a_;
+  std::span<const int> b_;
+};
+} // namespace d4
+
+// case: bad borrow_that_a_member_moved_to_the_other_field
+std::span<const int> bad_borrow_that_a_member_moved(std::span<const int> kept [[clang::lifetimebound]]) {
+  const std::array<int, 2> local{1, 2};
+  d4::mixer m(local, kept); // expect: reloco-borrow
+  m.swap();
+  return m.b();
+}
+
+// case: good aggregate_keeps_its_borrows_apart
+namespace d4 {
+struct [[gsl::Pointer]] two_views {
+  std::span<const int> a;
+  std::span<const int> b;
+  std::span<const int> second() const { return b; }
+};
+} // namespace d4
+std::span<const int> good_aggregate_keeps_its_borrows_apart(std::span<const int> kept [[clang::lifetimebound]]) {
+  const std::array<int, 2> local{1, 2};
+  const d4::two_views v{local, kept};
+  return v.second();
+}
+
+#include "D4_named_lifetimes.inc"

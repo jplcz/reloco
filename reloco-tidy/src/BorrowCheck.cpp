@@ -328,14 +328,18 @@ private:
         break;
       }
       for (auto [l, slot] : got) {
-        if (x.select && slot && !facts_.slotWithin(x.select, slot) && facts_.slotOf(x.selectIn, slot))
-          continue; // held in another slot of the value: not what the result reads
-        out.insert({x.raw      ? body_.loans[l].rawTwin
-                    : x.shared ? body_.loans[l].sharedTwin
-                               : l,
-                    x.into        ? x.into
-                    : x.keepSlots ? slot
-                                  : nullptr});
+        // Held in another slot of the value: not what the result reads.
+        const FieldDecl *held = slot;
+        if (!x.select.empty() && held && facts_.slotOf(x.selectIn, held) &&
+            llvm::none_of(x.select, [&](const FieldDecl *f) {
+              return facts_.slotWithin(f, held) || facts_.slotsMix(x.selectIn, f, held);
+            }))
+          continue;
+        const LoanId kept = x.raw ? body_.loans[l].rawTwin : x.shared ? body_.loans[l].sharedTwin : l;
+        for (const FieldDecl *f : x.into)
+          out.insert({kept, f});
+        if (x.into.empty())
+          out.insert({kept, x.keepSlots ? held : nullptr});
       }
     }
     return out;

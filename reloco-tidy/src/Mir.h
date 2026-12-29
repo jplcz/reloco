@@ -117,9 +117,9 @@ struct Source {
   unsigned id;
   // Rust's lifetime parameters of a struct (Facts::Slot). select: only the loans the local holds in this slot (or
   // in no known slot). into: where the new value keeps them; keepSlots: in the slots they had (a copy of the value).
-  const clang::FieldDecl *select = nullptr;
+  llvm::SmallVector<const clang::FieldDecl *, 1> select; // any of these; empty: all of them
   const clang::CXXRecordDecl *selectIn = nullptr; // the class whose slots select tells apart
-  const clang::FieldDecl *into = nullptr;
+  llvm::SmallVector<const clang::FieldDecl *, 1> into; // each of these
   bool keepSlots = true;
   bool shared = false; // the loans are held through a shared borrow (Loan::shared)
   bool raw = false;    // held by a raw pointer (Rust's `&raw mut x`): must not dangle, conflicts with nothing

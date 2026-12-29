@@ -126,9 +126,8 @@
  * only what the object borrows, unless RELOCO_LIFETIMEBOUND (the object, a stricter claim) is written instead.
  * A written name binds callers as a Rust signature does: it can only add a borrow. `reloco-annotation` checks
  * names against a body it sees and reports a name no `RELOCO_LT_RETURN` uses. Compiles to nothing outside reloco-tidy.
- * A limit: what an object borrows is one set to reloco-tidy. A result that borrows one of two named fields counts as
- * borrowing what both do, where Rust tells `Cutter<'p, 'm>` apart: keep the shorter borrow out of the object, or pass
- * it to the member.
+ * Fields with different names are different lifetimes, as in Rust's `Cutter<'p, 'm>`: `RELOCO_LT_RETURN(memory)` does
+ * not borrow what a field without that name does. Fields between which the class passes borrows are one lifetime.
  */
 /**
  * @def RELOCO_LT_RETURN

@@ -18,3 +18,8 @@ inline const op &first_op(std::span<const op> ops) { return ops[0]; }
 namespace d4v {
 inline std::string_view view::text() const { return {memory_.data(), memory_.size() - 1U}; }
 } // namespace d4v
+
+namespace d4 {
+inline std::span<const int> pair_reader::left() const { return left_; }
+inline std::span<const int> pair_reader::right() const { return right_; }
+} // namespace d4

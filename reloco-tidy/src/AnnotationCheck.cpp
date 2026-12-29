@@ -768,6 +768,10 @@ void AnnotationCheck::namedLifetimes(const FunctionDecl *fd, bool apart, bool hi
         diag(first->getLocation(), "the result of %0 refers to what the object borrows, but no field its "
                                    "RELOCO_LT_RETURN names carries it: tag the field RELOCO_LT")
             << first;
+      else if (const FieldDecl *other = facts_.unnamedInResult(md))
+        diag(first->getLocation(), "the result of %0 refers to what %1 borrows, which its RELOCO_LT_RETURN does not "
+                                   "name: tag the field with that lifetime, or name its own")
+            << first << other;
     }
     return;
   }
