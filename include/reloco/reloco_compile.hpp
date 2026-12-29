@@ -140,6 +140,7 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 // NOT included here -- see this file's doc comment.
 #include "arena_allocator.hpp"
 #include "base64.hpp"
+#include "brotli.hpp"
 #include "bytes.hpp"
 #include "cbor.hpp"
 #include "civil_time.hpp"
@@ -180,4 +181,5 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "url.hpp"
 #include "websocket.hpp"
 #include "x509.hpp"
+#include "xz.hpp"
 #include "zstd.hpp"

@@ -335,6 +335,8 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/brotli.hpp>
+#include <reloco/xz.hpp>
 #include <reloco/zip.hpp>
 #include <reloco/cpio.hpp>
 #include <reloco/tar.hpp>

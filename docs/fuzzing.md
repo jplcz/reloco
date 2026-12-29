@@ -63,6 +63,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_password` | `password.hpp` | A stored password from anywhere is refused, or takes no more work than the limits allow |
 | `fuzz_delta` | `delta.hpp` | A patch never writes more than the size that it names; the patch between two versions gives the second one, in any pieces, also from the middle on |
 | `fuzz_sntp` | `sntp.hpp` | Only documented errors; the time is off by at most half of the way there and back; the clock goes on from it exactly |
+| `fuzz_unpack` | `xz.hpp`, `brotli.hpp` | Nothing is written outside of the output; with liblzma and libbrotli, both come to the same |
 | `fuzz_archives` | `tar.hpp`, `cpio.hpp`, `zip.hpp` | Reading ends and stays in the archive; what is written is read back the same |
 | `fuzz_stun` | `net/stun.hpp` | What is parsed can be read without leaving it; what is written is read back, and only its own password signs it |
 | `fuzz_websocket` | `websocket.hpp`: `message_reader` (also with compression), `parse_frame_header`, `frame_prefix`, `apply_mask`, close data | However the stream is cut, the messages and the final error are the same; text is UTF-8 and nothing exceeds the storage; a fragmented message is read back |

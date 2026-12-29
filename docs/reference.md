@@ -175,6 +175,8 @@ where, not a tutorial.
 | `lin.hpp` | `lin::node`, `lin::schedule`, `lin::header`, `lin::checksum` | The LIN bus of vehicles, for the commander and the responders; no I/O |
 | `doip.hpp` | `doip::tester`, `doip::entity`, `doip::vehicle`, `doip::read` | Vehicle diagnostics over Ethernet (ISO 13400-2), which carries `uds.hpp`; no I/O |
 | `base32.hpp` | `base32_encode`, `base32_decode` | Base32 (RFC 4648), also as people type it |
+| `xz.hpp` | `xz_decompress`, `lzma_decompress`, `xz_uncompressed_size` | Decompresses .xz and .lzma |
+| `brotli.hpp` | `brotli_decompress` | Decompresses Brotli |
 | `tar.hpp` | `tar_reader`, `tar_writer`, `read_tar_header` | Tar archives, without allocating |
 | `cpio.hpp` | `cpio_reader`, `cpio_writer` | Cpio archives, as of Linux's initramfs, without allocating |
 | `zip.hpp` | `zip_reader`, `zip_writer` | ZIP archives, without allocating |

@@ -5,6 +5,8 @@
 | `inflate.hpp` | DEFLATE decompression (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952) containers |
 | `deflate.hpp` | DEFLATE compression into the same containers |
 | `lz4.hpp` | LZ4 block compression and decompression, LZ4 frame and legacy formats |
+| `xz.hpp` | Decompression of .xz and .lzma files |
+| `brotli.hpp` | Decompression of Brotli (RFC 7932) |
 | `heatshrink.hpp` | The format of the heatshrink library, for devices with little memory |
 | `adler32.hpp` | Adler-32, the zlib checksum |
 | `xxhash.hpp` | `xxh32`, the LZ4 frame checksum (and `xxh64`) |
@@ -67,6 +69,24 @@ auto size = reloco::gzip_compress(data, buffer, work, reloco::deflate_level::bal
   11 KiB, and compresses less.
 
 The tests and a fuzzer read everything back with `inflate.hpp` and with zlib.
+
+## XZ and Brotli
+
+```cpp
+static reloco::lzma_workspace work;                     // about 28 KiB
+auto r = reloco::xz_decompress(file, buffer, work);     // xz_uncompressed_size(file) says how much buffer it needs
+
+static reloco::array<std::uint16_t, 32 * 1024> room;    // for the codes
+auto b = reloco::brotli_decompress(body, buffer, room); // the format does not say how large it gets
+```
+
+- Both only decompress, and the whole output must fit in the buffer.
+- `xz_decompress` checks CRC-32, CRC-64 and SHA-256, and knows the filters for machine code. `lzma_decompress` reads the
+  old format, without a checksum.
+- Brotli brings 120 KiB of words along, which every decoder has to know. It has no checksum.
+
+The tests compare them with `xz` and `brotli` for every level, filter and window, and a fuzzer with liblzma and
+libbrotli.
 
 ## LZ4
 
