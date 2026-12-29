@@ -164,6 +164,7 @@ where, not a tutorial.
 | `semver.hpp` | `semantic_version`, `version_requirement` | Semantic versions: which one is newer, and requirements such as `^1.4` or `>=1.2, <2`, as in Cargo |
 | `csv.hpp` | `csv_reader`, `csv_row`, `csv_field` | Tables as text (RFC 4180), read in place |
 | `ini.hpp` | `ini_reader`, `ini_find` | Settings as `key = value` in `[sections]`, read in place |
+| `net/ip_network.hpp` | `net::ipv4_network`, `net::ipv6_network`, `is_private`, `is_link_local`, `is_loopback`, `is_multicast` | Networks such as `10.1.0.0/16`: what is in them, masks, splitting; for many at once, `prefix_table.hpp` |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
 | `value_ptr.hpp` | `value_ptr<T>` | Nullable, non-owning pointer that rejects binding to prvalue temporaries |

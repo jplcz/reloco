@@ -202,6 +202,7 @@
 #include <reloco/mutex.hpp>
 #include <reloco/net/address.hpp>
 #include <reloco/net/dns.hpp>
+#include <reloco/net/ip_network.hpp>
 #include <reloco/net/mdns.hpp>
 #include <reloco/net/socket.hpp>
 #include <reloco/obfuscated_string.hpp>

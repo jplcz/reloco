@@ -6,6 +6,7 @@
 
 - `semver.hpp`: semantic versions, which one is newer, and requirements such as `^1.4`.
 - `csv.hpp` and `ini.hpp`: read tables and settings from text, without allocating.
+- `net/ip_network.hpp`: networks such as `10.1.0.0/16`, and what kind of address one is.
 
 ## v0.13.0
 
