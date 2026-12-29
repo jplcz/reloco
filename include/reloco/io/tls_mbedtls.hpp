@@ -59,6 +59,8 @@
 namespace reloco::io {
 
 class mbedtls_tls;
+class mbedtls_dtls;
+class mbedtls_dtls_session;
 
 /** @brief One side of a connection, for a `tls_stream`. Made by an `mbedtls_tls`. */
 class RELOCO_OWNER mbedtls_session {
@@ -147,6 +149,7 @@ public:
 
 private:
   friend class mbedtls_tls;
+  friend class mbedtls_dtls_session;
   /** @brief At an address of its own, which the library may keep. */
   struct context {
     context() noexcept {
@@ -356,6 +359,7 @@ public:
   }
 
 private:
+  friend class mbedtls_dtls;
   /** @brief At an address of its own: its parts point to each other. */
   struct state {
     explicit state(allocator_ref a RELOCO_LIFETIMEBOUND) noexcept : alloc(a), names(a) {
@@ -411,7 +415,8 @@ private:
 
   explicit mbedtls_tls(unique_ptr<state> s) noexcept : state_(std::move(s)) {}
 
-  [[nodiscard]] static result<mbedtls_tls> make(bool server, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
+  [[nodiscard]] static result<mbedtls_tls> make(bool server, allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                bool datagrams = false) noexcept {
     auto s = unique_ptr<state>::try_allocate(alloc, alloc);
     if (!s) {
       return reloco::unexpected(s.error());
@@ -421,16 +426,17 @@ private:
       ::mbedtls_ssl_config *const c = &(*s)->config;
       if (!(*s)->begin() ||
           ::mbedtls_ssl_config_defaults(c, server ? MBEDTLS_SSL_IS_SERVER : MBEDTLS_SSL_IS_CLIENT,
-                                        MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
+                                        datagrams ? MBEDTLS_SSL_TRANSPORT_DATAGRAM : MBEDTLS_SSL_TRANSPORT_STREAM,
+                                        MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
         return reloco::unexpected(error::allocation_failed);
       }
 #if MBEDTLS_VERSION_NUMBER < 0x04000000
       ::mbedtls_ssl_conf_rng(c, &random_bytes, s->get());
 #endif
       ::mbedtls_ssl_conf_min_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_2);
-#if !RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA
-      ::mbedtls_ssl_conf_max_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_2);
-#endif
+      if (datagrams || !RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA) {
+        ::mbedtls_ssl_conf_max_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_2);
+      }
       ::mbedtls_ssl_conf_authmode(c, server ? MBEDTLS_SSL_VERIFY_NONE : MBEDTLS_SSL_VERIFY_REQUIRED);
     }
     return mbedtls_tls(std::move(*s));

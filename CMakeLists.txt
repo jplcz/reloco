@@ -840,7 +840,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         foreach(variant ${variants})
             string(REPLACE "_direct" "" standard ${variant})
             set(target jplcz_reloco_io_tls_cxx${variant}_tests)
-            add_executable(${target} tests/test_io_tls.cpp)
+            add_executable(${target} tests/test_io_tls.cpp tests/test_io_dtls.cpp)
             target_link_libraries(${target} PRIVATE jplcz_reloco GTest::gtest_main)
             set_target_properties(${target} PROPERTIES
                 CXX_STANDARD ${standard} CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

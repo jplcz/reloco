@@ -183,6 +183,7 @@ where, not a tutorial.
 | `net/proxy.hpp` | `net::socks5_handshake`, `net::http_tunnel_handshake` | Asks a proxy for a connection, on any connection |
 | `io/proxy.hpp` | `io::proxy_dialer` | `http_client` through a SOCKS5 or HTTP proxy |
 | `noise.hpp` | `noise_handshake`, `noise_session`, `noise_options` | Encrypted connections between two that know each other's keys (Noise: `XX`, `IK`, `NK`, …), by a crypto library of your choice |
+| `io/dtls.hpp`, `io/dtls_openssl.hpp`, `io/dtls_mbedtls.hpp` | `io::dtls_socket`, `io::openssl_dtls`, `io::mbedtls_dtls`, `io::dtls_options` | Encrypted datagrams with one or many others (DTLS 1.2), by certificates or shared keys; also for CoAP |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
 | `value_ptr.hpp` | `value_ptr<T>` | Nullable, non-owning pointer that rejects binding to prvalue temporaries |

@@ -51,6 +51,8 @@
 namespace reloco::io {
 
 class openssl_tls;
+class openssl_dtls;
+class openssl_dtls_session;
 
 namespace detail {
 
@@ -217,6 +219,7 @@ public:
 
 private:
   friend class openssl_tls;
+  friend class openssl_dtls_session;
   explicit openssl_session(::SSL *ssl RELOCO_LIFETIMEBOUND) noexcept : ssl_(ssl) {}
 
   [[nodiscard]] static int clamp(std::size_t n) noexcept {
@@ -308,8 +311,8 @@ public:
         if (cert == nullptr) {
           break;
         }
-        (void)X509_check_purpose(cert, -1,
-                                 0); // a macro in wolfSSL; // reads the extensions here, not in the first handshakes
+        // A macro in wolfSSL. Reads the extensions here, not in the first handshakes.
+        (void)X509_check_purpose(cert, -1, 0);
         const int added = ::X509_STORE_add_cert(::SSL_CTX_get_cert_store(native()), cert);
         ::X509_free(cert);
         if (added != 1) {
@@ -431,6 +434,7 @@ public:
   [[nodiscard]] ::SSL_CTX *native() const noexcept RELOCO_LIFETIMEBOUND { return state_->context; }
 
 private:
+  friend class openssl_dtls;
   /** @brief At an address of its own, which OpenSSL keeps. */
   struct state {
     explicit state(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : protocols(alloc) {}
@@ -462,18 +466,20 @@ private:
 
   explicit openssl_tls(unique_ptr<state> s) noexcept : state_(std::move(s)) {}
 
-  [[nodiscard]] static result<openssl_tls> make(bool server, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
+  [[nodiscard]] static result<openssl_tls> make(bool server, allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                bool datagrams = false) noexcept {
     auto s = unique_ptr<state>::try_allocate(alloc, alloc);
     if (!s) {
       return reloco::unexpected(s.error());
     }
     RELOCO_UNSAFE("the context is new, and owned by the state at once") {
       ::ERR_clear_error();
-      ::SSL_CTX *const c = ::SSL_CTX_new(server ? ::TLS_server_method() : ::TLS_client_method());
+      ::SSL_CTX *const c = ::SSL_CTX_new(datagrams ? (server ? ::DTLS_server_method() : ::DTLS_client_method())
+                                                   : (server ? ::TLS_server_method() : ::TLS_client_method()));
       (*s)->context = c;
       (*s)->server = server;
       static constexpr unsigned char id[] = {'r', 'e', 'l', 'o', 'c', 'o'};
-      if (c == nullptr || SSL_CTX_set_min_proto_version(c, TLS1_2_VERSION) != 1 ||
+      if (c == nullptr || SSL_CTX_set_min_proto_version(c, datagrams ? DTLS1_2_VERSION : TLS1_2_VERSION) != 1 ||
           ::SSL_CTX_set_session_id_context(c, id, sizeof id) != 1) {
         ::ERR_clear_error();
         return reloco::unexpected(error::allocation_failed);

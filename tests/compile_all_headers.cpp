@@ -138,6 +138,7 @@
 #include <reloco/io/detail/fd_claims.hpp>
 #include <reloco/io/detail/fd_table.hpp>
 #include <reloco/io/dns.hpp>
+#include <reloco/io/dtls.hpp>
 #include <reloco/io/epoll_platform.hpp>
 #include <reloco/io/events.hpp>
 #include <reloco/io/fd_ops.hpp>

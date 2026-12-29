@@ -33,7 +33,9 @@
  * - Every exchange has to have its own socket, or run after the other: what comes for another one is dropped.
  * - The server keeps its last answers, to give them again to whoever asks twice because one was lost; so a `post` is
  *   done once, unless `Recent` other requests come in between. It works on one request at a time.
- * - Not here: DTLS, multicast, and sending on its own whenever something changes (observe). Large things go in blocks
+ * - Encrypted, with the `dtls_socket` of `dtls.hpp` in place of the UDP socket; then `coap_call::from` with its
+ *   `identity` tells who asks. A connection that fails ends the exchange at once, with its error.
+ * - Not here: multicast, and sending on its own whenever something changes (observe). Large things go in blocks
  *   that the program asks for: `coap::block_option`.
  *
  * Empty unless `RELOCO_IO_HAS_SOCKETS`.
@@ -74,8 +76,24 @@ struct coap_options {
   duration answer{duration::from_secs(60)};     ///< After an acknowledgement, or for a request that is not confirmable.
 };
 
-/** @brief One request and its answer at a time; see the file comment. */
-template <typename Reactor> class coap_exchange {
+namespace detail {
+/** @brief How datagrams go through @p Socket. */
+template <typename Reactor, typename Socket> struct datagram_operations {
+  using send = typename Socket::send_operation;
+  using receive = typename Socket::receive_operation;
+  static constexpr bool connected = true; // what cannot be sent now cannot be sent later
+};
+template <typename Reactor> struct datagram_operations<Reactor, reloco::net::udp_socket> {
+  using send = send_to_operation<Reactor>;
+  using receive = receive_from_operation<Reactor>;
+  static constexpr bool connected = false;
+};
+} // namespace detail
+
+/** @brief One request and its answer at a time; see the file comment. @p Socket is a UDP socket or a `dtls_socket`. */
+template <typename Reactor, typename Socket = reloco::net::udp_socket> class coap_exchange {
+  using operations = detail::datagram_operations<Reactor, Socket>;
+
 public:
   using value_type = coap::message;
   using cancel_signal = typename Reactor::cancel_signal;
@@ -107,8 +125,8 @@ public:
    * `busy()`. Ends with `operation_canceled` when @p cancel is emitted.
    */
   template <typename Handler>
-  void start(const reloco::net::udp_socket &socket RELOCO_LIFETIME_CAPTURE_BY_THIS,
-             const reloco::net::socket_address &server, span<const std::byte> request RELOCO_LIFETIME_CAPTURE_BY_THIS,
+  void start(const Socket &socket RELOCO_LIFETIME_CAPTURE_BY_THIS, const reloco::net::socket_address &server,
+             span<const std::byte> request RELOCO_LIFETIME_CAPTURE_BY_THIS,
              span<std::byte> buffer RELOCO_LIFETIME_CAPTURE_BY_THIS,
              Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
              optional<const cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
@@ -128,7 +146,7 @@ private:
   using self_pointer = detail::pinned_self<coap_exchange>;
 
   template <typename Handler>
-  void begin(const reloco::net::udp_socket &socket, const reloco::net::socket_address &server,
+  void begin(const Socket &socket, const reloco::net::socket_address &server,
              span<const std::byte> request RELOCO_LIFETIME_CAPTURE_BY_THIS,
              span<std::byte> buffer RELOCO_LIFETIME_CAPTURE_BY_THIS, Handler &&handler,
              value_ptr<const cancel_signal> cancel) noexcept {
@@ -216,7 +234,7 @@ private:
   }
   void sent(const result<std::size_t> &n) noexcept {
     sending_ = false;
-    if (!n && left_ == 0 && !ending_) {
+    if (!n && !ending_ && (left_ == 0 || operations::connected)) {
       end(reloco::unexpected(n.error())); // or else it may work the next time
     }
     settle();
@@ -308,7 +326,7 @@ private:
 
   value_ptr<const Reactor> reactor_;
   coap_options options_;
-  value_ptr<const reloco::net::udp_socket> socket_{};
+  value_ptr<const Socket> socket_{};
   reloco::net::socket_address server_{reloco::net::ipv4_address::any(), 0};
   span<const std::byte> request_{};
   span<std::byte> buffer_{};
@@ -331,8 +349,8 @@ private:
   std::atomic<bool> busy_{false};
   typename Reactor::strand strand_; // destroyed after everything that runs on it
   cancel_signal stop_;              // ends the two operations
-  send_to_operation<Reactor> send_;
-  receive_from_operation<Reactor> receive_;
+  typename operations::send send_;
+  typename operations::receive receive_;
   typename Reactor::timer timer_{};
   typename Reactor::completion step_;
   typename Reactor::completion done_;
@@ -380,8 +398,12 @@ private:
 };
 
 /** @brief Answers requests; see the file comment. The object holds `Recent` + 1 messages of up to @p MaxMessage bytes,
- * which is a little more than what goes through any network in one piece. */
-template <typename Reactor, std::size_t Recent = 4, std::size_t MaxMessage = 1152> class coap_server {
+ * which is a little more than what goes through any network in one piece. @p Socket is a UDP socket or a `dtls_socket`.
+ */
+template <typename Reactor, std::size_t Recent = 4, std::size_t MaxMessage = 1152,
+          typename Socket = reloco::net::udp_socket>
+class coap_server {
+  using operations = detail::datagram_operations<Reactor, Socket>;
   static_assert(Recent > 0 && MaxMessage >= 32, "coap_server: too small");
 
 public:
@@ -417,7 +439,7 @@ public:
    * @p on_request does not answer gets `internal_server_error`.
    */
   template <typename OnRequest, typename Handler>
-  void start(const reloco::net::udp_socket &socket RELOCO_LIFETIME_CAPTURE_BY_THIS,
+  void start(const Socket &socket RELOCO_LIFETIME_CAPTURE_BY_THIS,
              OnRequest &&on_request RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
              Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
              optional<const cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
@@ -446,7 +468,7 @@ private:
   };
 
   template <typename OnRequest, typename Handler>
-  void begin(const reloco::net::udp_socket &socket, OnRequest &&on_request, Handler &&handler,
+  void begin(const Socket &socket, OnRequest &&on_request, Handler &&handler,
              value_ptr<const cancel_signal> cancel) noexcept {
     static_assert(std::is_nothrow_invocable_v<OnRequest &, coap_call &>,
                   "io: the function for requests must be callable noexcept with coap_call &");
@@ -610,7 +632,7 @@ private:
   }
 
   value_ptr<const Reactor> reactor_;
-  value_ptr<const reloco::net::udp_socket> socket_{};
+  value_ptr<const Socket> socket_{};
   callback_type on_request_{};
   handler_type handler_{};
   result<void> outcome_{};
@@ -626,8 +648,8 @@ private:
   std::atomic<bool> busy_{false};
   typename Reactor::strand strand_; // destroyed after everything that runs on it
   cancel_signal stop_;
-  send_to_operation<Reactor> send_;
-  receive_from_operation<Reactor> receive_;
+  typename operations::send send_;
+  typename operations::receive receive_;
   typename Reactor::completion step_;
   typename Reactor::completion quit_;
   typename Reactor::completion done_;
@@ -638,20 +660,22 @@ private:
 } // namespace reloco::io
 
 namespace reloco {
-template <typename Platform>
+template <typename Platform, typename Socket>
 struct RELOCO_UNSAFE("under a multi-threaded reactor the callbacks run one at a time, on the exchange's strand, which "
                      "begun_ and done_ order with its owner; the handler is Send (start requires it), and the reactor "
                      "and the socket are Sync and outlive it")
-    is_send<io::coap_exchange<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
-template <typename Platform>
+    is_send<io::coap_exchange<io::basic_reactor<Platform, io::multi_threaded>, Socket>> : std::true_type {};
+template <typename Platform, typename Socket>
 struct RELOCO_UNSAFE("shared access only reads busy(), an atomic")
-    is_sync<io::coap_exchange<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
-template <typename Platform, std::size_t Recent, std::size_t MaxMessage>
+    is_sync<io::coap_exchange<io::basic_reactor<Platform, io::multi_threaded>, Socket>> : std::true_type {};
+template <typename Platform, std::size_t Recent, std::size_t MaxMessage, typename Socket>
 struct RELOCO_UNSAFE("as for coap_exchange")
-    is_send<io::coap_server<io::basic_reactor<Platform, io::multi_threaded>, Recent, MaxMessage>> : std::true_type {};
-template <typename Platform, std::size_t Recent, std::size_t MaxMessage>
+    is_send<io::coap_server<io::basic_reactor<Platform, io::multi_threaded>, Recent, MaxMessage, Socket>>
+    : std::true_type {};
+template <typename Platform, std::size_t Recent, std::size_t MaxMessage, typename Socket>
 struct RELOCO_UNSAFE("shared access only reads busy(), an atomic")
-    is_sync<io::coap_server<io::basic_reactor<Platform, io::multi_threaded>, Recent, MaxMessage>> : std::true_type {};
+    is_sync<io::coap_server<io::basic_reactor<Platform, io::multi_threaded>, Recent, MaxMessage, Socket>>
+    : std::true_type {};
 } // namespace reloco
 
 #if RELOCO_HAS_COROUTINES
@@ -659,13 +683,13 @@ struct RELOCO_UNSAFE("shared access only reads busy(), an atomic")
 namespace reloco::io {
 
 namespace detail {
-template <typename Reactor> struct RELOCO_POINTER start_coap {
-  const reloco::net::udp_socket &socket;
+template <typename Reactor, typename Socket> struct RELOCO_POINTER start_coap {
+  const Socket &socket;
   reloco::net::socket_address server;
   span<const std::byte> request;
   span<std::byte> buffer;
   template <typename Handler>
-  void operator()(coap_exchange<Reactor> &op, Handler handler,
+  void operator()(coap_exchange<Reactor, Socket> &op, Handler handler,
                   value_ptr<const typename Reactor::cancel_signal> cancel) noexcept {
     if (cancel) {
       RELOCO_UNSAFE("cancel is not null, and is the signal of coap_request, which outlives the operation") {
@@ -680,9 +704,9 @@ template <typename Reactor> struct RELOCO_POINTER start_coap {
 
 /** @brief `co_await`: sends @p request and yields the `coap::message` that answers it, whose views are into @p buffer
  * (see `coap_exchange::start`). Ends with `operation_canceled` when @p cancel is emitted. */
-template <typename Reactor>
-detail::operation_awaiter<Reactor, coap_exchange<Reactor>, detail::start_coap<Reactor>>
-coap_request(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::net::udp_socket &socket RELOCO_LIFETIMEBOUND,
+template <typename Reactor, typename Socket>
+detail::operation_awaiter<Reactor, coap_exchange<Reactor, Socket>, detail::start_coap<Reactor, Socket>>
+coap_request(const Reactor &r RELOCO_LIFETIMEBOUND, const Socket &socket RELOCO_LIFETIMEBOUND,
              const reloco::net::socket_address &server, span<const std::byte> request RELOCO_LIFETIMEBOUND,
              span<std::byte> buffer RELOCO_LIFETIMEBOUND,
              optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt,

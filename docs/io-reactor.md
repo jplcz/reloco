@@ -757,7 +757,8 @@ server.start(socket, [&](io::coap_call &c) noexcept {
 }, on_end, shutdown);
 ```
 
-The server gives its last answers again to whoever asks twice, so a request is done once. There is no DTLS.
+The server gives its last answers again to whoever asks twice, so a request is done once. Both also work with a `dtls_socket`
+(below) in place of the UDP socket.
 
 `<reloco/io/modbus.hpp>` works on any stream, with `modbus::tcp` or, for a serial line, `modbus::rtu`:
 
@@ -944,6 +945,30 @@ const io::tls_dialer dialer(proxy, *tls);
 - Each stream has two buffers of 17 KiB, or what `tls_stream_options` says.
 - For other protocols, make a `tls_stream` yourself. The handshake comes with the first read or write, or on its own with
   `async_handshake`.
+
+### DTLS
+
+`<reloco/io/dtls.hpp>` has `dtls_socket`, which encrypts the datagrams of a UDP socket (DTLS 1.2), with a certificate or
+with a key that both sides know. The library is again your choice: `io/dtls_openssl.hpp` for OpenSSL 1.1.1 or later, or
+`io/dtls_mbedtls.hpp` for Mbed TLS 3.6 or later, with or without PSA.
+
+```cpp
+auto tls = io::mbedtls_dtls::client_with_key("device-7", key);                  // or client(ca_pem)
+const io::dtls_socket<io::reactor, io::mbedtls_dtls> s(r, udp);
+if (!s.open() || !s.connect(server, *tls->client_session())) return;            // or client_session("example.org")
+auto m = co_await io::coap_request(r, s, server, request, buffer);              // or async_send_to, async_receive_from
+
+auto known = io::mbedtls_dtls::server_with_keys();                              // or server(chain_pem, key_pem)
+known->add_key("device-7", key);
+hub.serve(*known);                                                              // a dtls_socket for many clients
+io::coap_server<io::reactor, 4, 1152, decltype(hub)> answers(r);                // hub.identity(call.from()): "device-7"
+```
+
+- Nothing is read, answered or sent again unless some operation waits, so a server should always be receiving.
+- A failed connection ends sends with `security_violation` for a certificate that is not to be trusted, `timed_out`, or
+  `protocol_error`. For a wrong key it can be either of the last two, as some libraries only drop what they cannot read.
+- A server sends no more than it gets until a client has shown that it receives what goes to its address.
+- `dtls_options` sets how many peers there may be, the largest datagram, and the time limits.
 
 ### Tracing
 
