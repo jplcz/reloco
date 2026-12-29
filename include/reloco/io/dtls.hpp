@@ -250,6 +250,16 @@ namespace detail {
   return out;
 }
 
+/** @brief Whether @p d can be the first answer to a new connection: the first message of a handshake, or an alert. What
+ * else comes before that was for an earlier connection from the same address, and libraries may keep it for later. */
+[[nodiscard]] inline bool can_be_first_answer(span<const std::byte> d) noexcept {
+  if (d.size() < 13 || d[3] != std::byte{0} || d[4] != std::byte{0}) { // encrypted (not epoch 0)
+    return false;
+  }
+  return d[0] == std::byte{21} ||
+         (d[0] == std::byte{22} && d.size() >= 25 && d[17] == std::byte{0} && d[18] == std::byte{0});
+}
+
 /** @brief The keys that a server or client knows, by the names of who has them. */
 class RELOCO_OWNER dtls_keys {
 public:
@@ -506,6 +516,7 @@ private:
     RELOCO_UNSAFE("changed only under the core's lock") mutable array<std::byte, 32> hello {}; // see hello_of()
     RELOCO_UNSAFE("changed only under the core's lock") mutable bool ready { false };          // the handshake is done
     RELOCO_UNSAFE("changed only under the core's lock") mutable bool gone { false };
+    RELOCO_UNSAFE("changed only under the core's lock") mutable bool answered { false }; // only if outgoing
     // Somebody may have begun anew from there, and would take what this sends again for an answer. It may also be a
     // forgery: this goes on as soon as its own client is heard of.
     RELOCO_UNSAFE("changed only under the core's lock") mutable bool quiet { false };
@@ -654,6 +665,10 @@ private:
       if (hello && (p->outgoing || p->hello != *hello)) {
         continue; // the other side begins anew
       }
+      if (p->outgoing && !p->answered && !can_be_first_answer(bytes)) {
+        continue; // the other side does not know yet that we begin anew
+      }
+      p->answered = true;
       known = true;
       if (!hello || !p->ready) {
         feed(*p, bytes, now);

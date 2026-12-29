@@ -71,8 +71,10 @@ namespace reloco::windows {
     return error::timed_out;
   case ERROR_NETNAME_DELETED: // what a completion port reports for a reset connection
   case WSAECONNRESET:
+  case WSAENETRESET:
     return error::connection_reset;
   case ERROR_CONNECTION_REFUSED:
+  case ERROR_PORT_UNREACHABLE: // of a datagram that was sent before
   case WSAECONNREFUSED:
     return error::connection_refused;
   case ERROR_CONNECTION_ABORTED:

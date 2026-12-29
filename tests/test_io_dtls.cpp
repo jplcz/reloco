@@ -399,6 +399,40 @@ TYPED_TEST(IoDtls, GivesUpAndBeginsAnew) {
   EXPECT_GE(good, 6); // on a slow machine, an old message may be on its way already
 }
 
+// The server had an answer to an earlier beginning on its way, which gets here before the one to this.
+TYPED_TEST(IoDtls, OldAnswers) {
+  const auto theirs = udp();
+  const auto ours = udp();
+  const auto server_tls = TestFixture::server_with_keys();
+  const auto right = TestFixture::client_with_key();
+  const typename TestFixture::server_socket server(this->r, theirs);
+  ASSERT_TRUE(server.open());
+  server.serve(server_tls);
+  const inbox in(this->r, server);
+  // A ServerHello as the second message (the first asks for the cookie), with the random part of another connection.
+  std::string hello("\x16\xFE\xFD\0\0\0\0\0\0\0\x01\0\x32"
+                    "\x02\0\0\x26\0\x01\0\0\0\0\0\x26\xFE\xFD",
+                    27);
+  hello.append(32, 'r');
+  hello.append("\0\xC0\x37\0", 4);
+  // And its end, which is encrypted.
+  std::string finished("\x16\xFE\xFD\0\x01\0\0\0\0\0\0\0\x20", 13);
+  finished.append(32, 'f');
+  for (const std::string &old : {hello, finished}) {
+    const test_cell<int> sent{0};
+    io::send_to_operation<reactor> op(this->r);
+    io::async_send_to(op, theirs, bytes(old), address(ours), [&sent](result<std::size_t> n) noexcept {
+      EXPECT_TRUE(n);
+      ++*sent;
+    });
+    this->until([&sent]() { return *sent != 0; });
+  }
+  const typename TestFixture::client_socket client(this->r, ours);
+  ASSERT_TRUE(client.open());
+  ASSERT_TRUE(client.connect(address(theirs), take(right.client_session())));
+  EXPECT_EQ(this->pass(client, address(theirs), "it is me", in).text, "it is me");
+}
+
 TYPED_TEST(IoDtls, BeginsAnew) {
   const auto theirs = udp();
   const auto ours = udp();
