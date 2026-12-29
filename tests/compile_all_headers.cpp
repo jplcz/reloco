@@ -331,6 +331,7 @@
 #include <reloco/convert.hpp>
 #include <reloco/cose.hpp>
 #include <reloco/cow.hpp>
+#include <reloco/csv.hpp>
 #include <reloco/cwt.hpp>
 #include <reloco/deferred_allocator.hpp>
 #include <reloco/error_context.hpp>
@@ -345,6 +346,7 @@
 #include <reloco/hash.hpp>
 #include <reloco/http.hpp>
 #include <reloco/http_router.hpp>
+#include <reloco/ini.hpp>
 #include <reloco/inline_vec_deque.hpp>
 #include <reloco/intrusive_ptr.hpp>
 #include <reloco/intrusive_rbtree.hpp>

@@ -5,6 +5,7 @@
 ### Added
 
 - `semver.hpp`: semantic versions, which one is newer, and requirements such as `^1.4`.
+- `csv.hpp` and `ini.hpp`: read tables and settings from text, without allocating.
 
 ## v0.13.0
 
