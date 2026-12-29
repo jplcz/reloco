@@ -5,6 +5,7 @@
 
 - `shamir.hpp`: splits a secret into parts, any few of which give it back (Shamir's secret sharing).
 
+- `qr_code.hpp`: makes QR codes for displays and labels, without allocating.
 
 ## v0.14.0
 

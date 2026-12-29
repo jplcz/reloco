@@ -210,6 +210,7 @@ where, not a tutorial.
 | `serial_settings.hpp`, `posix/serial_port.hpp`, `windows/serial_port.hpp` | `serial_settings`, `posix::serial_port`, `windows::serial_port` | Serial ports: speed, format, control lines (on a reactor: `io/serial_port.hpp`) |
 | `galois.hpp` | `gf256<Poly, Generator, Mode>`, `gf_mode` | Arithmetic in GF(2^8), with tables or without |
 | `reed_solomon.hpp` | `reed_solomon<Parity, Field, FirstRoot>` | Corrects damaged bytes, twice as many if it is known where they are |
+| `qr_code.hpp` | `qr_code<MaxVersion>`, `qr_protection` | Makes QR codes, without allocating |
 | `erasure_code.hpp` | `erasure_encode`, `erasure_update`, `erasure_rebuild`, `erasure_workspace` | Blocks that are lost come back from the others, as in RAID |
 | `secded.hpp` | `secded_encode`, `secded_decode`, `secded_state` | One wrong bit of a word is corrected and two are noticed, as in ECC memory |
 | `bch.hpp` | `bch<M, T>` | Corrects up to `T` wrong bits, as for NAND flash |
