@@ -17,6 +17,7 @@
 - `jwt.hpp` and `jwk.hpp`: JSON Web Tokens, and the keys that identity providers publish.
 - `http_multipart.hpp`, `http_cookies.hpp` and `http_auth.hpp`: uploads, cookies, and Basic and Digest logins.
 - `net/proxy.hpp` and `io/proxy.hpp`: connections, and `http_client`, through SOCKS5 and HTTP proxies.
+- `noise.hpp`: the Noise protocol, encrypted connections by known keys and without certificates.
 
 ## v0.13.0
 

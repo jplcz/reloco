@@ -49,6 +49,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_flash_files` | `flash_files.hpp` | After a loss of power at any step the files are those of a model, but that the last operation may or may not have happened; removing a file always works |
 | `fuzz_heatshrink` | `heatshrink.hpp` | What was compressed comes back; anything can be unpacked without harm, the same in any pieces |
 | `fuzz_patterns` | `glob.hpp`, `regex.hpp` | A glob matches what a plain table says; any expression compiles or is refused, and `find`, `contains` and `matches` agree |
+| `fuzz_noise` | `noise.hpp` | Two that are left alone agree; a changed, cut or replaced message is refused, at the latest one message later |
 | `fuzz_http_parts` | `http_multipart.hpp`, `http_cookies.hpp`, `http_auth.hpp`, `net/proxy.hpp` | Forms and proxies read the same whole and in pieces; written cookies read the same; an answer to any login challenge is right |
 | `fuzz_jwt` | `jwt.hpp`, `jwk.hpp` | Claims written again read the same; a token is taken with its key and with no other |
 | `fuzz_vehicle` | `lin.hpp`, `doip.hpp` | Responses that a LIN node takes have the right checksum; what either end of a DoIP connection sends is one message |

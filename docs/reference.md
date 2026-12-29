@@ -182,6 +182,7 @@ where, not a tutorial.
 | `http_auth.hpp` | `http::write_basic`, `http::parse_basic`, `http::digest_challenge`, `http::digest_answer`, `http::digest_nonce` | Logging in with a name and password: Basic and Digest, for servers and clients |
 | `net/proxy.hpp` | `net::socks5_handshake`, `net::http_tunnel_handshake` | Asks a proxy for a connection, on any connection |
 | `io/proxy.hpp` | `io::proxy_dialer` | `http_client` through a SOCKS5 or HTTP proxy |
+| `noise.hpp` | `noise_handshake`, `noise_session`, `noise_options` | Encrypted connections between two that know each other's keys (Noise: `XX`, `IK`, `NK`, …), by a crypto library of your choice |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
 | `value_ptr.hpp` | `value_ptr<T>` | Nullable, non-owning pointer that rejects binding to prvalue temporaries |

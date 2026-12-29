@@ -367,6 +367,7 @@
 #include <reloco/lock_tags.hpp>
 #include <reloco/mem.hpp>
 #include <reloco/nmea.hpp>
+#include <reloco/noise.hpp>
 #include <reloco/non_zero.hpp>
 #include <reloco/one_time_password.hpp>
 #include <reloco/ordering.hpp>
