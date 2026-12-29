@@ -356,10 +356,47 @@ TYPED_TEST(IoDtls, WrongKeys) {
   EXPECT_TRUE(e == error::timed_out || e == error::protocol_error) << static_cast<int>(e);
   EXPECT_EQ(text(server.identity(address(ours))), "");
   // The server may still be busy with that one: a new beginning from the same address has to work at once.
+  // Only what is on its way already may spoil that, once.
   ASSERT_TRUE(client.connect(address(theirs), take(right.client_session())));
-  EXPECT_EQ(this->pass(client, address(theirs), "me again", in).text, "me again");
+  if (this->send(client, address(theirs), "me again") != error{}) {
+    ASSERT_TRUE(client.connect(address(theirs), take(right.client_session())));
+    EXPECT_EQ(this->send(client, address(theirs), "me again"), error{});
+  }
+  this->until([&]() { return in.size() != 0; });
+  EXPECT_EQ(in.last().text, "me again");
   EXPECT_EQ(in.size(), 1U);
   EXPECT_EQ(server.size(), 1U);
+}
+
+// What the server would send again to who gave up is no answer to who comes next from the same address.
+TYPED_TEST(IoDtls, GivesUpAndBeginsAnew) {
+  const auto theirs = udp();
+  const auto ours = udp();
+  const auto server_tls = TestFixture::server_with_keys();
+  const auto mistaken = TestFixture::client_with_key("device-7", other_key);
+  const auto right = TestFixture::client_with_key();
+  const typename TestFixture::server_socket server(this->r, theirs);
+  ASSERT_TRUE(server.open());
+  server.serve(server_tls);
+  const inbox in(this->r, server);
+  int good = 0;
+  for (int i = 0; i < 10; ++i) {
+    io::dtls_options options;
+    options.handshake = duration::from_millis(static_cast<std::uint64_t>(8 + i)); // it would send again after 20
+    {
+      const typename TestFixture::client_socket client(this->r, ours);
+      ASSERT_TRUE(client.open(options));
+      ASSERT_TRUE(client.connect(address(theirs), take(mistaken.client_session())));
+      EXPECT_NE(this->send(client, address(theirs), "x"), error{});
+    }
+    options.handshake = duration::from_millis(1000);
+    const typename TestFixture::client_socket client(this->r, ours);
+    ASSERT_TRUE(client.open(options));
+    ASSERT_TRUE(client.connect(address(theirs), take(right.client_session())));
+    good += this->send(client, address(theirs), "me again") == error{} ? 1 : 0;
+    server.disconnect(address(ours));
+  }
+  EXPECT_GE(good, 6); // on a slow machine, an old message may be on its way already
 }
 
 TYPED_TEST(IoDtls, BeginsAnew) {

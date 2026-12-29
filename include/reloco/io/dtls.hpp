@@ -506,6 +506,9 @@ private:
     RELOCO_UNSAFE("changed only under the core's lock") mutable array<std::byte, 32> hello {}; // see hello_of()
     RELOCO_UNSAFE("changed only under the core's lock") mutable bool ready { false };          // the handshake is done
     RELOCO_UNSAFE("changed only under the core's lock") mutable bool gone { false };
+    // Somebody may have begun anew from there, and would take what this sends again for an answer. It may also be a
+    // forgery: this goes on as soon as its own client is heard of.
+    RELOCO_UNSAFE("changed only under the core's lock") mutable bool quiet { false };
   };
 
   /** @brief They are changed one by one, through their own fields; only sweep(), evict() and add() change the list. */
@@ -628,6 +631,7 @@ private:
                                const array<std::byte, 32> &hello, instant now) const noexcept {
     for (const auto &p : peers()) {
       p->gone = p->gone || (p->address == from && !p->outgoing && !p->wire.confirmed_);
+      p->quiet = p->quiet || (p->address == from && !p->outgoing);
     }
     sweep();
     RELOCO_UNSAFE("serve()'s settings, which outlive this") {
@@ -662,6 +666,7 @@ private:
   }
   RELOCO_NOINLINE void feed(const peer &p, span<const std::byte> bytes, instant now) const noexcept {
     const bool confirmed = p.wire.confirmed_;
+    p.quiet = false;
     RELOCO_UNSAFE("the wire has the bytes only until the call is over") {
       p.wire.in_ = unsafe_unbound(bytes);
       advance(p, now);
@@ -683,7 +688,7 @@ private:
         continue;
       }
       const instant limit = p->begun + options_.handshake;
-      const auto again = p->session.due(now);
+      const auto again = p->quiet ? nullopt : p->session.due(now);
       const instant next = again && *again < limit ? *again : limit;
       out = !out || next < *out ? next : *out;
     }
@@ -747,7 +752,7 @@ private:
       out_.pop();
       output_.wake_all();
       for (const auto &p : peers()) {
-        if (p->wire.blocked_ && !p->failed && !out_.full()) {
+        if (p->wire.blocked_ && !p->failed && !p->quiet && !out_.full()) {
           p->wire.blocked_ = false;
           advance(*p, time());
         }
@@ -779,7 +784,7 @@ private:
         if (p->ready || p->failed) {
           continue;
         }
-        const auto again = p->session.due(now);
+        const auto again = p->quiet ? nullopt : p->session.due(now);
         if (now >= p->begun + options_.handshake) {
           fail(*p, error::timed_out);
         } else if (again && *again <= now) {
