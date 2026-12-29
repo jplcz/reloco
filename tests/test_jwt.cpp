@@ -50,6 +50,7 @@ constexpr string_view token_hs512 =
     R"(iJhbm4iLCJhdWQiOlsid2ViIiwiaHR0cHM6XC9cL2FwaS5leGFtcGxlLm9yZyJdLCJleHAiOjE3MDAwMDA2MDAuNzUsIm5iZiI6MTcwM)"
     R"(DAwMDAwMCwiaWF0IjoxNzAwMDAwMDAwLCJqdGkiOiI3Iiwicm9sZSI6eyJhZG1pbiI6W3RydWUsbnVsbF19fQ.FPeNHTXL-DbEAcjDiP)"
     R"(5tf4GtpdG2DQWEMB5EKl0xlRRYPw5buMKZYUNUqbDKGmoamNL6dfvp9sT_6SeKGgRxUA)";
+#if !defined(RELOCO_CRYPTO_COMMONCRYPTO)
 constexpr string_view token_es256 =
     R"(eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InAyIn0.eyJpc3MiOiJodHRwczpcL1wvaWQuZXhhbXBsZS5vcmciLCJzdWIi)"
     R"(OiJhbm4iLCJhdWQiOlsid2ViIiwiaHR0cHM6XC9cL2FwaS5leGFtcGxlLm9yZyJdLCJleHAiOjE3MDAwMDA2MDAuNzUsIm5iZiI6MTcw)"
@@ -106,6 +107,7 @@ constexpr string_view token_ps512 =
     R"(jEuznC13j8thPLLhGFtVU-eSmAs0AmboRWxEZ0gyXCq6e2Tkbe8ntG42Ou7lT15VM5nT0z80LlRr8VbDEpdkoc6zIbuBz9ldd_aAjd-a)"
     R"(VNDLlD0DzKPJJM4cwYfFjrRhgRkrNW21rSbISs0K-cE-FUMO5KWWlb18EqefVzNl5x9pAzWhzN8SNwTx0MYXVAyXwEnNEYkPIPI-8Fk_)"
     R"(z9kAP8Me3wCw)";
+#endif
 constexpr string_view key_set =
     R"({"keys":[{"kty":"oct","k":"AAAA","kid":"h"},{"kty":"RSA","use":"enc","kid":"r","n":"AQAB","e":"AQAB"},{")"
     R"(kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxs)"
@@ -117,9 +119,11 @@ constexpr string_view key_set =
     R"(Mwpw-YhNmgUf3tAypq0gFxUEr6XgRwPdiHLpH7SA8DI9zCyZzPMIEl-YuTapMV9HihZQfCQ8r0lSb5tXhs_LutvthfGPeRzBvhnSZNzZ)"
     R"(LTTr99UBSvwzA31LlZs7WOA66ZMTi8CLCgS53E_sCXj-pLoSI-Mypx9o8Pd6yq8mw6OYDW4KNFv6KsLaYu72pQUtuwGK-8bj-1cw","e)"
     R"(":"AQAB","x5c":["AAAA",{"a":[]}]}]})";
+#if !defined(RELOCO_CRYPTO_COMMONCRYPTO)
 constexpr string_view token_rfc8037 =
     R"(eyJhbGciOiJFZERTQSJ9.RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc.hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbh)"
     R"(ijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg)";
+#endif
 
 std::string str(string_view s) {
   std::string out;
