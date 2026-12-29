@@ -1,0 +1,80 @@
+»// SPDX-FileCopyrightText: 2026 Jaros≈Çaw Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+/** @file zstd.ipp
+ * @brief Out-of-line bodies for `zstd.hpp`. Included from there inside `namespace reloco`, guarded on
+ * `RELOCO_SHARED_PROVIDE_DEFINITIONS` (see `reloco/detail/compat.hpp`). Never included directly.
+ */
+
+namespace detail::zstd {
+
+inline constexpr std::uint32_t magic = 0xFD2FB528U;
+inline constexpr std::uint32_t skippable_magic = 0x184D2A50U; // to ...5F
+inline constexpr std::size_t max_block = std::size_t{128} * 1024;
+
+[[nodiscard]] inline std::uint64_t load_le(span<const std::byte> in, std::size_t at, std::size_t size) noexcept {
+  std::uint64_t v = 0;
+  for (std::size_t i = 0; i < size; ++i) {
+    v |= std::to_integer<std::uint64_t>(in[at + i]) << (8U * i);
+  }
+  return v;
+}
+[[nodiscard]] constexpr unsigned highest_bit(std::uint32_t v) noexcept {
+  unsigned n = 0;
+  while (v > 1) {
+    v >>= 1U;
+    ++n;
+  }
+  return n;
+}
+
+/** @brief Reads bits from the end of its bytes to the beginning, as zstd writes them. */
+class RELOCO_POINTER backward_bits {
+public:
+  /** @brief The last byte has a 1 above the last bits. */
+  [[nodiscard]] static optional<backward_bits> open(span<const std::byte> in RELOCO_LIFETIMEBOUND) noexcept {
+    if (in.empty() || in[in.size() - 1U] == std::byte{0}) {
+      return nullopt;
+    }
+    return backward_bits(in, 8 * (in.size() - 1U) + highest_bit(std::to_integer<std::uint32_t>(in[in.size() - 1U])));
+  }
+  /** @brief The next @p n bits, 32 at most, with zeros for those that are missing. */
+  [[nodiscard]] std::uint32_t peek(unsigned n) const noexcept {
+    if (left_ >= n) {
+      return bits_at(left_ - n, n);
+    }
+    return left_ == 0 ? 0 : bits_at(0, static_cast<unsigned>(left_)) << (n - left_);
+  }
+  void skip(unsigned n) noexcept {
+    missing_ = missing_ || n > left_;
+    left_ -= n > left_ ? left_ : n;
+  }
+  [[nodiscard]] std::uint32_t read(unsigned n) noexcept {
+    const std::uint32_t v = peek(n);
+    skip(n);
+    return v;
+  }
+  /** @brief All were read, and no more than all. */
+  [[nodiscard]] bool finished() const noexcept { return left_ == 0 && !missing_; }
+  /** @brief More were read than there are. */
+  [[nodiscard]] bool missing() const noexcept { return missing_; }
+
+private:
+  backward_bits(span<const std::byte> in RELOCO_LIFETIMEBOUND, std::size_t left) noexcept : in_(in), left_(left) {}
+  [[nodiscard]] std::uint32_t bits_at(std::size_t at, unsigned n) const noexcept {
+    const std::size_t first = at / 8U;
+    const std::size_t have = in_.size() - first;
+    const std::uint64_t v = load_le(in_, first, have < 5 ? have : 5); // 32 bits that begin anywhere in a byte
+    return static_cast<std::uint32_t>(v >> (at % 8U) & ((std::uint64_t{1} << n) - 1U));
+  }
+
+  span<const std::byte> in_;
+  std::size_t left_;
+  bool missing_{false};
+};
+
+/** @brief Bits from the beginning on, as the tables of codes have them. */
+class RELOCO_POINTER forward_bits {
+public:
+  explicit forward_bits(span<const std::b

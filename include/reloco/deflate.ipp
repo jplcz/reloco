@@ -377,6 +377,7 @@ private:
                  t_.scratch.as_span(), t_.order.as_span());
   }
 
+public:
   /** @brief The lengths of an optimal code, none over @p longest bits (then nearly optimal). At least two symbols get
    * one, since some decoders refuse an incomplete code. */
   static void code_lengths(span<const std::uint16_t> frequency, span<std::uint8_t> length, unsigned longest,
@@ -464,6 +465,7 @@ private:
     }
   }
 
+private:
   /** @brief The codes for @p length, their first bit lowest. @p unused more codes of 8 bits follow the last. */
   static void make_codes(span<const std::uint8_t> length, span<std::uint16_t> code, unsigned unused) noexcept {
     array<std::uint16_t, 16> next{};

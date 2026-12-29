@@ -103,24 +103,24 @@ struct length_code {
   std::uint32_t base;
   std::uint8_t bits;
 };
-[[nodiscard]] constexpr length_code literal_length_of(std::uint8_t code) noexcept {
-  constexpr array<length_code, 20> larger{
+inline constexpr array<length_code, 20> larger_literal_lengths{
       length_code{16, 1},    length_code{18, 1},     length_code{20, 1},     length_code{22, 1},
       length_code{24, 2},    length_code{28, 2},     length_code{32, 3},     length_code{40, 3},
       length_code{48, 4},    length_code{64, 6},     length_code{128, 7},    length_code{256, 8},
       length_code{512, 9},   length_code{1024, 10},  length_code{2048, 11},  length_code{4096, 12},
       length_code{8192, 13}, length_code{16384, 14}, length_code{32768, 15}, length_code{65536, 16}};
-  return code < 16 ? length_code{code, 0} : larger[code - 16U];
+[[nodiscard]] constexpr length_code literal_length_of(std::uint8_t code) noexcept {
+  return code < 16 ? length_code{code, 0} : larger_literal_lengths[code - 16U];
 }
-[[nodiscard]] constexpr length_code match_length_of(std::uint8_t code) noexcept {
-  constexpr array<length_code, 21> larger{length_code{35, 1},     length_code{37, 1},     length_code{39, 1},
+inline constexpr array<length_code, 21> larger_match_lengths{length_code{35, 1},     length_code{37, 1},     length_code{39, 1},
                                           length_code{41, 1},     length_code{43, 2},     length_code{47, 2},
                                           length_code{51, 3},     length_code{59, 3},     length_code{67, 4},
                                           length_code{83, 4},     length_code{99, 5},     length_code{131, 7},
                                           length_code{259, 8},    length_code{515, 9},    length_code{1027, 10},
                                           length_code{2051, 11},  length_code{4099, 12},  length_code{8195, 13},
                                           length_code{16387, 14}, length_code{32771, 15}, length_code{65539, 16}};
-  return code < 32 ? length_code{code + 3U, 0} : larger[code - 32U];
+[[nodiscard]] constexpr length_code match_length_of(std::uint8_t code) noexcept {
+  return code < 32 ? length_code{code + 3U, 0} : larger_match_lengths[code - 32U];
 }
 inline constexpr unsigned max_literal_code = 35;
 inline constexpr unsigned max_match_code = 52;

@@ -187,3 +187,4 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "xz.hpp"
 #include "yaml.hpp"
 #include "zstd.hpp"
+#include "zstd_compress.hpp"
