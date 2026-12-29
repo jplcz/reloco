@@ -5,6 +5,7 @@
 // io/tls.hpp and io/https.hpp with each TLS library that RELOCO_TEST_TLS_* names, and every pair of them. Built as
 // C++17 and as C++20.
 
+#include "run_ready.hpp"
 #include "test_cell.hpp"
 
 #include "reactor_threads.hpp"
@@ -495,7 +496,7 @@ TYPED_TEST(IoTlsTest, CancelsAndDrops) {
     typename server_stream::read_operation read(r);
     const test_cell<reloco::array<std::byte, 100>> buf{};
     s.start_read(read, *buf, [&e](result<std::size_t> n) noexcept { *e = error_of(n); }, stop);
-    EXPECT_TRUE(r.run_for(duration::from_millis(5)));
+    EXPECT_TRUE(run_ready(r, duration::from_millis(5)));
     EXPECT_TRUE(read.busy());
     stop.emit();
     EXPECT_TRUE(r.run()); // returns: nothing goes on reading
@@ -504,7 +505,7 @@ TYPED_TEST(IoTlsTest, CancelsAndDrops) {
     {
       typename server_stream::read_operation dropped(r);
       s.start_read(dropped, *buf, [](result<std::size_t>) noexcept { ADD_FAILURE(); }, reloco::nullopt);
-      EXPECT_TRUE(r.run_for(duration::from_millis(5)));
+      EXPECT_TRUE(run_ready(r, duration::from_millis(5)));
     }
     EXPECT_TRUE(r.run());
     this->carry(c, s, pattern(3000, 3));
@@ -515,7 +516,7 @@ TYPED_TEST(IoTlsTest, CancelsAndDrops) {
     const auto half = this->connect();
     typename TestFixture::client_stream::handshake_operation op(r);
     io::async_handshake(op, half, [](result<void>) noexcept { ADD_FAILURE(); });
-    EXPECT_TRUE(r.run_for(duration::from_millis(5)));
+    EXPECT_TRUE(run_ready(r, duration::from_millis(5)));
   }
   EXPECT_TRUE(r.run());
 }

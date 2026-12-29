@@ -5,6 +5,7 @@
 // io/dtls.hpp with each library that RELOCO_TEST_TLS_* names, and every pair of them; and CoAP over it. Built as C++17
 // and as C++20.
 
+#include "run_ready.hpp"
 #include "test_cell.hpp"
 
 #include "reactor_threads.hpp"
@@ -173,7 +174,7 @@ protected:
   template <typename Done> void until(Done done) const {
     const auto end = r.now() + duration::from_secs(20);
     while (!done() && r.now() < end) {
-      EXPECT_TRUE(r.run_for(duration::from_millis(1)));
+      EXPECT_TRUE(run_ready(r, duration::from_millis(1)));
     }
     EXPECT_TRUE(done());
   }
@@ -217,6 +218,25 @@ using pairs = ::testing::Types<pair_of<with_openssl, with_openssl>>;
 using pairs = ::testing::Types<pair_of<with_mbedtls, with_mbedtls>>;
 #endif
 TYPED_TEST_SUITE(IoDtls, pairs, names);
+
+TEST(IoDtlsQueue, OpensAgainEmpty) {
+  io::detail::dtls_queue q;
+  const net::socket_address a(net::ipv4_address::loopback(), 1);
+  ASSERT_TRUE(q.open(4, 16, reloco::default_allocator()));
+  for (int i = 0; i < 4; ++i) {
+    q.push(a, 3);
+  }
+  EXPECT_TRUE(q.full());
+  q.pop();
+  q.pop();
+  ASSERT_TRUE(q.open(1, 8, reloco::default_allocator())); // fewer than those that were in it, and behind its place
+  EXPECT_TRUE(q.empty());
+  EXPECT_FALSE(q.full());
+  EXPECT_EQ(q.room().size(), 8U);
+  q.push(a, 5);
+  EXPECT_TRUE(q.full());
+  EXPECT_EQ(q.front().size(), 5U);
+}
 
 TYPED_TEST(IoDtls, BothWays) {
   const auto theirs = udp();
@@ -393,7 +413,7 @@ TYPED_TEST(IoDtls, NobodyThere) {
   ASSERT_TRUE(client.connect(address(theirs), take(client_tls.client_session())));
   io::async_handshake(
       op, client, address(theirs), [&o](result<void> e) noexcept { o->end = e ? error{} : e.error(); }, stop);
-  ASSERT_TRUE(this->r.run_for(duration::from_millis(2)));
+  ASSERT_TRUE(run_ready(this->r, duration::from_millis(2)));
   (void)stop.emit();
   ASSERT_TRUE(this->r.run());
   EXPECT_EQ(o->end, error::operation_canceled);
@@ -432,7 +452,7 @@ TYPED_TEST(IoDtls, MakesClientsShowTheirAddress) {
     const net::udp_socket &liar = liars.at(liars.size() - 1);
     ASSERT_TRUE(liar.send_to(whole, address(theirs)));
     ASSERT_TRUE(liar.send_to(whole.first(i < 10 ? whole.size() / 2 : 14U), address(theirs)));
-    ASSERT_TRUE(this->r.run_for(duration::from_millis(1)));
+    ASSERT_TRUE(run_ready(this->r, duration::from_millis(1)));
     EXPECT_LE(server.size(), 3U);
   }
   ASSERT_TRUE(this->r.run_for(duration::from_millis(60)));
@@ -552,7 +572,7 @@ TYPED_TEST(IoDtls, BadNetwork) {
     }
     for (int i = 0; i < 20; ++i) {
       network.step(0);
-      ASSERT_TRUE(this->r.run_for(duration::from_millis(1)));
+      ASSERT_TRUE(run_ready(this->r, duration::from_millis(1)));
     }
     std::vector<int> times(count);
     for (const message &m : in.all()) {

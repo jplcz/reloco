@@ -5,6 +5,7 @@
 // posix/can_socket.hpp, io/can.hpp and io/uds.hpp. Built as C++17 and as C++20. The bus is a pair of sockets, which
 // takes and gives the same bytes as one of Linux's; the last test needs a real one, or `vcan0`.
 
+#include "run_ready.hpp"
 #include "scoped_threads.hpp"
 #include "test_cell.hpp"
 
@@ -131,7 +132,7 @@ protected:
   }
   template <typename Exchange> void finish(const Exchange &e) const {
     for (int i = 0; i < 3000 && e.busy(); ++i) {
-      EXPECT_TRUE(r.run_for(duration::from_millis(1)));
+      EXPECT_TRUE(run_ready(r, duration::from_millis(1)));
     }
     EXPECT_FALSE(e.busy());
   }
@@ -161,7 +162,7 @@ TEST_F(IoCan, Frames) {
   io::receive_can_operation<reactor> receive(r);
   io::async_receive_can(receive, wire.second,
                         [&got](const result<can_frame> &f) noexcept { *got = f ? text(f->bytes()) : "error"; });
-  ASSERT_TRUE(r.run_for(duration::from_millis(1)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(1)));
   io::send_can_operation<reactor> send(r);
   io::async_send_can(send, wire.first, frame(1, "hello"), [&sent](result<void> x) noexcept { *sent = x ? 1 : -1; });
   ASSERT_TRUE(r.run());
@@ -226,7 +227,7 @@ TEST_F(IoCan, Ends) {
     EXPECT_EQ(o->end, error::timed_out);
 
     ask.start(wire.first, q.as_bytes(), in->as_span(), into(o), stop);
-    ASSERT_TRUE(r.run_for(duration::from_millis(2)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(2)));
     EXPECT_TRUE(ask.busy());
     (void)stop.emit();
     finish(ask);
@@ -239,9 +240,9 @@ TEST_F(IoCan, Ends) {
     EXPECT_EQ(o->ends, 3);
 
     ask.start(wire.first, q.as_bytes(), in->as_span(), into(o));
-    ASSERT_TRUE(r.run_for(duration::from_millis(2)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(2)));
   } // destroyed while it runs: the handler does not
-  ASSERT_TRUE(r.run_for(duration::from_millis(2)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(2)));
   EXPECT_EQ(o->ends, 3);
 }
 
@@ -255,7 +256,7 @@ TEST_F(IoCan, TheOtherEndIsGone) {
         ++o->ends;
         o->end = e ? error{} : e.error();
       });
-  ASSERT_TRUE(r.run_for(duration::from_millis(1)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(1)));
   {
     const can_socket gone = std::move(there);
   }
@@ -275,14 +276,14 @@ TEST_F(IoCan, Diagnostics) {
   reloco::array<std::byte, 8> other_room{};
   const auto say = [this](string_view m) {
     ASSERT_TRUE(wire.second.send(frame(0x7E8, m)));
-    ASSERT_TRUE(r.run_for(duration::from_millis(3)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(3)));
   };
   const auto q = uds::read_data(room.as_span(), 0xF190);
   const auto present = uds::tester_present(other_room.as_span());
   ASSERT_TRUE(q && present);
   io::uds_exchange<reactor, 64> ask(r, options);
   ask.start(wire.first, *q, in->as_span(), into(o));
-  ASSERT_TRUE(r.run_for(duration::from_millis(3)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(3)));
   say(string_view("\x02\x7e\x00", 3));     // about something else
   say(string_view("\x03\x7f\x22\x78", 4)); // it takes a while
   ASSERT_TRUE(r.run_for(duration::from_millis(300)));
@@ -322,7 +323,7 @@ TEST_F(IoCan, Coroutines) {
       },
       [](result<void>) noexcept {});
   for (int i = 0; i < 1000 && out.size() < 4; ++i) {
-    ASSERT_TRUE(r.run_for(duration::from_millis(1)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(1)));
   }
   EXPECT_EQ(out, "onea longer question");
 }

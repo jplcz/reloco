@@ -4,6 +4,7 @@
 
 // net/mdns.hpp on a network in memory, where time is a number.
 
+#include "run_ready.hpp"
 #include "test_cell.hpp"
 
 #include <gtest/gtest.h>
@@ -457,7 +458,7 @@ TEST_F(IoMdns, Ends) {
   mdns::host_query other("reloco-nobody.local");
   io::mdns_runner<reactor, mdns::host_query> runner(r);
   runner.start(ours, ask, 1, nothing, into, stop);
-  ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(5)));
   EXPECT_EQ(o->ends, 1);
   (void)stop.emit();
   ASSERT_TRUE(r.run());
@@ -485,7 +486,7 @@ TEST_F(IoMdns, Coroutine) {
   const test_cell<seen> o{};
   const reactor::cancel_signal stop(r);
   ASSERT_TRUE(io::spawn(r, look(r, ours, o, stop)));
-  ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(5)));
   EXPECT_EQ(o->ends, 0);
   (void)stop.emit();
   ASSERT_TRUE(r.run());

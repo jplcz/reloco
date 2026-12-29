@@ -4,6 +4,7 @@
 
 // mqtt.hpp, and io/mqtt.hpp with a server that the test plays. Built as C++17 and as C++20.
 
+#include "run_ready.hpp"
 #include "test_cell.hpp"
 
 #include <gtest/gtest.h>
@@ -615,7 +616,7 @@ protected:
   std::string take(const net::tcp_stream &s, std::size_t size) const {
     std::string got;
     for (int i = 0; i < 2000 && got.size() < size; ++i) {
-      EXPECT_TRUE(r.run_for(reloco::duration::from_millis(1)));
+      EXPECT_TRUE(run_ready(r, reloco::duration::from_millis(1)));
       std::vector<std::byte> room(size - got.size());
       if (const auto n = s.read({room.data(), room.size()}); n) {
         got += text(span<const std::byte>(room.data(), *n));
@@ -625,7 +626,7 @@ protected:
   }
   void expect(const net::tcp_stream &s, const std::string &what) const { EXPECT_EQ(take(s, what.size()), what); }
   static void put(const net::tcp_stream &s, const std::string &what) { EXPECT_TRUE(s.write_all(raw(what))); }
-  void settle() const { EXPECT_TRUE(r.run_for(reloco::duration::from_millis(5))); }
+  void settle() const { EXPECT_TRUE(run_ready(r, reloco::duration::from_millis(5))); }
 
   reactor r;
   const std::string hello = packet(0x10, field("MQTT") + "\x04\x02\x00\x3C"s + field(""));

@@ -4,6 +4,7 @@
 
 // io/coap.hpp and io/modbus.hpp. Built as C++17 and as C++20.
 
+#include "run_ready.hpp"
 #include "test_cell.hpp"
 
 #include <gtest/gtest.h>
@@ -101,7 +102,7 @@ protected:
         room.resize(d->size);
         return {room, d->sender};
       }
-      EXPECT_TRUE(r.run_for(duration::from_millis(1)));
+      EXPECT_TRUE(run_ready(r, duration::from_millis(1)));
     }
     ADD_FAILURE() << "nothing came";
     return {{}, {net::ipv4_address::any(), 0}};
@@ -149,7 +150,7 @@ TEST_F(IoCoap, ServerAndClient) {
     const test_cell<outcome> o{};
     exchange.start(ours, address(theirs), get(request, path, id, t), in->as_span(), into(o));
     for (int i = 0; i < 2000 && exchange.busy(); ++i) {
-      EXPECT_TRUE(r.run_for(duration::from_millis(1)));
+      EXPECT_TRUE(run_ready(r, duration::from_millis(1)));
     }
     EXPECT_EQ(o->ends, 1);
     return *o;
@@ -241,7 +242,7 @@ TEST_F(IoCoap, Ends) {
     const reactor::cancel_signal stop(r);
     io::coap_exchange<reactor> exchange(r);
     exchange.start(ours, address(theirs), get(request, "x"), in->as_span(), into(o), stop);
-    ASSERT_TRUE(r.run_for(duration::from_millis(3)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(3)));
     (void)stop.emit();
     ASSERT_TRUE(r.run());
     EXPECT_EQ(o->end, error::operation_canceled);
@@ -292,7 +293,7 @@ protected:
       out->pdu = a ? *a : modbus::pdu();
     });
     for (int i = 0; i < 2000 && call.busy(); ++i) {
-      EXPECT_TRUE(r.run_for(duration::from_millis(1)));
+      EXPECT_TRUE(run_ready(r, duration::from_millis(1)));
     }
     EXPECT_EQ(out->ends, 1);
     return *out;
@@ -303,7 +304,7 @@ protected:
     const reactor::cancel_signal never(r);
     typename memory::write_operation w(r);
     s.start_write(w, bytes, [](result<std::size_t> n) noexcept { EXPECT_TRUE(n); }, never);
-    EXPECT_TRUE(r.run_for(duration::from_millis(1)));
+    EXPECT_TRUE(run_ready(r, duration::from_millis(1)));
   }
   reactor r;
   const test_cell<io::memory_stream_pair<reactor>> wire{r};
@@ -344,7 +345,7 @@ TYPED_TEST(IoModbus, AsksAndAnswers) {
   }
   EXPECT_EQ(this->ask(client, 7, modbus::read_holding_registers(1, 1)).pdu.bytes()[3], std::byte{99});
   (void)stop.emit();
-  ASSERT_TRUE(this->r.run_for(duration::from_millis(2)));
+  ASSERT_TRUE(run_ready(this->r, duration::from_millis(2)));
   EXPECT_EQ(*ended, 1);
 }
 
@@ -391,10 +392,10 @@ TEST_F(IoModbusRtu, NoiseAndSilence) {
   const reactor::cancel_signal stop(r);
   memory::read_operation read(r);
   far_end.start_read(read, in->as_span(), [&size](result<std::size_t> n) noexcept { *size = n ? *n : 0; }, stop);
-  ASSERT_TRUE(r.run_for(duration::from_millis(3)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(3)));
   EXPECT_EQ(*size, 7U);
   server.cancel();
-  ASSERT_TRUE(r.run_for(duration::from_millis(3)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(3)));
   EXPECT_EQ(*ended, 1);
 }
 
@@ -433,7 +434,7 @@ TEST_F(IoCoap, Coroutines) {
   int value = 0;
   ASSERT_TRUE(io::spawn(r, converse(r, ours, address(theirs), get(request, "x"), in.as_span(), near_end, o, value)));
   for (int i = 0; i < 2000 && value == 0; ++i) {
-    ASSERT_TRUE(r.run_for(duration::from_millis(1)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(1)));
   }
   EXPECT_EQ(o.payload, "yes");
   EXPECT_EQ(value, 1234);

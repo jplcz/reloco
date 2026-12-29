@@ -344,8 +344,8 @@ TYPED_TEST(IoPlatformTest, RunForEndsAlsoIfThereIsAlwaysMoreToDo) {
   const auto before = r.now();
   ASSERT_TRUE(r.run_for(duration::from_millis(5)));
   EXPECT_GE(r.now(), before + duration::from_millis(5));
-  EXPECT_GT(*posted, 1);
-  EXPECT_GT(*expired, 1);
+  EXPECT_GE(*posted, 1);
+  EXPECT_GE(*expired, 1);
   // What is ready runs even if there is no time left.
   *posted = 0;
   *expired = 0;

@@ -4,6 +4,7 @@
 
 // retry.hpp and io/retry.hpp. Built as C++17 and as C++20.
 
+#include "run_ready.hpp"
 #include "test_cell.hpp"
 
 #include <gtest/gtest.h>
@@ -237,7 +238,7 @@ TEST_F(IoRetry, Cancel) {
           }
         },
         ending(s), stop);
-    ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(5)));
     EXPECT_EQ(s->ends, 0);
     (void)stop.emit();
     ASSERT_TRUE(r.run());

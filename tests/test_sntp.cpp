@@ -4,6 +4,7 @@
 
 // sntp.hpp and io/sntp.hpp. Built as C++17 and as C++20.
 
+#include "run_ready.hpp"
 #include "scoped_threads.hpp"
 #include "test_cell.hpp"
 
@@ -155,7 +156,7 @@ protected:
         EXPECT_TRUE(s.send_to(a.as_span(), d->sender));
         return;
       }
-      EXPECT_TRUE(r.run_for(duration::from_millis(1)));
+      EXPECT_TRUE(run_ready(r, duration::from_millis(1)));
     }
     ADD_FAILURE() << "nothing came";
   }
@@ -167,7 +168,7 @@ TEST_F(IoSntp, Asks) {
   const auto ours = socket();
   const net::socket_address server = theirs.local_address().value();
   const test_cell<outcome> o{};
-  io::sntp_query<reactor> query(r, fast());
+  io::sntp_query<reactor> query(r, {duration::from_millis(250), 3}); // time enough on a busy machine
   query.start(ours, server, 1, into(o));
   serve(theirs, [](message &a) { a[24] ^= std::byte{1}; }); // for somebody else
   serve(theirs, [](message &) {});                          // the second question
@@ -204,15 +205,15 @@ TEST_F(IoSntp, Ends) {
     EXPECT_FALSE(theirs.receive_from(next.as_span()));
 
     query.start(ours, server, 1, into(o), stop);
-    ASSERT_TRUE(r.run_for(duration::from_millis(2)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(2)));
     (void)stop.emit();
     ASSERT_TRUE(r.run());
     EXPECT_EQ(o->end, error::operation_canceled);
     EXPECT_EQ(o->ends, 2);
     query.start(ours, server, 1, into(o));
-    ASSERT_TRUE(r.run_for(duration::from_millis(2)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(2)));
   } // destroyed while it runs: the handler does not
-  ASSERT_TRUE(r.run_for(duration::from_millis(2)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(2)));
   EXPECT_EQ(o->ends, 2);
 }
 

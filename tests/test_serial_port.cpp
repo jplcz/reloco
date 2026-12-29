@@ -5,6 +5,7 @@
 // posix/serial_port.hpp, windows/serial_port.hpp and io/serial_port.hpp, on a pseudo-terminal: it has settings and
 // carries bytes, but no wires.
 
+#include "run_ready.hpp"
 #include "test_cell.hpp"
 
 #include <gtest/gtest.h>
@@ -193,7 +194,7 @@ TEST(SerialPort, Stream) {
     io::async_read(their_read, c->controller, back->as_span(), full);
     io::async_write(their_write, c->controller, span<const std::byte>(sent->as_span()), full);
     for (int i = 0; i < 1000 && *ends != 4; ++i) {
-      ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+      ASSERT_TRUE(run_ready(r, duration::from_millis(5)));
     }
   } // a descriptor has one watch for reading, which is that of the last operation until it is gone
   EXPECT_EQ(*ends, 4);
@@ -211,11 +212,11 @@ TEST(SerialPort, Stream) {
         ++*ends;
       },
       stop);
-  ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(5)));
   EXPECT_EQ(*ends, 4);
   (void)stop.emit();
   for (int i = 0; i < 1000 && *ends != 5; ++i) {
-    ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(5)));
   }
   EXPECT_EQ(*why, error::operation_canceled);
 
@@ -224,7 +225,7 @@ TEST(SerialPort, Stream) {
     EXPECT_TRUE(e);
     ++*ends;
   });
-  ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+  ASSERT_TRUE(run_ready(r, duration::from_millis(5)));
   EXPECT_EQ(*ends, 6);
 }
 
@@ -289,12 +290,12 @@ TEST(SerialPort, Modbus) {
     ++*ends;
   });
   for (int i = 0; i < 1000 && *ends == 0; ++i) {
-    ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(5)));
   }
   EXPECT_EQ(*value, 0x1103);
   (void)stop.emit();
   for (int i = 0; i < 1000 && *served == 0; ++i) {
-    ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(5)));
   }
   EXPECT_EQ(*served, 1);
 }
@@ -332,7 +333,7 @@ TEST(SerialPort, Echo) {
   io::async_read(read, stream, got->as_span(), full);
   io::async_write(write, stream, span<const std::byte>(sent->as_span()), full);
   for (int i = 0; i < 1000 && *ends != 2; ++i) {
-    ASSERT_TRUE(r.run_for(duration::from_millis(5)));
+    ASSERT_TRUE(run_ready(r, duration::from_millis(5)));
   }
   EXPECT_EQ(*ends, 2);
   EXPECT_TRUE(*got == *sent);

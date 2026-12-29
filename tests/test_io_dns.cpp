@@ -4,6 +4,7 @@
 
 // net/dns.hpp and io/dns.hpp, with a DNS server made here. Built as C++17 and as C++20.
 
+#include "run_ready.hpp"
 #include "test_cell.hpp"
 
 #include <gtest/gtest.h>
@@ -368,7 +369,7 @@ struct server {
         q.from = d->sender;
         return q;
       }
-      EXPECT_TRUE(r.run_for(reloco::duration::from_millis(1)));
+      EXPECT_TRUE(run_ready(r, reloco::duration::from_millis(1)));
     }
     ADD_FAILURE() << "no query came";
     q.query = query_for("none", dns::record_type::a);
@@ -561,14 +562,14 @@ TEST_F(IoDnsTest, LongAnswersOverTcp) {
       if (c) {
         return std::pair{std::move(c->stream), q.query};
       }
-      EXPECT_TRUE(r.run_for(reloco::duration::from_millis(1)));
+      EXPECT_TRUE(run_ready(r, reloco::duration::from_millis(1)));
     }
     ADD_FAILURE() << "no connection";
     std::abort();
   };
   {
     const auto [peer, query] = ask();
-    EXPECT_TRUE(r.run_for(reloco::duration::from_millis(5)));
+    EXPECT_TRUE(run_ready(r, reloco::duration::from_millis(5)));
     bytes in(600);
     const auto n = peer.read({in.data(), in.size()});
     ASSERT_TRUE(n);
@@ -605,14 +606,14 @@ TEST_F(IoDnsTest, Cancels) {
     ASSERT_TRUE(r.run());
     EXPECT_EQ(got->e, error::operation_canceled);
     start(op, "example.org", got);
-    ASSERT_TRUE(r.run_for(reloco::duration::from_millis(5)));
+    ASSERT_TRUE(run_ready(r, reloco::duration::from_millis(5)));
     EXPECT_EQ(got->calls, 0);
     op.cancel();
     ASSERT_TRUE(r.run());
     EXPECT_EQ(got->e, error::operation_canceled);
     EXPECT_EQ(got->calls, 1);
     start(op, "example.org", got);
-    ASSERT_TRUE(r.run_for(reloco::duration::from_millis(5)));
+    ASSERT_TRUE(run_ready(r, reloco::duration::from_millis(5)));
   }
   ASSERT_TRUE(r.run()); // destroyed meanwhile
   EXPECT_EQ(got->calls, 0);
