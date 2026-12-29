@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+### Added
+
+- `shamir.hpp`: splits a secret into parts, any few of which give it back (Shamir's secret sharing).
+
 
 ## v0.14.0
 

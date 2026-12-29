@@ -335,6 +335,7 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/shamir.hpp>
 #include <reloco/cose.hpp>
 #include <reloco/cow.hpp>
 #include <reloco/csv.hpp>
