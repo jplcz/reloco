@@ -124,3 +124,92 @@ void good_closure_reading_another_vector() {
   b2::grow_holding(v, [&w]() -> const int & { return w[0]; });
   sink(v[1]);
 }
+
+// The object of a call may itself be what a call lent: its borrow is live until the outer call.
+namespace b2 {
+struct part {
+  int value = 0;
+  void take(int &out) noexcept { out = ++value; }
+  void look(const int &in) noexcept { value += in; }
+};
+class whole {
+public:
+  whole &self() noexcept [[clang::lifetimebound]] { return *this; }
+  part &inner() noexcept [[clang::lifetimebound]] { return part_; }
+  void take(int &out) noexcept { out = ++count_; }
+  void bad_takes_its_own_field() noexcept;
+  void bad_part_takes_a_field() noexcept;
+  void bad_part_looks_at_a_field() noexcept;
+  void bad_part_from_a_function() noexcept;
+  void good_disjoint_fields() noexcept;
+  void good_other_places(int &out) noexcept;
+
+private:
+  part part_;
+  int count_ = 0;
+  int last_ = 0;
+};
+} // namespace b2
+
+// case: bad object_lent_by_a_call_takes_its_own_field
+void b2::whole::bad_takes_its_own_field() noexcept {
+  self().take(last_); // expect: reloco-borrow
+}
+
+// case: bad object_lent_by_a_call_takes_a_field_beside_it
+void b2::whole::bad_part_takes_a_field() noexcept {
+  inner().take(last_); // expect: reloco-borrow
+}
+
+// case: bad object_lent_by_a_call_reads_a_field_beside_it
+void b2::whole::bad_part_looks_at_a_field() noexcept {
+  inner().look(last_); // expect: reloco-borrow
+}
+
+namespace b2 {
+inline whole &same(whole &w [[clang::lifetimebound]]) noexcept { return w; }
+} // namespace b2
+
+// case: bad object_lent_by_a_function_takes_a_field_of_it
+void b2::whole::bad_part_from_a_function() noexcept {
+  b2::same(*this).take(last_); // expect: reloco-borrow
+}
+
+// case: good object_that_is_a_field_beside_the_argument
+void b2::whole::good_disjoint_fields() noexcept {
+  part_.take(last_);
+  part_.look(last_);
+}
+
+// case: good object_lent_by_a_call_and_other_places
+void b2::whole::good_other_places(int &out) noexcept {
+  int local = 0;
+  self().take(local);
+  self().self().take(out);
+  inner().take(local);
+  inner().look(local);
+}
+
+// What a handle hands out is not borrowed from the handle: two of them may be apart (Rust: `let [a, b] = refs`).
+namespace b2 {
+struct handle {
+  int &to;
+  int &get() const noexcept { return to; }
+};
+inline void swap(int &a, int &b) noexcept {
+  const int t = a;
+  a = b;
+  b = t;
+}
+} // namespace b2
+
+// case: good references_handed_out_apart run
+void good_references_handed_out_apart() {
+  int a = 1;
+  int b = 2;
+  const b2::handle one{a};
+  const b2::handle two{b};
+  b2::swap(one.get(), two.get());
+  sink(a);
+  sink(b);
+}

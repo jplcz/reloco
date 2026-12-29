@@ -1816,7 +1816,10 @@ private:
       if (e.kind == AccessKind::write)
         writeThroughShared(e.target, true, at); // lent `&mut` to the call
       access(e.target, e.kind, at);
-      if (e.kind != AccessKind::write || effects.size() < 2)
+      // What a call lent (`me().next(found_)`, whose result borrows `*this`) is no place of its own: its borrow is
+      // live until this call, so it conflicts with what the other arguments borrow (Rust: E0499, E0502).
+      const bool lent = e.kind == AccessKind::write && !held.empty() && lentByCall(e.target);
+      if (e.kind != AccessKind::write || (effects.size() < 2 && !lent))
         continue;
       // A whole local lent `&mut` (`&'b mut Rule<'a>`) keeps what it holds alive for the call ('a: 'b): lending one
       // of those places as another argument conflicts with it (Rust: `run(&mut errors, &mut rule)`, E0499).
@@ -1830,13 +1833,21 @@ private:
       if (src.empty())
         continue;
       Local l;
-      l.label = "a mutable argument of " + fd->getNameAsString();
+      l.label = (e.target == obj ? "the object of " : "a mutable argument of ") + fd->getNameAsString();
       const LocalId id = addLocal(std::move(l));
       Op op{Op::assign};
       op.local = id;
       op.sources = std::move(src);
       op.loc = e.target->getBeginLoc();
       emit(std::move(op));
+      if (lent) {
+        Op write{Op::write};
+        write.place.root = id;
+        write.place.deref = true;
+        write.access = AccessKind::write;
+        write.loc = at;
+        emit(std::move(write));
+      }
       held.push_back(id);
     }
     for (LocalId id : lentWhole) {
@@ -1852,6 +1863,25 @@ private:
       emit(use);
       end(id, at);
     }
+  }
+
+  // Whether @p e is a `T &` into an object that the call returning it borrowed for it (`me()`, `part_of(x)`). Not one
+  // that the object only held (`*refs[0]`, a handle): two of those may be disjoint (Rust: `let [a, b] = refs`).
+  bool lentByCall(const Expr *e) {
+    const auto *c = llvm::dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+    const FunctionDecl *fd = c ? c->getDirectCallee() : nullptr;
+    if (!fd || !c->isLValue() || c->getType().isConstQualified() || placeOf(e) || ownerOfElement(e) ||
+        throughRawPointer(e))
+      return false;
+    const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+    if (md && md->isInstance())
+      return (static_cast<int>(facts_.memberResult(md)) & static_cast<int>(Facts::ResultFrom::object)) != 0;
+    for (unsigned i = 0; i < fd->getNumParams(); ++i) {
+      const QualType t = fd->getParamDecl(i)->getType();
+      if (t->isLValueReferenceType() && !t->getPointeeType().isConstQualified() && facts_.paramFlows(fd, i, true))
+        return true;
+    }
+    return false;
   }
 
   // The fields a use of a local reaches (`x.a.f`): a use of only that part, for partial moves (Rust's `x.b` after

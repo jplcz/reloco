@@ -45,7 +45,7 @@ std::string hash(span<const std::byte> data) {
   return out;
 }
 
-testing::AssertionResult is_hash(span<const std::byte> data, reloco::string_view want) {
+[[maybe_unused]] testing::AssertionResult is_hash(span<const std::byte> data, reloco::string_view want) {
   const std::string got = hash(data);
   return reloco::string_view(got.data(), got.size()) == want ? testing::AssertionSuccess()
                                                              : testing::AssertionFailure() << got;

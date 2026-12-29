@@ -1090,9 +1090,10 @@ private:
       detail::ssh::writer n(numbers.as_span());
       n.big_number(made.as_span().first(made.size() / 2));
       n.big_number(made.as_span().subspan(made.size() / 2));
-      w.number(static_cast<std::uint32_t>(8 + name.size() + n.size()));
+      const std::size_t size = n.size();
+      w.number(static_cast<std::uint32_t>(8 + name.size() + size));
       w.text(name);
-      w.bytes(numbers.as_span().first(n.size()));
+      w.bytes(numbers.as_span().first(size));
     } else {
       w.number(static_cast<std::uint32_t>(8 + name.size() + made.size()));
       w.text(name);
