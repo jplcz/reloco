@@ -335,6 +335,10 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/zip.hpp>
+#include <reloco/cpio.hpp>
+#include <reloco/tar.hpp>
+#include <reloco/archive_name.hpp>
 #include <reloco/io/stun.hpp>
 #include <reloco/net/stun.hpp>
 #include <reloco/qr_code.hpp>

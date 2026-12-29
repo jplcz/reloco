@@ -7,6 +7,7 @@
 
 - `qr_code.hpp`: makes QR codes for displays and labels, without allocating.
 - `net/stun.hpp` and `io/stun.hpp`: by which address and port others see a socket behind a router (STUN).
+- `tar.hpp`, `cpio.hpp` and `zip.hpp`: read and write archives, without allocating.
 
 ## v0.14.0
 

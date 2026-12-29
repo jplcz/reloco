@@ -175,6 +175,10 @@ where, not a tutorial.
 | `lin.hpp` | `lin::node`, `lin::schedule`, `lin::header`, `lin::checksum` | The LIN bus of vehicles, for the commander and the responders; no I/O |
 | `doip.hpp` | `doip::tester`, `doip::entity`, `doip::vehicle`, `doip::read` | Vehicle diagnostics over Ethernet (ISO 13400-2), which carries `uds.hpp`; no I/O |
 | `base32.hpp` | `base32_encode`, `base32_decode` | Base32 (RFC 4648), also as people type it |
+| `tar.hpp` | `tar_reader`, `tar_writer`, `read_tar_header` | Tar archives, without allocating |
+| `cpio.hpp` | `cpio_reader`, `cpio_writer` | Cpio archives, as of Linux's initramfs, without allocating |
+| `zip.hpp` | `zip_reader`, `zip_writer` | ZIP archives, without allocating |
+| `archive_name.hpp` | `is_safe_archive_name` | Whether a name out of an archive stays in its directory |
 | `shamir.hpp` | `shamir_share`, `shamir_combine` | A secret in parts, of which any few give it back |
 | `one_time_password.hpp` | `totp`, `hotp`, `check_totp`, `check_hotp`, `write_otp_uri` | The codes that an app shows to log in with (RFC 6238 and 4226); needs a crypto library to be secure |
 | `jwt.hpp` | `jwt`, `jwt_claims`, `jwt_sign`, `jwt_verify` | JSON Web Tokens: who somebody is and until when, signed; by a crypto library of your choice, without allocating |
