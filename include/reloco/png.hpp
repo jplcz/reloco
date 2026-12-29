@@ -25,6 +25,7 @@
  * - `room` is more than the picture's own pixels: usually by one byte for each row, by the size of the file if that
  *   has its data in several parts, and by a second picture if it is interlaced. **Look at `room` before you get the
  *   memory**: a file of a few bytes may declare a picture of any size.
+ * - Pictures with a palette or few grays can stay as they are, in 1 to 8 bits: `read_indexed` (indexed_picture.hpp).
  * - A file that is damaged or ends too early is `bad_message`.
  * - Most of the time of writing goes into packing: `deflate_level::fastest` takes a fifth of it, for a file that is a
  *   tenth larger. `qoi.hpp` is faster still, both ways.
@@ -34,8 +35,11 @@
 #include "array.hpp"
 #include "crc.hpp"
 #include "deflate.hpp"
+#include "detail/assert.hpp"
+#include "detail/compat.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "indexed_picture.hpp"
 #include "inflate.hpp"
 #include "lifetime.hpp"
 #include "picture.hpp"
@@ -128,47 +132,51 @@ inline constexpr array<pass, 7> passes{
   }
 }
 
-/** @brief Undoes the filter of a row, whose first byte says which. @p above: the row above, without that byte, or
- * nothing. @p bpp: bytes from a pixel to the next. */
-[[nodiscard]] inline bool unfilter(span<std::byte> row, span<const std::byte> above, std::size_t bpp) noexcept {
+/** @brief Undoes the filter of a row, whose first byte says which. @p above: the row above, without that byte, of the
+ * same size, or nothing. @p bpp: bytes from a pixel to the next. */
+[[nodiscard]] RELOCO_NOINLINE inline bool unfilter(span<std::byte> row, span<const std::byte> above,
+                                                   std::size_t bpp) noexcept {
   const auto filter = std::to_integer<unsigned>(row[0]);
   const span<std::byte> bytes = row.subspan(1);
-  if (filter == 0) {
-    return true;
-  }
-  if (filter > 4) {
-    return false;
-  }
   const std::size_t n = bytes.size();
+  const bool first = above.empty();
+  RELOCO_ASSERT(first || above.size() == n, "png: rows of different sizes");
+  if (filter == 0 || filter > 4 || (filter == 2 && first)) {
+    return filter <= 4;
+  }
+  const std::size_t head = std::min(bpp, n);
   // Each filter has a loop of its own, as this is where the time goes.
-  if (filter == 2) {
-    if (!above.empty()) {
+  RELOCO_UNSAFE("i < n, the size of both rows (asserted above), above is not used if there is none, and i - bpp is "
+                "only used from bpp on") {
+    const auto value = [](std::byte b) noexcept { return std::to_integer<unsigned>(b); };
+    if (filter == 2) {
       for (std::size_t i = 0; i < n; ++i) {
-        bytes[i] = static_cast<std::byte>(std::to_integer<unsigned>(bytes[i]) + std::to_integer<unsigned>(above[i]));
+        std::byte &b = bytes.unchecked_at(i);
+        b = static_cast<std::byte>(value(b) + value(above.unchecked_at(i)));
       }
+      return true;
     }
-    return true;
-  }
-  const auto up = [&above](std::size_t i) noexcept { return above.empty() ? 0U : std::to_integer<unsigned>(above[i]); };
-  for (std::size_t i = 0; i < std::min(bpp, n); ++i) {
-    bytes[i] = static_cast<std::byte>(std::to_integer<unsigned>(bytes[i]) + predict(filter, 0, up(i), 0));
-  }
-  if (filter == 1 || (filter == 4 && above.empty())) {
-    for (std::size_t i = bpp; i < n; ++i) {
-      bytes[i] =
-          static_cast<std::byte>(std::to_integer<unsigned>(bytes[i]) + std::to_integer<unsigned>(bytes[i - bpp]));
+    for (std::size_t i = 0; i < head; ++i) {
+      std::byte &b = bytes.unchecked_at(i);
+      b = static_cast<std::byte>(value(b) + predict(filter, 0, first ? 0 : value(above.unchecked_at(i)), 0));
     }
-  } else if (filter == 3) {
-    for (std::size_t i = bpp; i < n; ++i) {
-      bytes[i] = static_cast<std::byte>(std::to_integer<unsigned>(bytes[i]) +
-                                        (std::to_integer<unsigned>(bytes[i - bpp]) + up(i)) / 2U);
-    }
-  } else {
-    for (std::size_t i = bpp; i < n; ++i) {
-      bytes[i] =
-          static_cast<std::byte>(std::to_integer<unsigned>(bytes[i]) +
-                                 paeth(std::to_integer<unsigned>(bytes[i - bpp]), std::to_integer<unsigned>(above[i]),
-                                       std::to_integer<unsigned>(above[i - bpp])));
+    if (filter == 1 || (filter == 4 && first)) {
+      for (std::size_t i = head; i < n; ++i) {
+        std::byte &b = bytes.unchecked_at(i);
+        b = static_cast<std::byte>(value(b) + value(bytes.unchecked_at(i - bpp)));
+      }
+    } else if (filter == 3) {
+      for (std::size_t i = head; i < n; ++i) {
+        std::byte &b = bytes.unchecked_at(i);
+        const unsigned up = first ? 0 : value(above.unchecked_at(i));
+        b = static_cast<std::byte>(value(b) + (value(bytes.unchecked_at(i - bpp)) + up) / 2U);
+      }
+    } else {
+      for (std::size_t i = head; i < n; ++i) {
+        std::byte &b = bytes.unchecked_at(i);
+        b = static_cast<std::byte>(value(b) + paeth(value(bytes.unchecked_at(i - bpp)), value(above.unchecked_at(i)),
+                                                    value(above.unchecked_at(i - bpp))));
+      }
     }
   }
   return true;
@@ -266,6 +274,59 @@ public:
     result.height = height_;
     result.format = f;
     return result;
+  }
+
+  /** @brief Whether `read_indexed` can read it: it has a palette, or at most 8 bits of gray, and is not interlaced. */
+  [[nodiscard]] bool is_indexed() const noexcept {
+    return !interlaced_ && (color_ == 3 || (color_ == 0 && bits_ <= 8));
+  }
+  /** @brief The bytes that `read_indexed` needs; the largest number there is if no memory could be enough. */
+  [[nodiscard]] std::size_t indexed_room() const noexcept { return detail::png::plus(raw_size(), joined_size()); }
+  /**
+   * @brief Reads the picture as it is in the file, with 1 to 8 bits for a pixel, into the front of @p memory, which has
+   * at least `indexed_room()` bytes. Its colours go to @p palette, which has room for 2 to the power of `bits()`.
+   * `unsupported_operation` unless `is_indexed()`.
+   */
+  [[nodiscard]] RELOCO_NOINLINE result<indexed_picture> read_indexed(span<std::byte> memory RELOCO_LIFETIMEBOUND,
+                                                                     span<color> palette RELOCO_LIFETIMEBOUND,
+                                                                     inflate_workspace &work) const noexcept {
+    if (!is_indexed()) {
+      return reloco::unexpected(error::unsupported_operation);
+    }
+    const std::size_t numbers = std::size_t{1} << bits_; // a palette may have fewer, or some that no pixel can name
+    const std::size_t colors = color_ == 3 ? std::min(palette_.size() / 3, numbers) : numbers;
+    const std::size_t needed = indexed_room();
+    if (needed == std::numeric_limits<std::size_t>::max() || needed > memory.size() || colors > palette.size()) {
+      return reloco::unexpected(error::capacity_exceeded);
+    }
+    const std::size_t raw = raw_size();
+    if (const auto r = unpack(memory.first(raw), memory.subspan(raw, joined_size()), work); !r) {
+      return reloco::unexpected(r.error());
+    }
+    const std::size_t size = row_size(width_);
+    if (!unfilter_all(memory.first(raw), size)) {
+      return reloco::unexpected(error::bad_message);
+    }
+    for (std::size_t from = 1, to = 0; from < raw; from += size, to += size - 1) { // closer, over the filters' bytes
+      const span<std::byte> both = memory.subspan(to, from + size - 1 - to);
+      std::copy(both.begin() + static_cast<std::ptrdiff_t>(from - to), both.end(), both.begin());
+    }
+    for (std::size_t i = 0; i < colors; ++i) {
+      if (color_ == 3) {
+        RELOCO_UNSAFE("i is below the size of the palette, which `colors` is then") { palette[i] = entry(i); }
+      } else {
+        const auto v = static_cast<std::uint8_t>(i * 255U / (colors - 1));
+        const auto n = static_cast<unsigned>(i);
+        palette[i] = {v, v, v, is_transparent(n, n, n) ? std::uint8_t{0} : std::uint8_t{255}};
+      }
+    }
+    indexed_picture p;
+    p.pixels = memory.first((size - 1) * height_);
+    p.width = width_;
+    p.height = height_;
+    p.bits = bits_;
+    p.palette = palette.first(colors);
+    return p;
   }
 
 private:
@@ -394,58 +455,97 @@ private:
     return true;
   }
 
-  struct color {
-    std::uint8_t r{0};
-    std::uint8_t g{0};
-    std::uint8_t b{0};
-    std::uint8_t a{255};
-  };
-  /** @brief The @p x-th pixel of the row that begins at @p from; nothing if the palette does not have it. */
-  [[nodiscard]] bool load(span<const std::byte> row, std::size_t x, color &c) const noexcept {
-    const auto byte = [&row](std::size_t i) noexcept { return std::to_integer<std::uint8_t>(row[i]); };
-    if (bits_ < 8) {
-      const unsigned per_byte = 8U / bits_;
-      const unsigned shift = (per_byte - 1U - static_cast<unsigned>(x % per_byte)) * bits_;
-      const unsigned most = (1U << bits_) - 1U;
-      const unsigned v = byte(x / per_byte) >> shift & most;
-      if (color_ == 3) {
-        return look_up(v, c);
+  /** @brief The pixels of @p row from the number @p x on, as many as @p to takes: they have to be there. Whether the
+   * palette has all their colours. */
+  [[nodiscard]] RELOCO_NOINLINE bool load(span<const std::byte> row, std::size_t x, span<color> to) const noexcept {
+    const unsigned pixel = channels() * bits_;
+    RELOCO_ASSERT(row.size() >= ((x + to.size()) * pixel + 7U) / 8U, "png: fewer pixels than asked for");
+    if (color_ == 3) {
+      return load_palette(row, x, to);
+    }
+    if (bits_ == 8) {
+      load_pixels(row.subspan(x * channels()),
+                  color_ == 0   ? picture_format::gray8
+                  : color_ == 2 ? picture_format::rgb8
+                  : color_ == 4 ? picture_format::gray_alpha8
+                                : picture_format::rgba8,
+                  to);
+      if (!transparent_.empty()) {
+        for (color &c : to) {
+          c.a = is_transparent(c.r, c.g, c.b) ? 0 : 255;
+        }
       }
-      const auto g = static_cast<std::uint8_t>(v * (255U / most));
-      c = {g, g, g, is_transparent(v, v, v) ? std::uint8_t{0} : std::uint8_t{255}};
       return true;
     }
-    if (color_ == 3) {
-      return look_up(byte(x), c);
+    if (bits_ == 16) {
+      load_wide(row, x, to);
+      return true;
     }
-    const std::size_t step = bits_ / 8U;
-    const std::size_t at = x * channels() * step;
-    if (color_ == 0 || color_ == 4) {
-      c.r = c.g = c.b = byte(at);
-      c.a = color_ == 4 ? byte(at + step) : std::uint8_t{255};
-    } else {
-      c = {byte(at), byte(at + step), byte(at + 2 * step), color_ == 6 ? byte(at + 3 * step) : std::uint8_t{255}};
-    }
-    if (!transparent_.empty()) {
-      const auto whole = [&](std::size_t i) noexcept {
-        return step == 1 ? unsigned{byte(at + i)}
-                         : static_cast<unsigned>(byte(at + 2 * i)) << 8U | byte(at + 2 * i + 1);
-      };
-      const bool gray = color_ == 0;
-      if (is_transparent(whole(0), gray ? whole(0) : whole(1), gray ? whole(0) : whole(2))) {
-        c.a = 0;
+    const unsigned scale = 255U / ((1U << bits_) - 1U);
+    for (color &c : to) {
+      RELOCO_UNSAFE("the pixels up to x + to.size() are in the row: asserted above") {
+        const unsigned v = small(row, x++);
+        const auto g = static_cast<std::uint8_t>(v * scale);
+        c = {g, g, g, is_transparent(v, v, v) ? std::uint8_t{0} : std::uint8_t{255}};
       }
     }
     return true;
   }
-  [[nodiscard]] bool look_up(std::size_t i, color &c) const noexcept {
-    if (i >= palette_.size() / 3) {
-      return false;
+  /** @brief The number @p x of a row, of less than 8 bits. */
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a pixel of the row") unsigned small(span<const std::byte> row,
+                                                                                std::size_t x) const noexcept {
+    const std::size_t bit = x * bits_;
+    RELOCO_UNSAFE("the pixel is in the row, by the contract") {
+      return std::to_integer<unsigned>(row.unchecked_at(bit / 8U)) >> (8U - bits_ - bit % 8U) & ((1U << bits_) - 1U);
     }
-    const auto part = [&](std::size_t n) noexcept { return std::to_integer<std::uint8_t>(palette_[i * 3 + n]); };
-    c = {part(0), part(1), part(2),
-         i < transparent_.size() ? std::to_integer<std::uint8_t>(transparent_[i]) : std::uint8_t{255}};
+  }
+  [[nodiscard]] bool load_palette(span<const std::byte> row, std::size_t x, span<color> to) const noexcept {
+    const std::size_t colors = palette_.size() / 3;
+    for (color &c : to) {
+      RELOCO_UNSAFE("`load` asserted that the row has all these pixels, and i is compared before it is used") {
+        const std::size_t i = bits_ == 8 ? std::to_integer<std::size_t>(row.unchecked_at(x)) : small(row, x);
+        ++x;
+        if (i >= colors) {
+          return false;
+        }
+        c = entry(i);
+      }
+    }
     return true;
+  }
+  [[nodiscard]] RELOCO_UNSAFE("callers pass the number of a colour that is there") color
+      entry(std::size_t i) const noexcept {
+    RELOCO_UNSAFE("the palette has the colour, by the contract, and its alpha is only read if it is there") {
+      const auto part = [&](std::size_t n) noexcept {
+        return std::to_integer<std::uint8_t>(palette_.unchecked_at(i * 3 + n));
+      };
+      return {part(0), part(1), part(2),
+              i < transparent_.size() ? std::to_integer<std::uint8_t>(transparent_.unchecked_at(i))
+                                      : std::uint8_t{255}};
+    }
+  }
+  void load_wide(span<const std::byte> row, std::size_t x, span<color> to) const noexcept {
+    const std::size_t step = channels() * std::size_t{2};
+    const std::size_t green = is_gray() ? 0 : 1;
+    const std::size_t alpha = color_ == 4 ? 1 : 3;
+    std::size_t at = x * step;
+    for (color &c : to) {
+      RELOCO_UNSAFE("`load` asserted that the row has all these pixels, and none is read past its last channel") {
+        const auto whole = [&](std::size_t channel) noexcept {
+          return std::to_integer<unsigned>(row.unchecked_at(at + channel * 2)) << 8U |
+                 std::to_integer<unsigned>(row.unchecked_at(at + channel * 2 + 1));
+        };
+        const unsigned r = whole(0);
+        const unsigned g = whole(green);
+        const unsigned b = whole(green * 2);
+        c = {static_cast<std::uint8_t>(r >> 8U), static_cast<std::uint8_t>(g >> 8U), static_cast<std::uint8_t>(b >> 8U),
+             color_ >= 4 ? static_cast<std::uint8_t>(whole(alpha) >> 8U) : std::uint8_t{255}};
+        if (is_transparent(r, g, b)) {
+          c.a = 0;
+        }
+      }
+      at += step;
+    }
   }
   /** @brief Whether this is the colour that stands for "nothing here". */
   [[nodiscard]] bool is_transparent(unsigned r, unsigned g, unsigned b) const noexcept {
@@ -456,22 +556,6 @@ private:
            : transparent_.size() == 2 ? part(0) == r
                                       : false;
   }
-  static void store(span<std::byte> to, const color &c, picture_format f) noexcept {
-    if (f == picture_format::gray8) {
-      const bool gray = c.r == c.g && c.g == c.b;
-      to[0] =
-          gray ? std::byte{c.r} : static_cast<std::byte>((c.r * 77U + c.g * 150U + c.b * 29U + 128U) >> 8U); // BT.601
-      return;
-    }
-    const bool blue_first = f == picture_format::bgra8;
-    to[0] = std::byte{blue_first ? c.b : c.r};
-    to[1] = std::byte{c.g};
-    to[2] = std::byte{blue_first ? c.r : c.b};
-    if (f != picture_format::rgb8) {
-      to[3] = std::byte{c.a};
-    }
-  }
-
   /** @brief Makes the pixels of a row, whose bytes begin at @p from in the same memory, further on. */
   [[nodiscard]] RELOCO_NOINLINE bool convert(span<std::byte> memory, std::size_t from, std::uint32_t w, std::uint32_t y,
                                              const detail::png::pass &p, picture_format f) const noexcept {
@@ -479,12 +563,21 @@ private:
     const std::size_t size = row_size(w) - 1;
     std::size_t to = (std::size_t{width_} * (p.y + std::size_t{y} * p.dy) + p.x) * pixel;
     const std::size_t step = p.dx * pixel;
-    for (std::size_t x = 0; x < w; ++x, to += step) {
-      color c;
-      if (!load(memory.subspan(from, size), x, c)) {
+    array<color, detail::pixels::block> block{};
+    for (std::size_t x = 0; x < w;) {
+      const span<color> some = block.as_span().first(std::min<std::size_t>(block.size(), w - x));
+      if (!load(memory.subspan(from, size), x, some)) {
         return false;
       }
-      store(memory.subspan(to, pixel), c, f);
+      x += some.size();
+      if (p.dx == 1) {
+        store_pixels(some, memory.subspan(to, some.size() * pixel), f);
+        to += some.size() * pixel;
+        continue;
+      }
+      for (std::size_t i = 0; i < some.size(); ++i, to += step) {
+        store_pixels(some.subspan(i, 1), memory.subspan(to, pixel), f);
+      }
     }
     return true;
   }
@@ -502,8 +595,21 @@ private:
   std::size_t packed_{0};
 };
 
+namespace detail::png {
+/** @brief The format of a file that we write. */
+[[nodiscard]] constexpr picture_format written_format(picture_format f) noexcept {
+  return is_gray(f) ? (has_alpha(f) ? picture_format::gray_alpha8 : picture_format::gray8)
+                    : (has_alpha(f) ? picture_format::rgba8 : picture_format::rgb8);
+}
+[[nodiscard]] constexpr std::size_t written_bytes(picture_format f) noexcept {
+  return bytes_per_pixel(written_format(f));
+}
+} // namespace detail::png
+
 /** @brief The bytes of `scratch` that `write_png` needs. */
-[[nodiscard]] constexpr std::size_t png_scratch(const picture &p) noexcept { return (p.row_bytes() + 1) * p.height; }
+[[nodiscard]] constexpr std::size_t png_scratch(const picture &p) noexcept {
+  return (p.width * detail::png::written_bytes(p.format) + 1) * p.height;
+}
 /** @brief A size that is always enough for `write_png`. */
 [[nodiscard]] constexpr std::size_t png_bound(const picture &p) noexcept {
   return deflate_bound(png_scratch(p)) + detail::png::signature.size() + 3 * detail::png::chunk_around + 13;
@@ -511,46 +617,86 @@ private:
 
 namespace detail::png {
 
-/** @brief A byte of a row in the order that PNG has: red first. */
-[[nodiscard]] constexpr unsigned source(span<const std::byte> row, std::size_t i, bool blue_first) noexcept {
-  return std::to_integer<unsigned>(row[!blue_first || (i & 1U) != 0 ? i : i ^ 2U]);
-}
-
-/** @brief Writes a row with one of the filters. */
-inline void filter_row(span<const std::byte> row, span<const std::byte> above, unsigned filter, std::size_t bpp,
-                       bool blue_first, span<std::byte> out) noexcept {
-  out[0] = static_cast<std::byte>(filter);
-  for (std::size_t i = 0; i < row.size(); ++i) {
-    const unsigned a = i >= bpp ? source(row, i - bpp, blue_first) : 0;
-    const unsigned b = above.empty() ? 0 : source(above, i, blue_first);
-    const unsigned c = i >= bpp && !above.empty() ? source(above, i - bpp, blue_first) : 0;
-    out[i + 1] = static_cast<std::byte>(source(row, i, blue_first) - predict(filter, a, b, c));
-  }
-}
-/** @brief How far the bytes of a filtered row are from 0, which tells how well they will pack. */
-[[nodiscard]] inline std::size_t weight(span<const std::byte> filtered) noexcept {
-  std::size_t sum = 0;
-  for (const std::byte b : filtered.subspan(1)) {
-    const auto v = std::to_integer<unsigned>(b);
-    sum += v < 128 ? v : 256 - v;
+/** @brief How far the bytes of a row are from 0 after a filter, which tells how well they will pack. @p above is as
+ * long as @p row. */
+template <unsigned Filter>
+[[nodiscard]] std::size_t weight(span<const std::byte> row, span<const std::byte> above, std::size_t bpp) noexcept {
+  RELOCO_ASSERT(above.size() == row.size(), "png: rows of different sizes");
+  std::uint32_t sum = 0; // a row has less than 2^24 bytes for that; if more, the choice is not the best
+  const auto far = [](unsigned v) noexcept { return (v & 0xFFU) < 128 ? v & 0xFFU : 256U - (v & 0xFFU); };
+  const std::size_t n = row.size();
+  const std::size_t head = std::min(bpp, n);
+  RELOCO_UNSAFE("i < n, the size of both rows (asserted above), and i - bpp is only used from bpp on") {
+    const auto value = [](std::byte b) noexcept { return std::to_integer<unsigned>(b); };
+    for (std::size_t i = 0; i < head; ++i) {
+      sum += far(value(row.unchecked_at(i)) - predict(Filter, 0, value(above.unchecked_at(i)), 0));
+    }
+    for (std::size_t i = head; i < n; ++i) {
+      sum +=
+          far(value(row.unchecked_at(i)) - predict(Filter, value(row.unchecked_at(i - bpp)),
+                                                   value(above.unchecked_at(i)), value(above.unchecked_at(i - bpp))));
+    }
   }
   return sum;
 }
-/** @brief Tries all filters, and leaves the row with the best. */
-RELOCO_NOINLINE inline void best_filter(span<const std::byte> row, span<const std::byte> above, std::size_t bpp,
-                                        bool blue_first, span<std::byte> out) noexcept {
-  unsigned best = 0;
-  std::size_t least = std::numeric_limits<std::size_t>::max();
-  for (unsigned filter = 0; filter < 5; ++filter) {
-    filter_row(row, above, filter, bpp, blue_first, out);
-    const std::size_t w = weight(out);
-    if (w < least) {
-      least = w;
-      best = filter;
+/** @brief Filters a row where it is, from the end, as each byte needs those before it as they were. */
+RELOCO_NOINLINE inline void filter_row(span<std::byte> row, span<const std::byte> above, unsigned filter,
+                                       std::size_t bpp) noexcept {
+  RELOCO_ASSERT(above.empty() || above.size() == row.size(), "png: rows of different sizes");
+  const bool first = above.empty();
+  RELOCO_UNSAFE("i < row.size(), which is also above's unless that is not used, and i - bpp is only used from bpp on") {
+    const auto value = [](std::byte b) noexcept { return std::to_integer<unsigned>(b); };
+    for (std::size_t i = row.size(); filter != 0 && i-- > 0;) {
+      const unsigned a = i >= bpp ? value(row.unchecked_at(i - bpp)) : 0;
+      const unsigned b = first ? 0 : value(above.unchecked_at(i));
+      const unsigned c = first || i < bpp ? 0 : value(above.unchecked_at(i - bpp));
+      row.unchecked_at(i) = static_cast<std::byte>(value(row.unchecked_at(i)) - predict(filter, a, b, c));
     }
   }
-  if (best != 4) {
-    filter_row(row, above, best, bpp, blue_first, out);
+}
+/** @brief The filter that leaves the bytes closest to 0. */
+[[nodiscard]] RELOCO_NOINLINE inline unsigned best_filter(span<const std::byte> row, span<const std::byte> above,
+                                                          std::size_t bpp) noexcept {
+  const array<std::size_t, 5> weights{{weight<0>(row, above, bpp), weight<1>(row, above, bpp),
+                                       weight<2>(row, above, bpp), weight<3>(row, above, bpp),
+                                       weight<4>(row, above, bpp)}};
+  unsigned best = 0;
+  for (unsigned i = 1; i < weights.size(); ++i) {
+    best = weights[i] < weights[best] ? i : best;
+  }
+  return best;
+}
+/** @brief Filters all rows where they are, from the last one, as each needs the one above as it was. */
+RELOCO_NOINLINE inline void filter_all(span<std::byte> rows, std::size_t size, std::size_t bpp) noexcept {
+  for (std::size_t end = rows.size(); end != 0; end -= size) {
+    const auto [before, rest] = rows.split_at(end - size);
+    const span<std::byte> row = rest.first(size);
+    if (before.empty()) {
+      row[0] = std::byte{1}; // the only one with nothing above it: as good a guess as any
+      filter_row(row.subspan(1), {}, 1, bpp);
+    } else {
+      const span<const std::byte> above = before.subspan(before.size() - size + 1);
+      const unsigned filter = best_filter(row.subspan(1), above, bpp);
+      row[0] = static_cast<std::byte>(filter);
+      filter_row(row.subspan(1), above, filter, bpp);
+    }
+  }
+}
+/** @brief The pixels of @p from, as the file has them. */
+RELOCO_NOINLINE inline void put_row(span<const std::byte> from, picture_format f, span<std::byte> to) noexcept {
+  const picture_format format = written_format(f);
+  if (f == format) {
+    to.copy_from(from);
+    return;
+  }
+  const std::size_t in = bytes_per_pixel(f);
+  const std::size_t out = bytes_per_pixel(format);
+  array<color, pixels::block> block{};
+  for (std::size_t x = 0; x < from.size() / in;) {
+    const span<color> some = block.as_span().first(std::min(block.size(), from.size() / in - x));
+    load_pixels(from.subspan(x * in), f, some);
+    store_pixels(some, to.subspan(x * out), format);
+    x += some.size();
   }
 }
 
@@ -562,6 +708,57 @@ RELOCO_NOINLINE inline void best_filter(span<const std::byte> row, span<const st
   const std::uint32_t crc = crc32::compute(span<const std::byte>(out).subspan(at + 4, size + 4));
   store32(out.subspan(at + 8 + size, 4), crc);
   return at + size + chunk_around;
+}
+
+struct RELOCO_POINTER file_header {
+  std::uint32_t width{0};
+  std::uint32_t height{0};
+  std::uint8_t bits{8};
+  std::uint8_t color{0};
+  span<const reloco::color> palette{};
+};
+/** @brief Writes a file with these rows, which have their filters. */
+[[nodiscard]] RELOCO_NOINLINE inline result<std::size_t> finish_file(const file_header &h, span<const std::byte> rows,
+                                                                     span<std::byte> out, deflate_space work,
+                                                                     deflate_level level) noexcept {
+  const std::size_t colors = h.palette.size();
+  const bool alpha =
+      std::any_of(h.palette.begin(), h.palette.end(), [](const reloco::color &c) noexcept { return c.a != 255; });
+  const std::size_t before = signature.size() + 13 + chunk_around + 8 + (colors != 0 ? colors * 3 + chunk_around : 0) +
+                             (alpha ? colors + chunk_around : 0); // up to the data of IDAT
+  constexpr std::size_t after = 4 + chunk_around;
+  if (out.size() < before + after) {
+    return reloco::unexpected(error::capacity_exceeded);
+  }
+  for (std::size_t i = 0; i < signature.size(); ++i) {
+    out[i] = std::byte{signature[i]};
+  }
+  const span<std::byte> header = out.subspan(signature.size() + 8, 13);
+  store32(header, h.width);
+  store32(header.subspan(4), h.height);
+  header[8] = std::byte{h.bits};
+  header[9] = std::byte{h.color};
+  header[10] = header[11] = header[12] = std::byte{0};
+  std::size_t at = close_chunk(out, signature.size(), ihdr, 13);
+  if (colors != 0) {
+    store_pixels(h.palette, out.subspan(at + 8, colors * 3), picture_format::rgb8);
+    at = close_chunk(out, at, plte, colors * 3);
+  }
+  if (alpha) {
+    for (std::size_t i = 0; i < colors; ++i) {
+      out[at + 8 + i] = std::byte{h.palette[i].a};
+    }
+    at = close_chunk(out, at, trns, colors);
+  }
+  const auto size = zlib_compress(rows, out.subspan(before, out.size() - before - after), work, level);
+  if (!size) {
+    return reloco::unexpected(size.error());
+  }
+  if (*size > 0x7FFFFFFF) {
+    return reloco::unexpected(error::capacity_exceeded);
+  }
+  at = close_chunk(out, at, idat, *size);
+  return close_chunk(out, at, iend, 0);
 }
 
 } // namespace detail::png
@@ -578,37 +775,55 @@ write_png(const picture &p, span<std::byte> out, span<std::byte> scratch, detail
   if (!p.is_valid() || p.width > 0x7FFFFFFF || p.height > 0x7FFFFFFF) {
     return reloco::unexpected(error::invalid_argument);
   }
-  constexpr std::size_t before = signature.size() + 13 + chunk_around + 8; // up to the data of IDAT
-  constexpr std::size_t after = 4 + chunk_around;
-  const std::size_t row = p.row_bytes() + 1;
-  if (scratch.size() / row < p.height || out.size() < before + after) {
+  const std::size_t bpp = written_bytes(p.format);
+  const std::size_t row = p.width * bpp + 1;
+  if (scratch.size() / row < p.height) {
     return reloco::unexpected(error::capacity_exceeded);
   }
-  const std::size_t bpp = bytes_per_pixel(p.format);
   for (std::uint32_t y = 0; y < p.height; ++y) {
-    best_filter(p.row(y), y == 0 ? span<const std::byte>() : p.row(y - 1), bpp, p.format == picture_format::bgra8,
-                scratch.subspan(row * y, row));
+    put_row(p.row(y), p.format, scratch.subspan(row * y + 1, row - 1));
   }
-  for (std::size_t i = 0; i < signature.size(); ++i) {
-    out[i] = std::byte{signature[i]};
+  filter_all(scratch.first(row * p.height), row, bpp);
+  file_header h;
+  h.width = p.width;
+  h.height = p.height;
+  h.color = static_cast<std::uint8_t>((is_gray(p.format) ? 0 : 2) + (has_alpha(p.format) ? 4 : 0));
+  return finish_file(h, scratch.first(row * p.height), out, work, level);
+}
+
+/** @brief The bytes of `scratch` that `write_png` needs. */
+[[nodiscard]] constexpr std::size_t png_scratch(const indexed_picture &p) noexcept {
+  return (p.row_bytes() + 1) * p.height;
+}
+/** @brief A size that is always enough for `write_png`. */
+[[nodiscard]] constexpr std::size_t png_bound(const indexed_picture &p) noexcept {
+  return deflate_bound(png_scratch(p)) + detail::png::signature.size() + 5 * detail::png::chunk_around + 13 +
+         p.palette.size() * 4;
+}
+/** @brief The same for a picture with a palette, which stays one. */
+[[nodiscard]] RELOCO_NOINLINE inline result<std::size_t>
+write_png(const indexed_picture &p, span<std::byte> out, span<std::byte> scratch, detail::deflate_space work,
+          deflate_level level = deflate_level::balanced) noexcept {
+  using namespace detail::png;
+  if (!p.is_valid() || p.width > 0x7FFFFFFF || p.height > 0x7FFFFFFF) {
+    return reloco::unexpected(error::invalid_argument);
   }
-  const span<std::byte> header = out.subspan(signature.size() + 8, 13);
-  store32(header, p.width);
-  store32(header.subspan(4), p.height);
-  header[8] = std::byte{8};
-  header[9] = p.format == picture_format::gray8 ? std::byte{0} : bpp == 3 ? std::byte{2} : std::byte{6};
-  header[10] = header[11] = header[12] = std::byte{0};
-  std::size_t at = close_chunk(out, signature.size(), ihdr, 13);
-  const auto size = zlib_compress(span<const std::byte>(scratch).first(row * p.height),
-                                  out.subspan(before, out.size() - before - after), work, level);
-  if (!size) {
-    return reloco::unexpected(size.error());
-  }
-  if (*size > 0x7FFFFFFF) {
+  const std::size_t row = p.row_bytes() + 1;
+  if (scratch.size() / row < p.height) {
     return reloco::unexpected(error::capacity_exceeded);
   }
-  at = close_chunk(out, at, idat, *size);
-  return close_chunk(out, at, iend, 0);
+  for (std::uint32_t y = 0; y < p.height; ++y) {
+    const span<std::byte> to = scratch.subspan(row * y, row);
+    to[0] = std::byte{0}; // numbers of colours have no order that a filter could use
+    to.subspan(1).copy_from(p.row(y));
+  }
+  file_header h;
+  h.width = p.width;
+  h.height = p.height;
+  h.bits = static_cast<std::uint8_t>(p.bits);
+  h.color = 3;
+  h.palette = p.palette;
+  return finish_file(h, scratch.first(row * p.height), out, work, level);
 }
 
 } // namespace reloco

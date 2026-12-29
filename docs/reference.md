@@ -229,6 +229,10 @@ where, not a tutorial.
 | `reed_solomon.hpp` | `reed_solomon<Parity, Field, FirstRoot>` | Corrects damaged bytes, twice as many if it is known where they are |
 | `png.hpp` | `png_reader`, `write_png`, `picture` | Reads every kind of PNG and writes them, in the caller's memory |
 | `qoi.hpp` | `read_qoi`, `write_qoi` | The same for QOI files: larger, and many times faster |
+| `pixel_convert.hpp` | `convert_picture`, `conversion`, `blend` | Pictures from one of 18 pixel formats to another, with dithering |
+| `indexed_picture.hpp` | `index_picture`, `make_palette`, `gray_palette`, `indexed_picture` | Pictures with a palette, in 1, 2, 4 or 8 bits |
+| `yuv.hpp` | `convert_yuv`, `make_yuv`, `yuv_picture` | Pictures of cameras and videos: I420, NV12, NV21, YUYV, UYVY |
+| `color_math.hpp` | `to_hsv`, `to_color`, `srgb_to_linear`, `linear_to_srgb`, `premultiply` | Calculates with colours, in integers |
 | `qr_code.hpp` | `qr_code<MaxVersion>`, `qr_protection` | Makes QR codes, without allocating |
 | `erasure_code.hpp` | `erasure_encode`, `erasure_update`, `erasure_rebuild`, `erasure_workspace` | Blocks that are lost come back from the others, as in RAID |
 | `secded.hpp` | `secded_encode`, `secded_decode`, `secded_state` | One wrong bit of a word is corrected and two are noticed, as in ECC memory |
@@ -4997,8 +5001,13 @@ if (!boot.finish()) { /* do not start it */ }
 
 `include/reloco/picture.hpp`, `include/reloco/png.hpp`, `include/reloco/qoi.hpp`
 
-Icons, boot logos and screenshots, without an allocation. A `picture` says where pixels are and what they are like:
-`gray8`, `rgb8`, `rgba8` or `bgra8`, with any number of bytes from one row to the next.
+Icons, boot logos and screenshots, without an allocation. A `picture` says where pixels are and what they are like, with
+any number of bytes from one row to the next. The formats are named after the bytes in memory, or after the bits of a
+little-endian number from the highest down:
+
+- bytes: `gray8`, `gray_alpha8`, `rgb8`, `bgr8`, `rgba8`, `bgra8`, `argb8`, `abgr8`, `rgbx8`, `bgrx8`;
+- bits: `rgb565`, `bgr565`, `rgb555`, `argb1555`, `argb4444`, `rgb332`, `xrgb2101010`, and `rgb565_be`, which most small
+  displays want.
 
 ```cpp
 static reloco::inflate_workspace work;
@@ -5016,7 +5025,41 @@ auto size = reloco::write_png(screen, out, scratch, pack, reloco::deflate_level:
 - All kinds of PNG are read, and converted to the format that you ask for. Gamma and colour profiles are ignored.
 - Compare `room` with what you have before you get memory: a tiny file may declare a picture of any size.
 - `write_png` needs `png_scratch(picture)` bytes besides the output, about as much as the pixels.
-- QOI needs only a `qoi_workspace` of 256 bytes, and takes a tenth of the time.
+- `read_indexed` leaves a picture with a palette, or with few grays, as it is: 1 to 8 bits for a pixel.
+- QOI needs only a `qoi_workspace` of 256 bytes, and is several times faster.
+
+## `pixel_convert.hpp` / `indexed_picture.hpp` / `yuv.hpp` / `color_math.hpp`
+
+`include/reloco/pixel_convert.hpp`, `include/reloco/indexed_picture.hpp`, `include/reloco/yuv.hpp`,
+`include/reloco/color_math.hpp`
+
+Pictures in the format that something else wants. All of it works in integers and in your memory.
+
+```cpp
+auto shown = reloco::convert_picture(logo, reloco::picture_format::rgb565_be, out);        // result<picture>
+
+reloco::conversion how;
+how.background = reloco::color{255, 255, 255, 255};            // behind what is transparent
+how.errors = numbers;                                          // conversion_errors(width) of them: dithers
+
+constexpr auto grays = reloco::gray_palette<2>();              // an e-paper display
+auto page = reloco::index_picture(photo, 2, grays, out, how);  // result<indexed_picture>
+
+static reloco::palette_workspace work;
+auto n = reloco::make_palette(screen, colors, work);           // the colours that fit best
+auto small = reloco::index_picture(screen, 8, colors.as_span().first(*n), out, {}, work);
+auto size = reloco::write_png(*small, file, scratch, pack);    // and stays a palette in the file
+
+reloco::yuv_picture frame;
+frame.bytes = buffer; frame.width = 640; frame.height = 480; frame.layout = reloco::yuv_layout::yuyv;
+auto photo = reloco::convert_yuv(frame, reloco::picture_format::rgb8, out);
+```
+
+- `out` must not be where the picture is. `picture_size`, `indexed_size` and `yuv_size` say how much it needs.
+- Give `index_picture` a `palette_workspace` if the palette is large: the result is the same, several times faster.
+- `yuv_picture` has a matrix (BT.601, BT.709 or BT.2020) and a range, which nothing in the data tells: ask the camera.
+- The numbers of a colour are not in proportion to its light. `srgb_to_linear` and `linear_to_srgb` convert them, for
+  LEDs, and to add or scale colours so that it looks right.
 
 ## `mail.hpp` / `smtp.hpp` / `io/smtp.hpp`
 

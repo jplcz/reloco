@@ -24,6 +24,7 @@
  */
 
 #include "array.hpp"
+#include "detail/assert.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
@@ -51,15 +52,7 @@ struct qoi_info {
 
 namespace detail::qoi {
 
-struct pixel {
-  std::uint8_t r{0};
-  std::uint8_t g{0};
-  std::uint8_t b{0};
-  std::uint8_t a{255};
-  friend constexpr bool operator==(const pixel &x, const pixel &y) noexcept {
-    return x.r == y.r && x.g == y.g && x.b == y.b && x.a == y.a;
-  }
-};
+using pixel = color;
 [[nodiscard]] constexpr std::size_t place(const pixel &p) noexcept {
   return (p.r * 3U + p.g * 5U + p.b * 7U + p.a * 11U) % 64U;
 }
@@ -68,45 +61,15 @@ struct pixel {
 inline constexpr std::size_t header_size = 14;
 inline constexpr std::size_t end_size = 8; // seven times 0, and 1
 
-[[nodiscard]] constexpr pixel load(span<const std::byte> at, picture_format f) noexcept {
-  const auto byte = [&at](std::size_t i) noexcept { return std::to_integer<std::uint8_t>(at[i]); };
-  switch (f) {
-  case picture_format::gray8:
-    return {byte(0), byte(0), byte(0), 255};
-  case picture_format::rgb8:
-    return {byte(0), byte(1), byte(2), 255};
-  case picture_format::rgba8:
-    return {byte(0), byte(1), byte(2), byte(3)};
-  case picture_format::bgra8:
-    return {byte(2), byte(1), byte(0), byte(3)};
-  }
-  return {};
-}
-constexpr void store(const pixel &p, span<std::byte> at, picture_format f) noexcept {
-  switch (f) {
-  case picture_format::gray8:
-    at[0] = static_cast<std::byte>((p.r * 77U + p.g * 150U + p.b * 29U + 128U) >> 8U); // BT.601
-    return;
-  case picture_format::rgb8:
-  case picture_format::rgba8:
-    at[0] = std::byte{p.r};
-    at[1] = std::byte{p.g};
-    at[2] = std::byte{p.b};
-    break;
-  case picture_format::bgra8:
-    at[0] = std::byte{p.b};
-    at[1] = std::byte{p.g};
-    at[2] = std::byte{p.r};
-    break;
-  }
-  if (f != picture_format::rgb8) {
-    at[3] = std::byte{p.a};
-  }
-}
-
-/** @brief The bytes of a file, one after another; the caller knows that there is room. */
+/** @brief The bytes of a file, one after another. */
 struct RELOCO_POINTER output {
-  void put(unsigned v) noexcept { out[size++] = std::byte{low(v)}; }
+  /** @brief The caller has compared `left` with what it puts. */
+  void put(unsigned v) noexcept {
+    RELOCO_DEBUG_ASSERT(size < out.size(), "qoi: no room");
+    RELOCO_UNSAFE("write_qoi looks at left() before each pixel, for the most that one takes, and before the end") {
+      out.unchecked_at(size++) = std::byte{low(v)};
+    }
+  }
   [[nodiscard]] std::size_t left() const noexcept { return out.size() - size; }
   span<std::byte> out;
   std::size_t size{0};
@@ -149,39 +112,52 @@ struct qoi_workspace {
   if (size > out.size()) {
     return reloco::unexpected(error::capacity_exceeded);
   }
-  const std::size_t step = bytes_per_pixel(format);
   work.seen.fill(pixel{0, 0, 0, 0});
   pixel p;
   unsigned run = 0;
   std::size_t in = header_size;
-  for (std::size_t at = 0; at < size; at += step) {
-    if (run != 0) {
-      --run;
-    } else {
+  const std::size_t step = bytes_per_pixel(format);
+  array<pixel, detail::pixels::block> block{};
+  for (std::size_t at = 0; at < size;) {
+    const span<pixel> some = block.as_span().first(std::min(block.size(), (size - at) / step));
+    for (pixel &to : some) {
+      if (run != 0) {
+        --run;
+        to = p;
+        continue;
+      }
       const std::size_t left = file.size() - in;
-      const unsigned tag = left != 0 ? std::to_integer<unsigned>(file[in]) : 0;
-      const std::size_t length = tag == 0xFFU ? 5 : tag == 0xFEU ? 4 : tag >> 6U == 2U ? 2 : 1;
-      if (left < length) {
-        return reloco::unexpected(error::bad_message);
+      RELOCO_UNSAFE(
+          "`left` is compared with the length of each code before its bytes are read, and a place in `seen` is "
+          "below 64, its size") {
+        const unsigned tag = left != 0 ? std::to_integer<unsigned>(file.unchecked_at(in)) : 0;
+        const std::size_t length = tag == 0xFFU ? 5 : tag == 0xFEU ? 4 : tag >> 6U == 2U ? 2 : 1;
+        if (left < length) {
+          return reloco::unexpected(error::bad_message);
+        }
+        const auto byte = [&file, in](std::size_t i) noexcept {
+          return std::to_integer<std::uint8_t>(file.unchecked_at(in + i));
+        };
+        if (tag >= 0xFEU) {
+          p = {byte(1), byte(2), byte(3), tag == 0xFFU ? byte(4) : p.a};
+        } else if (tag >> 6U == 0) {
+          p = work.seen.unchecked_at(tag);
+        } else if (tag >> 6U == 1) {
+          p = {low(p.r + (tag >> 4U & 3U) - 2U), low(p.g + (tag >> 2U & 3U) - 2U), low(p.b + (tag & 3U) - 2U), p.a};
+        } else if (tag >> 6U == 2) {
+          const unsigned green = (tag & 63U) - 32U;
+          const unsigned more = byte(1);
+          p = {low(p.r + green + (more >> 4U) - 8U), low(p.g + green), low(p.b + green + (more & 15U) - 8U), p.a};
+        } else {
+          run = tag & 63U;
+        }
+        in += length;
+        work.seen.unchecked_at(place(p)) = p;
       }
-      const auto byte = [&file, in](std::size_t i) noexcept { return std::to_integer<std::uint8_t>(file[in + i]); };
-      if (tag >= 0xFEU) {
-        p = {byte(1), byte(2), byte(3), tag == 0xFFU ? byte(4) : p.a};
-      } else if (tag >> 6U == 0) {
-        p = work.seen[tag];
-      } else if (tag >> 6U == 1) {
-        p = {low(p.r + (tag >> 4U & 3U) - 2U), low(p.g + (tag >> 2U & 3U) - 2U), low(p.b + (tag & 3U) - 2U), p.a};
-      } else if (tag >> 6U == 2) {
-        const unsigned green = (tag & 63U) - 32U;
-        const unsigned more = byte(1);
-        p = {low(p.r + green + (more >> 4U) - 8U), low(p.g + green), low(p.b + green + (more & 15U) - 8U), p.a};
-      } else {
-        run = tag & 63U;
-      }
-      in += length;
-      work.seen[place(p)] = p;
+      to = p;
     }
-    store(p, out.subspan(at, step), format);
+    store_pixels(some, out.subspan(at, some.size() * step), format);
+    at += some.size() * step;
   }
   if (run != 0 || file.size() - in < end_size) {
     return reloco::unexpected(error::bad_message);
@@ -196,9 +172,8 @@ struct qoi_workspace {
 
 /** @brief A size that is always enough for `write_qoi`. */
 [[nodiscard]] constexpr std::size_t qoi_bound(const picture &p) noexcept {
-  const bool alpha = p.format == picture_format::rgba8 || p.format == picture_format::bgra8;
   return detail::qoi::header_size + detail::qoi::end_size +
-         std::size_t{p.width} * p.height * (alpha ? std::size_t{5} : std::size_t{4});
+         std::size_t{p.width} * p.height * (has_alpha(p.format) ? std::size_t{5} : std::size_t{4});
 }
 
 /** @brief Writes @p p as a .qoi file: its size. `invalid_argument` for a picture whose pixels are not all there. */
@@ -223,57 +198,63 @@ struct qoi_workspace {
   for (unsigned shift = 32; shift != 0; shift -= 8) {
     o.put(p.height >> (shift - 8U));
   }
-  o.put(step == 4 ? 4 : 3);
+  o.put(has_alpha(p.format) ? 4 : 3);
   o.put(0); // sRGB
   work.seen.fill(pixel{0, 0, 0, 0});
   pixel last;
   unsigned run = 0;
+  array<pixel, detail::pixels::block> block{};
   for (std::uint32_t y = 0; y < p.height; ++y) {
     const span<const std::byte> row = p.row(y);
-    for (std::size_t at = 0; at < row.size(); at += step) {
-      const pixel now = load(row.subspan(at, step), p.format);
-      if (o.left() < 6) { // the most that one pixel takes, with the run before it
-        return reloco::unexpected(error::capacity_exceeded);
-      }
-      if (now == last) {
-        if (++run == 62) {
+    for (std::size_t x = 0; x < p.width;) {
+      const span<pixel> some = block.as_span().first(std::min<std::size_t>(block.size(), p.width - x));
+      load_pixels(row.subspan(x * step), p.format, some);
+      x += some.size();
+      for (const pixel now : some) {
+        if (o.left() < 6) { // the most that one pixel takes, with the run before it
+          return reloco::unexpected(error::capacity_exceeded);
+        }
+        if (now == last) {
+          if (++run == 62) {
+            o.put(0xC0U | (run - 1U));
+            run = 0;
+          }
+          continue;
+        }
+        if (run != 0) {
           o.put(0xC0U | (run - 1U));
           run = 0;
         }
-        continue;
+        const std::size_t where = place(now);
+        const unsigned r = low(static_cast<unsigned>(now.r) - last.r);
+        const unsigned g = low(static_cast<unsigned>(now.g) - last.g);
+        const unsigned b = low(static_cast<unsigned>(now.b) - last.b);
+        const unsigned rg = low(r - g + 8U);
+        const unsigned bg = low(b - g + 8U);
+        pixel &known = work.seen[where];
+        if (known == now) {
+          o.put(static_cast<unsigned>(where));
+        } else if (now.a != last.a) {
+          o.put(0xFF);
+          o.put(now.r);
+          o.put(now.g);
+          o.put(now.b);
+          o.put(now.a);
+        } else if (low(r + 2U) < 4 && low(g + 2U) < 4 && low(b + 2U) < 4) {
+          o.put(0x40U | static_cast<unsigned>(low(r + 2U)) << 4U | static_cast<unsigned>(low(g + 2U)) << 2U |
+                low(b + 2U));
+        } else if (low(g + 32U) < 64 && rg < 16 && bg < 16) {
+          o.put(0x80U | low(g + 32U));
+          o.put(rg << 4U | bg);
+        } else {
+          o.put(0xFE);
+          o.put(now.r);
+          o.put(now.g);
+          o.put(now.b);
+        }
+        known = now;
+        last = now;
       }
-      if (run != 0) {
-        o.put(0xC0U | (run - 1U));
-        run = 0;
-      }
-      const std::size_t where = place(now);
-      const unsigned r = low(static_cast<unsigned>(now.r) - last.r);
-      const unsigned g = low(static_cast<unsigned>(now.g) - last.g);
-      const unsigned b = low(static_cast<unsigned>(now.b) - last.b);
-      const unsigned rg = low(r - g + 8U);
-      const unsigned bg = low(b - g + 8U);
-      if (work.seen[where] == now) {
-        o.put(static_cast<unsigned>(where));
-      } else if (now.a != last.a) {
-        o.put(0xFF);
-        o.put(now.r);
-        o.put(now.g);
-        o.put(now.b);
-        o.put(now.a);
-      } else if (low(r + 2U) < 4 && low(g + 2U) < 4 && low(b + 2U) < 4) {
-        o.put(0x40U | static_cast<unsigned>(low(r + 2U)) << 4U | static_cast<unsigned>(low(g + 2U)) << 2U |
-              low(b + 2U));
-      } else if (low(g + 32U) < 64 && rg < 16 && bg < 16) {
-        o.put(0x80U | low(g + 32U));
-        o.put(rg << 4U | bg);
-      } else {
-        o.put(0xFE);
-        o.put(now.r);
-        o.put(now.g);
-        o.put(now.b);
-      }
-      work.seen[where] = now;
-      last = now;
     }
   }
   if (o.left() < end_size + (run != 0 ? 1U : 0U)) {

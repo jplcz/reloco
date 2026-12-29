@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// png.hpp and qoi.hpp.
+// png.hpp, qoi.hpp, pixel_convert.hpp, indexed_picture.hpp and yuv.hpp.
 //
 // Input: [what] [format] then a file, a PNG header with rows (packed and put into a file here, so that the fuzzer
 // reaches the pixels), or pixels.
@@ -15,6 +15,7 @@
 #include <reloco/deflate.hpp>
 #include <reloco/png.hpp>
 #include <reloco/qoi.hpp>
+#include <reloco/yuv.hpp>
 
 #include <algorithm>
 #include <vector>
@@ -30,6 +31,7 @@ constexpr std::size_t most = 1U << 20U;
 reloco::inflate_workspace unpack;
 reloco::basic_deflate_workspace<9> pack;
 reloco::qoi_workspace qoi;
+reloco::palette_workspace colors;
 
 void check_same(const picture &a, const picture &b) {
   RELOCO_FUZZ_CHECK(a.width == b.width && a.height == b.height && a.pixels.size() == b.pixels.size());
@@ -50,11 +52,20 @@ void read_png(span<const std::byte> file, picture_format f) {
     return;
   }
   RELOCO_FUZZ_CHECK(p->is_valid() && p->width == png->width() && p->height == png->height());
-  const std::size_t step = bytes_per_pixel(f);
-  for (std::size_t i = 0; step >= 3 && i < p->pixels.size() / step; ++i) {
-    RELOCO_FUZZ_CHECK(p->pixels[i * step + 1] == rgba->pixels[i * 4 + 1]);
-    RELOCO_FUZZ_CHECK(p->pixels[i * step] == rgba->pixels[i * 4 + (f == picture_format::bgra8 ? 2 : 0)]);
-    RELOCO_FUZZ_CHECK(png->has_alpha() || rgba->pixels[i * 4 + 3] == std::byte{255});
+  bytes same(p->pixels.size());
+  const auto q = convert_picture(*rgba, f, same);
+  RELOCO_FUZZ_CHECK(q);
+  check_same(*p, *q);
+  if (!png->is_indexed()) {
+    return;
+  }
+  bytes small(png->indexed_room());
+  std::vector<reloco::color> palette(std::size_t{1} << png->bits());
+  const auto indexed = png->read_indexed(small, palette, unpack);
+  RELOCO_FUZZ_CHECK(indexed);
+  const auto r = convert_picture(*indexed, f, same); // not if a pixel has a colour that is not there
+  if (r) {
+    check_same(*p, *r);
   }
 }
 void read_qoi_file(span<const std::byte> file, picture_format f) {
@@ -123,11 +134,8 @@ void write_both(span<const std::byte> in, picture_format f) {
   if (p.height == 0) {
     return;
   }
-  bytes plain;
-  for (std::uint32_t y = 0; y < p.height; ++y) {
-    const auto row = p.row(y);
-    plain.insert(plain.end(), row.begin(), row.end());
-  }
+  bytes plain(picture_size(p.width, p.height, f)); // without what a format has no use for
+  RELOCO_FUZZ_CHECK(convert_picture(p, f, plain));
   picture same = p;
   same.pixels = plain;
   same.stride = 0;
@@ -151,13 +159,79 @@ void write_both(span<const std::byte> in, picture_format f) {
   check_same(*again, same);
 }
 
+/** To a palette, and to what videos have, and back. */
+void convert(span<const std::byte> in, picture_format f) {
+  if (in.size() < 6) {
+    return;
+  }
+  const auto byte = [&in](std::size_t i) { return std::to_integer<unsigned>(in[i]); };
+  picture p;
+  p.width = byte(0) + 1U;
+  p.format = f;
+  const unsigned bits = 1U << byte(1) % 4U;
+  const auto to = static_cast<picture_format>(byte(2) % reloco::picture_format_count);
+  const auto layout = static_cast<reloco::yuv_layout>(byte(3) % 5U);
+  const auto matrix = static_cast<reloco::yuv_matrix>(byte(4) % 3U);
+  const auto range = static_cast<reloco::yuv_range>(byte(4) / 3U % 2U);
+  const unsigned flags = byte(5);
+  p.pixels = in.subspan(6);
+  p.height = static_cast<std::uint32_t>(p.pixels.size() / (p.width * bytes_per_pixel(f)));
+  if (p.height == 0) {
+    return;
+  }
+  std::vector<std::int16_t> errors(reloco::conversion_errors(p.width));
+  reloco::conversion how;
+  if (flags % 2U != 0) {
+    how.errors = errors;
+  }
+  if (flags / 2U % 2U != 0) {
+    how.background = reloco::color{static_cast<std::uint8_t>(flags), 7, 200, static_cast<std::uint8_t>(~flags)};
+  }
+  bytes out(picture_size(p.width, p.height, to));
+  RELOCO_FUZZ_CHECK(convert_picture(p, to, out, how));
+
+  std::vector<reloco::color> palette(1U + flags / 4U % (1U << bits));
+  const auto n = make_palette(p, palette, colors);
+  RELOCO_FUZZ_CHECK(n && *n != 0 && *n <= palette.size());
+  const auto chosen = span<const reloco::color>(palette).first(*n);
+  bytes one(reloco::indexed_size(p.width, p.height, bits));
+  bytes two(one.size());
+  const auto a = index_picture(p, bits, chosen, one, how);
+  const auto b = index_picture(p, bits, chosen, two, how, colors);
+  RELOCO_FUZZ_CHECK(a && b && one == two);
+  RELOCO_FUZZ_CHECK(convert_picture(*a, to, out));
+
+  bytes video(yuv_size(p.width, p.height, layout));
+  const auto y = make_yuv(p, layout, matrix, range, video);
+  RELOCO_FUZZ_CHECK(y && y->is_valid());
+  RELOCO_FUZZ_CHECK(convert_yuv(*y, to, out));
+}
+/** Whatever a camera may say. */
+void read_yuv(span<const std::byte> in, picture_format f) {
+  if (in.size() < 6) {
+    return;
+  }
+  const auto byte = [&in](std::size_t i) { return std::to_integer<unsigned>(in[i]); };
+  reloco::yuv_picture p;
+  p.width = byte(0);
+  p.height = byte(1);
+  p.stride = byte(2);
+  p.layout = static_cast<reloco::yuv_layout>(byte(3) % 5U);
+  p.matrix = static_cast<reloco::yuv_matrix>(byte(4) % 3U);
+  p.range = static_cast<reloco::yuv_range>(byte(5) % 2U);
+  const bytes exact(in.begin() + 6, in.end()); // for the sanitizer
+  p.bytes = exact;
+  bytes out(picture_size(p.width, p.height, f));
+  RELOCO_FUZZ_CHECK(convert_yuv(p, f, out).has_value() == p.is_valid());
+}
+
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
   reloco_fuzz::input in(data, size);
   const std::uint8_t what = in.take_byte();
-  const auto f = static_cast<picture_format>(in.take_byte() % 4);
-  switch (what % 4) {
+  const auto f = static_cast<picture_format>(in.take_byte() % reloco::picture_format_count);
+  switch (what % 6) {
   case 0:
     read_png(in.bytes(), f);
     break;
@@ -167,8 +241,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   case 2:
     read_made(in.bytes(), f);
     break;
-  default:
+  case 3:
     write_both(in.bytes(), f);
+    break;
+  case 4:
+    convert(in.bytes(), f);
+    break;
+  default:
+    read_yuv(in.bytes(), f);
   }
   return 0;
 }
