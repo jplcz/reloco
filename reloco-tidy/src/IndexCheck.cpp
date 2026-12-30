@@ -43,7 +43,7 @@ std::optional<std::uint64_t> sizeOf(const CXXMethodDecl *m) {
 
 // Code that never runs as written: an operand of sizeof or noexcept, or a template itself, where a limit may depend on
 // what is not known yet. Its instantiations are checked.
-bool neverRuns(const Expr *e, ASTContext &ctx) {
+bool neverRuns(const Expr *e, ASTContext &ctx, bool templates = true) {
   for (DynTypedNodeList p = ctx.getParents(*e); !p.empty();) {
     const auto *s = p[0].get<Stmt>();
     if (!s) {
@@ -51,7 +51,8 @@ bool neverRuns(const Expr *e, ASTContext &ctx) {
       if (!d)
         return p[0].get<TypeLoc>() != nullptr;
       const auto *own = llvm::dyn_cast<DeclContext>(d);
-      if ((own && own->isDependentContext()) || (d->getDeclContext() && d->getDeclContext()->isDependentContext()))
+      if (templates &&
+          ((own && own->isDependentContext()) || (d->getDeclContext() && d->getDeclContext()->isDependentContext())))
         return true;
       if (llvm::isa<FunctionDecl>(d))
         return false;
@@ -111,6 +112,8 @@ void products(const Expr *e, llvm::SmallVectorImpl<const BinaryOperator *> &out)
     } else if (b->getOpcode() == BO_Add || b->getOpcode() == BO_Sub) {
       products(b->getLHS(), out);
       products(b->getRHS(), out);
+      if (b->getOpcode() == BO_Add && b->getType()->isUnsignedIntegerType())
+        out.push_back(b); // `pos += 4 + len`; a signed sum traps
     }
   }
 }
@@ -131,6 +134,37 @@ bool shifted(const ValueDecl *d, const Expr *at, ASTContext &ctx) {
   v.d = d;
   if (fn && fn->getBody())
     v.TraverseStmt(fn->getBody());
+  return v.found;
+}
+
+// Whether a variable of @p e is compared with something that only an instantiation knows: `i < N`.
+bool limitedByTemplate(const Expr *e, ASTContext &ctx) {
+  const FunctionDecl *fn = nullptr;
+  for (DynTypedNodeList p = ctx.getParents(*e); !p.empty() && !fn; p = ctx.getParents(p[0]))
+    fn = p[0].get<FunctionDecl>();
+  if (!fn || !fn->getBody())
+    return false;
+  struct Names : RecursiveASTVisitor<Names> {
+    llvm::SmallPtrSet<const ValueDecl *, 4> all;
+    bool VisitDeclRefExpr(DeclRefExpr *d) {
+      if (llvm::isa<VarDecl>(d->getDecl()))
+        all.insert(d->getDecl());
+      return true;
+    }
+  } names;
+  names.TraverseStmt(const_cast<Expr *>(e));
+  struct V : RecursiveASTVisitor<V> {
+    const llvm::SmallPtrSet<const ValueDecl *, 4> *all = nullptr;
+    bool found = false;
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      if (b->isComparisonOp() && b->isInstantiationDependent())
+        for (const ValueDecl *d : *all)
+          found |= mentions(b, d);
+      return !found;
+    }
+  } v;
+  v.all = &names.all;
+  v.TraverseStmt(fn->getBody());
   return v.found;
 }
 
@@ -264,13 +298,14 @@ void IndexCheck::widened(const ImplicitCastExpr *cast, ASTContext &ctx) {
     if (const auto *il = p[0].get<InitListExpr>())
       if (DynTypedNodeList up = ctx.getParents(*il); !up.empty() && up[0].get<ExplicitCastExpr>())
         return;
-  if (neverRuns(cast, ctx))
+  // A template that nothing uses yet is looked at, too: `outside` left out what depends on its parameters.
+  if (neverRuns(cast, ctx, false) || (neverRuns(cast, ctx) && limitedByTemplate(cast, ctx)))
     return;
   if (from->isUnsignedIntegerType() && onlyLowBits(cast, ctx))
     return;
   for (const BinaryOperator *b : all) {
     Expr::EvalResult k;
-    if (b->EvaluateAsInt(k, ctx))
+    if (b->isInstantiationDependent() || b->EvaluateAsInt(k, ctx))
       continue;
     Ranges ranges(ctx, *changes_, b);
     const std::optional<ValueRange> l = ranges.of(b->getLHS());
@@ -278,15 +313,16 @@ void IndexCheck::widened(const ImplicitCastExpr *cast, ASTContext &ctx) {
     const std::optional<ValueRange> type = Ranges::ofType(b->getType(), ctx);
     if (!l || !r || !type)
       continue;
+    const bool sum = b->getOpcode() == BO_Add;
     bool fits = true; // 33 bits by 33 bits: no overflow here
     for (const ValueRange::Int x : {l->lo, l->hi})
       for (const ValueRange::Int y : {r->lo, r->hi})
-        fits = fits && x * y >= type->lo && x * y <= type->hi;
+        fits = fits && (sum ? x + y : x * y) >= type->lo && (sum ? x + y : x * y) <= type->hi;
     if (fits || !reported_.insert(ctx.getSourceManager().getExpansionLoc(b->getOperatorLoc()).getRawEncoding()).second)
       continue;
-    diag(b->getOperatorLoc(), "the product is computed in 32 bits (%0) and only then widened to %1, when it may have "
+    diag(b->getOperatorLoc(), "the %2 is computed in 32 bits (%0) and only then widened to %1, when it may have "
                               "wrapped: widen an operand first")
-        << b->getType() << cast->getType();
+        << b->getType() << cast->getType() << (sum ? "sum" : "product");
   }
 }
 

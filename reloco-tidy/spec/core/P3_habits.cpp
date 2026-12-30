@@ -8,7 +8,7 @@
 //  * Asked too late: a pointer or optional that is used, and only then compared with null.
 //  * Calls: `isalpha` of a char, which may be negative; a sort by `<=`; `string('*', 50)`; `release()` that drops the
 //    object; `sizeof` a container; a stream that prints a std::uint8_t as a character; std::move of a forwarding
-//    reference.
+//    reference; the result of snprintf added up, which counts what did not fit; `as_bytes()` of a struct with padding.
 //  * Declarations: an exception caught by value, an override with another default argument, a signed field of one bit,
 //    `auto x = {1, 2}`.
 //
@@ -159,4 +159,35 @@ void bad_braces_with_auto() {
   auto x = {1, 2}; // expect: reloco-surprise
   use(x.size());
 }
+
+// CVE-2018-1000140: the length that the text would have had moves the next write past the buffer.
+// case: bad length_that_did_not_fit
+std::size_t bad_length_that_did_not_fit(char (&to)[16], int n) {
+  std::size_t at = 0;
+  at += snprintf(to, sizeof(to), "%d,", n); // expect: reloco-surprise
+  return at;
+}
+// case: good length_compared
+std::size_t good_length_compared(char (&to)[16], int n) {
+  const int length = snprintf(to, sizeof(to), "%d,", n);
+  return length < 0 || length >= 16 ? 0 : static_cast<std::size_t>(length);
+}
+
+// CVE-2022-49788, CVE-2016-4569: the bytes between the members were never written, and go out with them.
+template <typename T> struct view {
+  const T *data;
+  view<unsigned char> as_bytes() const;
+};
+struct message {
+  char kind;
+  int length;
+};
+struct packed {
+  int kind;
+  int length;
+};
+// case: bad padding_sent
+view<unsigned char> bad_padding_sent(view<message> m) { return m.as_bytes(); } // expect: reloco-surprise
+// case: good nothing_between
+view<unsigned char> good_nothing_between(view<packed> m) { return m.as_bytes(); }
 } // namespace p3

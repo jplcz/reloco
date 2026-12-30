@@ -5,10 +5,10 @@
 // Rule C20: a check of an index has to be right. Safe code needs no rule for that: `array` and `span` check every
 // index when the program runs. In unsafe code nothing does. An index without any check is what the reason given there
 // vouches for, but one whose own check is wrong is a mistake: a signed index compared with its upper limit and never
-// with 0, or a limit past the end of the array. And everywhere, a product that is computed in 32 bits and then widened
-// may have wrapped before: a check that uses it checks the wrong number. So does a check of a value that is then read
-// again from memory that others write, a size of an allocation that has wrapped, and a cast to a type that the limit
-// just checked does not fit.
+// with 0, or a limit past the end of the array. And everywhere, a product or a sum that is computed in 32 bits and
+// then widened may have wrapped before: a check that uses it checks the wrong number, and a loop that adds it may never
+// end. So does a check of a value that is then read again from memory that others write, a size of an allocation that
+// has wrapped, and a cast to a type that the limit just checked does not fit.
 //
 // Rust:      an index is a `usize`, and `u32` does not become one without `as`; clippy's `indexing_slicing`,
 //            rustc's `unconditional_panic` for a constant index, overflow checks of debug builds.
@@ -273,6 +273,24 @@ std::size_t changed_after_check(std::uint32_t w, std::uint32_t more) {
   w += more;
   return w * 100U; // expect: reloco-index
 }
+
+// The next entry of a list by its own length: 0xFFFFFFFC and 4 are 0, and the walk never ends.
+// case: bad widened_step
+std::uint64_t widened_step(std::uint64_t at, std::uint32_t length) {
+  at += 4 + length; // expect: reloco-index
+  return at;
+}
+// The same in a template that nothing here uses.
+// case: bad widened_in_a_template
+template <typename T> struct walker {
+  static std::uint64_t next(std::uint64_t at, std::uint32_t length) {
+    return at + (4 + length); // expect: reloco-index
+  }
+};
+// case: good widened_sum_first
+std::uint64_t widened_sum_first(std::uint64_t at, std::uint32_t length) { return at + (std::uint64_t{4} + length); }
+// case: good widened_small
+std::uint64_t widened_small(std::uint8_t length) { return 4U + length; }
 
 // case: good widened_first
 std::size_t widened_first(const header &h) { return std::size_t{h.width} * h.height; }

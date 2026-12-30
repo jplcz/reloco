@@ -179,6 +179,9 @@ void SurpriseCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(cxxForRangeStmt(here).bind("loop"), this);
   finder->addMatcher(implicitCastExpr(here).bind("cast"), this);
   finder->addMatcher(binaryOperator(isComparisonOperator(), here).bind("compare"), this);
+  finder->addMatcher(binaryOperator(hasOperatorName("&&"), here).bind("both"), this);
+  finder->addMatcher(binaryOperator(hasOperatorName("+="), here).bind("added"), this);
+  finder->addMatcher(castExpr(hasCastKind(CK_IntegralCast), here).bind("character"), this);
   finder->addMatcher(cxxOperatorCallExpr(here).bind("operator"), this);
   finder->addMatcher(cxxCatchStmt(here).bind("catch"), this);
   finder->addMatcher(cxxMethodDecl(isOverride(), unless(isExpansionInSystemHeader())).bind("override"), this);
@@ -194,6 +197,7 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
   else if (const auto *c = result.Nodes.getNodeAs<CallExpr>("call")) {
     call(c, ctx);
     habit(c, ctx);
+    padding(c, ctx);
     forwarding(c, ctx);
   } else if (const auto *k = result.Nodes.getNodeAs<CXXConstructExpr>("construct"))
     construct(k);
@@ -207,6 +211,12 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
     number(n, ctx);
   else if (const auto *b = result.Nodes.getNodeAs<BinaryOperator>("compare"))
     compare(b, ctx);
+  else if (const auto *w = result.Nodes.getNodeAs<BinaryOperator>("both"))
+    askedLate(w, ctx);
+  else if (const auto *p = result.Nodes.getNodeAs<BinaryOperator>("added"))
+    addedUp(p);
+  else if (const auto *x = result.Nodes.getNodeAs<CastExpr>("character"))
+    signedCharacter(x, ctx);
   else if (const auto *o = result.Nodes.getNodeAs<CXXOperatorCallExpr>("operator"))
     operatorNames(o);
   else if (const auto *s = result.Nodes.getNodeAs<CXXCatchStmt>("catch"))

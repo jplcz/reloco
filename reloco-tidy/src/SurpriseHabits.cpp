@@ -9,6 +9,7 @@
 
 #include "Facts.h"
 
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/ParentMapContext.h"
 #include "clang/AST/RecursiveASTVisitor.h"
@@ -158,6 +159,60 @@ struct Uses : RecursiveASTVisitor<Uses> {
 };
 
 } // namespace
+
+// `at += snprintf(to + at, room - at, ...)`: what it returns is what it would have written.
+void SurpriseCheck::addedUp(const BinaryOperator *b) {
+  const auto *c = llvm::dyn_cast<CallExpr>(b->getRHS()->IgnoreParenCasts());
+  const FunctionDecl *fd = c ? c->getDirectCallee() : nullptr;
+  if (fd && fd->getDeclName().isIdentifier() &&
+      llvm::is_contained({"snprintf", "vsnprintf", "strlcpy", "strlcat"}, fd->getName()) && once(b->getOperatorLoc()))
+    diag(b->getOperatorLoc(), "%0 returns the length that the whole text has, also if it did not fit: compare it with "
+                              "the room before it is added")
+        << fd;
+}
+
+// Bytes of @p t that belong to no member.
+static bool hasPadding(QualType t, const ASTContext &ctx) {
+  t = ctx.getBaseElementType(t);
+  const RecordDecl *rd = t->getAsRecordDecl();
+  if (!rd || !rd->getDefinition() || rd->isUnion() || rd->isInvalidDecl() || t->isDependentType())
+    return false;
+  uint64_t bits = 0;
+  if (const auto *cx = llvm::dyn_cast<CXXRecordDecl>(rd->getDefinition())) {
+    if (cx->isPolymorphic() || cx->getNumVBases() != 0)
+      return false;
+    for (const CXXBaseSpecifier &b : cx->bases()) {
+      if (hasPadding(b.getType(), ctx))
+        return true;
+      const CXXRecordDecl *base = b.getType()->getAsCXXRecordDecl();
+      bits += base && base->isEmpty() ? 0 : ctx.getTypeSize(b.getType());
+    }
+  }
+  for (const FieldDecl *f : rd->getDefinition()->fields()) {
+    if (hasPadding(f->getType(), ctx))
+      return true;
+    bits += f->isBitField() ? f->getBitWidthValue() : ctx.getTypeSize(f->getType());
+  }
+  return bits < ctx.getTypeSize(t) && !(rd->field_empty() && bits == 0);
+}
+
+// `from_ref(header).as_bytes()`: with the bytes between the members, which nobody has written.
+void SurpriseCheck::padding(const CallExpr *c, ASTContext &ctx) {
+  const auto *m = llvm::dyn_cast<CXXMemberCallExpr>(c);
+  const CXXMethodDecl *md = m ? m->getMethodDecl() : nullptr;
+  if (!md || !md->getDeclName().isIdentifier() || md->getName() != "as_bytes" || !m->getRecordDecl())
+    return;
+  const auto *s = llvm::dyn_cast<ClassTemplateSpecializationDecl>(m->getRecordDecl());
+  if (!s || s->getTemplateArgs().size() == 0 || s->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+    return;
+  const QualType t = s->getTemplateArgs()[0].getAsType();
+  regions_->collect(ctx);
+  // What is read as raw memory on purpose is said to be so.
+  if (hasPadding(t, ctx) && !regions_->contains(ctx.getSourceManager(), c->getExprLoc()) && once(c->getExprLoc()))
+    diag(c->getExprLoc(), "%0 has padding, and as_bytes() shows what was in that memory before: write its members one "
+                          "by one")
+        << t.getUnqualifiedType();
+}
 
 void SurpriseCheck::habit(const CallExpr *c, ASTContext &ctx) {
   const FunctionDecl *fd = c->getDirectCallee();

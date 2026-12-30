@@ -12,6 +12,8 @@
 //  * A number asked for being true: `if (s.find(x))`, `bool same = a.compare(b)`, an error code of -1.
 //  * A check that passes when it should not: `len > limit - used` with a `used` that nobody has compared, and
 //    `v.size() - 1` where v may be empty. A loop up to `i <= v.size()`.
+//  * A question with one answer: an unsigned `i >= 0`, `a - b > 0`; and one asked too late: `v[i] && i < v.size()`.
+//  * A plain char that is put together with other numbers: from 0x80 on it is negative on most processors.
 //
 // Rust:      no implicit conversions (`as`, `try_from`), `Option<usize>` from find, overflow checks, `for x in v`.
 // Prevents:  CWE-190, CWE-191, CWE-193, CWE-197 and the overflows that follow.
@@ -134,4 +136,54 @@ int good_loop_with_a_step_at_the_end(const std::string &s) {
       ++words;
   return words;
 }
+
+// Taken from CVEs: a loop that never ends, a check that always passes.
+// case: bad counts_down_for_ever
+int bad_counts_down_for_ever(const std::vector<int> &v) {
+  int sum = 0;
+  for (unsigned i = 9; i >= 0; --i) // expect: reloco-surprise
+    sum += v.at(i);
+  return sum;
+}
+// case: good counts_down
+int good_counts_down(const std::vector<int> &v) {
+  int sum = 0;
+  for (std::size_t i = v.size(); i > 0; --i)
+    sum += v[i - 1];
+  return sum;
+}
+
+// case: bad difference_above_zero
+bool bad_difference_above_zero(std::size_t room, std::size_t used) {
+  return room - used > 0; // expect: reloco-surprise
+}
+// case: good compared_with_each_other
+bool good_compared_with_each_other(std::size_t room, std::size_t used) { return room > used; }
+
+// case: bad index_checked_late
+std::size_t bad_index_checked_late(const std::vector<int> &v) {
+  std::size_t i = 0;
+  while (v[i] != 0 && i < v.size()) // expect: reloco-surprise
+    ++i;
+  return i;
+}
+// case: good index_checked_first
+std::size_t good_index_checked_first(const std::vector<int> &v) {
+  std::size_t i = 0;
+  while (i < v.size() && v[i] != 0)
+    ++i;
+  return i;
+}
+
+// CVE-2003-0161: bytes of 0x80 to 0xFF are negative.
+// case: bad character_with_a_sign
+std::uint32_t bad_character_with_a_sign(const std::string &s) {
+  return static_cast<std::uint32_t>(s[0]) << 8 | 1U; // expect: reloco-surprise
+}
+// case: good character_as_a_byte
+std::uint32_t good_character_as_a_byte(const std::string &s) {
+  return static_cast<std::uint32_t>(static_cast<unsigned char>(s[0])) << 8 | 1U;
+}
+// case: good character_as_a_digit
+unsigned good_character_as_a_digit(char c) { return c >= '0' && c <= '9' ? static_cast<unsigned>(c - '0') : 0U; }
 } // namespace p2

@@ -17,6 +17,7 @@
 #pragma once
 
 #include "Ranges.h"
+#include "Unsafe.h"
 
 #include "clang-tidy/ClangTidyCheck.h"
 
@@ -49,9 +50,14 @@ private:
   // SurpriseNumbers.cpp
   void number(const clang::ImplicitCastExpr *cast, clang::ASTContext &ctx);
   void compare(const clang::BinaryOperator *b, clang::ASTContext &ctx);
+  void oneAnswer(const clang::BinaryOperator *b, clang::ASTContext &ctx);
+  void askedLate(const clang::BinaryOperator *both, clang::ASTContext &ctx);
+  void signedCharacter(const clang::CastExpr *cast, clang::ASTContext &ctx);
   Changes &changes(clang::ASTContext &ctx);
 
   // SurpriseHabits.cpp
+  void addedUp(const clang::BinaryOperator *b);
+  void padding(const clang::CallExpr *c, clang::ASTContext &ctx);
   void habit(const clang::CallExpr *c, clang::ASTContext &ctx);
   void operatorNames(const clang::CXXOperatorCallExpr *c);
   void forwarding(const clang::CallExpr *c, clang::ASTContext &ctx);
@@ -62,6 +68,7 @@ private:
   void lateQuestion(const clang::IfStmt *s, clang::ASTContext &ctx);
 
   std::unique_ptr<Changes> changes_;
+  std::shared_ptr<UnsafeRegions> regions_ = std::make_shared<UnsafeRegions>();
 
   bool strict_;
   llvm::DenseSet<unsigned> reported_;

@@ -197,9 +197,110 @@ void SurpriseCheck::number(const ImplicitCastExpr *cast, ASTContext &ctx) {
         << from->getType() << cast->getType();
 }
 
+// `x >= 0`, `x < 0` and `a - b > 0` of unsigned numbers.
+void SurpriseCheck::oneAnswer(const BinaryOperator *b, ASTContext &ctx) {
+  const auto zero = [&ctx](const Expr *e) {
+    const auto *l = llvm::dyn_cast<IntegerLiteral>(e->IgnoreParenImpCasts());
+    return l && l->getValue() == 0;
+  };
+  const bool right = zero(b->getRHS());
+  if (!right && !zero(b->getLHS()))
+    return;
+  const Expr *value = right ? b->getLHS() : b->getRHS();
+  const BinaryOperatorKind op = right ? b->getOpcode() : BinaryOperator::reverseComparisonOp(b->getOpcode());
+  Expr::EvalResult r;
+  if (!value->getType()->isUnsignedIntegerType() || value->EvaluateAsInt(r, ctx) || b->getOperatorLoc().isMacroID())
+    return;
+  if (op == BO_GE || op == BO_LT) {
+    if (once(b->getOperatorLoc()))
+      diag(b->getOperatorLoc(), "an unsigned number is never below 0, so this is always %select{false|true}0")
+          << (op == BO_GE ? 1 : 0);
+    return;
+  }
+  const auto *d = llvm::dyn_cast<BinaryOperator>(value->IgnoreParenImpCasts());
+  if (op != BO_GT || !d || d->getOpcode() != BO_Sub || !d->getType()->isUnsignedIntegerType())
+    return;
+  Ranges ranges(ctx, changes(ctx), d);
+  const auto l = ranges.of(d->getLHS());
+  const auto s = ranges.of(d->getRHS());
+  if (l && s && l->lo < s->hi && once(b->getOperatorLoc()))
+    diag(b->getOperatorLoc(),
+         "an unsigned difference is above 0 for every two different numbers, also if the right one "
+         "is larger: compare the two");
+}
+
+// `a[i] != 0 && i < n`: the element is read before the index is checked.
+void SurpriseCheck::askedLate(const BinaryOperator *both, ASTContext &ctx) {
+  const auto *less = llvm::dyn_cast<BinaryOperator>(both->getRHS()->IgnoreParenImpCasts());
+  while (less && less->getOpcode() == BO_LAnd)
+    less = llvm::dyn_cast<BinaryOperator>(less->getLHS()->IgnoreParenImpCasts());
+  if (!less || (less->getOpcode() != BO_LT && less->getOpcode() != BO_GT))
+    return;
+  const Expr *index = less->getOpcode() == BO_LT ? less->getLHS() : less->getRHS();
+  const auto *ref = llvm::dyn_cast<DeclRefExpr>(index->IgnoreParenImpCasts());
+  const auto *d = ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+  if (!d)
+    return;
+  struct V : RecursiveASTVisitor<V> {
+    const ValueDecl *d = nullptr;
+    const Expr *found = nullptr;
+    bool is(const Expr *e) const {
+      const auto *r = llvm::dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+      return r && r->getDecl() == d;
+    }
+    bool VisitArraySubscriptExpr(ArraySubscriptExpr *a) {
+      found = is(a->getIdx()) ? a : found;
+      return !found;
+    }
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+      found = c->getOperator() == OO_Subscript && c->getNumArgs() == 2 && is(c->getArg(1)) ? c : found;
+      return !found;
+    }
+  } v;
+  v.d = d;
+  v.TraverseStmt(const_cast<Expr *>(both->getLHS()));
+  if (v.found && !comparedBefore(d, v.found, ctx) && once(v.found->getExprLoc()))
+    diag(v.found->getExprLoc(), "%0 is checked only after this element was read: ask for the index first") << d;
+}
+
+// A plain char above 127 is negative on most processors, and becomes 0xFFFFFF.. in a larger unsigned type.
+void SurpriseCheck::signedCharacter(const CastExpr *cast, ASTContext &ctx) {
+  const Expr *from = cast->getSubExpr()->IgnoreParens();
+  const QualType to = cast->getType();
+  if (from->isValueDependent() || !from->getType().getCanonicalType()->isSpecificBuiltinType(BuiltinType::Char_S) ||
+      !to->isUnsignedIntegerType() || ctx.getTypeSize(to) < 32)
+    return;
+  Expr::EvalResult r;
+  if (from->EvaluateAsInt(r, ctx))
+    return;
+  Ranges ranges(ctx, changes(ctx), cast);
+  if (const auto value = ranges.of(from); value && value->lo >= 0)
+    return;
+  // Written out, it is reported where it is put together with other numbers: `static_cast<unsigned>(p[0]) << 8 | ..`.
+  const Expr *whole = cast;
+  const auto *hidden = llvm::dyn_cast<ImplicitCastExpr>(cast);
+  const bool written = !hidden || hidden->isPartOfExplicitCast();
+  bool put = !written;
+  for (DynTypedNodeList p = ctx.getParents(*whole); written && !p.empty(); p = ctx.getParents(*whole)) {
+    if (const auto *b = p[0].get<BinaryOperator>()) {
+      put = b->isShiftOp() || b->isAdditiveOp() || b->isMultiplicativeOp() || b->getOpcode() == BO_Or ||
+            b->getOpcode() == BO_Xor;
+      break;
+    }
+    whole = p[0].get<Expr>();
+    if (!whole || (!llvm::isa<ParenExpr>(whole) && !llvm::isa<CastExpr>(whole) && !llvm::isa<ConstantExpr>(whole)))
+      break;
+  }
+  if (put && once(cast->getExprLoc()))
+    diag(cast->getExprLoc(), "a char above 127 is negative, and becomes a very large %0: convert it to unsigned char "
+                             "first")
+        << to;
+}
+
 void SurpriseCheck::compare(const BinaryOperator *b, ASTContext &ctx) {
   if (!b->isRelationalOp() || b->isValueDependent())
     return;
+  oneAnswer(b, ctx);
   // `i <= v.size()`: one too many.
   const bool lessEqual = b->getOpcode() == BO_LE;
   if (lessEqual || b->getOpcode() == BO_GE) {
