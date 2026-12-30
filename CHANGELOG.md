@@ -26,6 +26,7 @@
 - `png.hpp` and `qoi.hpp`: read and write pictures, in the caller's memory.
 - `zstd_compress.hpp`: compresses with Zstandard, in the caller's memory, for small machines too.
 - `pixel_convert.hpp`, `indexed_picture.hpp`, `yuv.hpp` and `color_math.hpp`: 18 pixel formats, palettes, dithering, pictures of cameras and videos, and colour maths.
+- `dynamic_library.hpp`: opens modules at run time, on Windows too.
 
 ### Changed
 

@@ -94,6 +94,7 @@
 #include <reloco/digest.hpp>
 #include <reloco/digraph.hpp>
 #include <reloco/duration.hpp>
+#include <reloco/dynamic_library.hpp>
 #include <reloco/endian.hpp>
 #include <reloco/epoch.hpp>
 #include <reloco/epoch_reclaim.hpp>
@@ -338,6 +339,7 @@
 #include <reloco/waker.hpp>
 #include <reloco/watch.hpp>
 #include <reloco/wav.hpp>
+#include <reloco/windows/dynamic_library.hpp>
 #include <reloco/windows/error.hpp>
 #include <reloco/windows/serial_port.hpp>
 #include <reloco/windows/socket.hpp>

@@ -107,6 +107,7 @@ where, not a tutorial.
 | `posix/atomic_file.hpp` | `posix::atomic_file`, `temporary_file`, `replace_file` | Replaces a file whole: readers see the old contents or the new, also after a crash. `temporary_file` is removed at the end unless it is kept (Rust's `tempfile`) |
 | `posix/confined_directory.hpp` | `posix::confined_directory` | Opens, lists, creates, renames and removes files below one directory only: a path or symbolic link that leads out is `error::security_violation` (Rust's `cap_std::fs::Dir`) |
 | `posix/dynamic_library.hpp` | `posix::dynamic_library`, `library_symbol<R(Args...)>` | A library opened at run time, whose symbols borrow it (Rust's `libloading`). Needs `RELOCO_HAS_DYNAMIC_LIBRARY` |
+| `dynamic_library.hpp`, `windows/dynamic_library.hpp` | `dynamic_library`, `library_symbol<R(Args...)>` | The one of the system being built for, or that of Windows |
 | `posix/file_lock.hpp` | `posix::file_lock` | Advisory whole-file lock (`flock`) held while the object lives |
 | `posix/filesystem.hpp` | `posix::directory`, `open_at`, `open_directory`, `metadata`, `symlink_metadata`, `create_directory`, `remove_directory`, `remove_file`, `rename` | Directories and paths, each with an `_at` form relative to an open directory |
 | `posix/locked_memory.hpp` | `posix::locked_memory` | Memory for secrets: kept out of swap, wiped at the end |
