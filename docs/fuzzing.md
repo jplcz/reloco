@@ -57,6 +57,8 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_vehicle` | `lin.hpp`, `doip.hpp` | Responses that a LIN node takes have the right checksum; what either end of a DoIP connection sends is one message |
 | `fuzz_nmea` | `nmea.hpp` | Sentences written again are the same; positions are on the globe |
 | `fuzz_text_tables` | `csv.hpp`, `ini.hpp` | Rows written again with quotes read the same; `ini_find` agrees with going through all entries |
+| `fuzz_identifiers` | `uuid.hpp`, `trace_context.hpp`, `net/ip_network.hpp`, `packed_header.hpp`, `bit_stream.hpp` | What was parsed is the same when it is written and parsed again; networks contain their parts and do not overlap the next |
+| `fuzz_json_pointer` | `json_pointer.hpp` | A patch that fails changes nothing; what it made is JSON; a merge patch made twice is the same as once |
 | `fuzz_semver` | `semver.hpp` | What was parsed is the text again; versions have one order; requirements agree with it |
 | `fuzz_sse` | `sse.hpp` | The events are the same in any pieces, and after writing and reading them again |
 | `fuzz_dfu` | `dfu.hpp` | Whatever the host asks for, the target gets a download in order and without gaps, and `finish` once |

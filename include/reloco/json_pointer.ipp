@@ -149,6 +149,11 @@ struct RELOCO_POINTER place {
   RELOCO_RETURN_IF_ERROR(container.try_insert(*i, std::move(value)));
   return {};
 }
+/** @brief Removes every entry @p key: without the last one, the one before would be found. */
+inline void erase_all(json &object, string_view key) noexcept {
+  while (object.erase(key)) {
+  }
+}
 /** @brief Takes out what is at @p pointer. */
 [[nodiscard]] RELOCO_NOINLINE inline result<json> take(json &document, string_view pointer) noexcept {
   const allocator_ref alloc = document.get_allocator();
@@ -175,7 +180,7 @@ struct RELOCO_POINTER place {
     if (!key) {
       return reloco::unexpected(key.error());
     }
-    from->container.erase(key->view());
+    erase_all(from->container, key->view());
   }
   return value;
 }
@@ -291,7 +296,7 @@ struct RELOCO_POINTER place {
   while (at) {
     const string_view key = impl::key_of(*at);
     if (at->is_null()) {
-      in->erase(key);
+      erase_all(*in, key);
     } else if (at->is_object()) {
       auto there = object_in(*in, key);
       if (!there) {
@@ -342,13 +347,36 @@ RELOCO_API bool json_equivalent(const json &a, const json &b) noexcept {
     const auto same = in.try_at(impl::key_of(next));
     return same ? optional<const json &>(*same) : optional<const json &>();
   };
+  // The first of `at` and what follows that counts: of entries with the same key, that is only the last one.
+  const auto that_counts = [](const json &in, optional<const json &> at) noexcept {
+    while (at && in.is_object()) {
+      const auto found = in.try_at(impl::key_of(*at));
+      if (found && &*found == &*at) {
+        break;
+      }
+      at = impl::next_after(*at);
+    }
+    return at;
+  };
+  // Objects are compared entry by entry; here, only whether `y` has a key that `x` does not have.
+  const auto alike = [](const json &x, const json &y) noexcept {
+    if (!x.is_object() || !y.is_object()) {
+      return impl::shallow_equal(x, y);
+    }
+    for (auto entry = impl::first_in(y); entry; entry = impl::next_after(*entry)) {
+      if (!x.try_at(impl::key_of(*entry))) {
+        return false;
+      }
+    }
+    return true;
+  };
   optional<const json &> left(a);
   optional<const json &> right(b);
   for (;;) {
-    if (!impl::shallow_equal(*left, *right)) {
+    if (!alike(*left, *right)) {
       return false;
     }
-    if (const auto next = impl::first_in(*left)) {
+    if (const auto next = that_counts(*left, impl::first_in(*left))) {
       right = partner(*right, *next, impl::first_in(*right));
       left = next;
     } else {
@@ -358,12 +386,13 @@ RELOCO_API bool json_equivalent(const json &a, const json &b) noexcept {
         }
         RELOCO_UNSAFE("neither is the whole that was given, so both are entries of a container") {
           const json &up = *impl::container_of(*right);
-          if (const auto after = impl::next_after(*left)) {
+          const json &left_up = *impl::container_of(*left);
+          if (const auto after = that_counts(left_up, impl::next_after(*left))) {
             right = partner(up, *after, impl::next_after(*right));
             left = after;
             break;
           }
-          left = *impl::container_of(*left);
+          left = left_up;
           right = up;
         }
       }

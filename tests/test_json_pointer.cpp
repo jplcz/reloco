@@ -182,4 +182,22 @@ TEST(JsonPointer, Equivalent) {
   EXPECT_TRUE(reloco::json_equivalent(*inner, doc(R"({"c":[],"b":2})")));
 }
 
+// Of entries with the same key, the last one is what a lookup finds: only that one counts.
+TEST(JsonPointer, RepeatedKeys) {
+  const json twice = doc(R"({"a":1,"b":[],"a":{"c":2}})");
+  EXPECT_TRUE(reloco::json_equivalent(twice, twice));
+  EXPECT_TRUE(reloco::json_equivalent(twice, doc(R"({"a":{"c":2},"b":[]})")));
+  EXPECT_TRUE(reloco::json_equivalent(doc(R"({"a":{"c":2},"b":[]})"), twice));
+  EXPECT_FALSE(reloco::json_equivalent(twice, doc(R"({"a":1,"b":[]})")));
+  EXPECT_FALSE(reloco::json_equivalent(doc(R"({"x":1,"x":1})"), doc(R"({"x":1,"y":2})")));
+  EXPECT_FALSE(reloco::json_equivalent(doc(R"({"x":1,"y":2})"), doc(R"({"x":1,"x":1})")));
+
+  json removed = doc(R"({"a":1,"b":[],"a":{"c":2}})");
+  ASSERT_TRUE(reloco::json_patch(removed, doc(R"([{"op":"remove","path":"/a"}])")));
+  EXPECT_EQ(text(removed), R"({"b":[]})");
+  json merged = doc(R"({"a":1,"b":[],"a":{"c":2}})");
+  ASSERT_TRUE(reloco::json_merge_patch(merged, doc(R"({"a":null})")));
+  EXPECT_EQ(text(merged), R"({"b":[]})");
+}
+
 } // namespace
