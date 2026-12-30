@@ -94,6 +94,8 @@ add_library(reloco-tidy MODULE
     src/AnnotationCheck.cpp
     src/AtomicContextCheck.cpp
     src/FactsCheck.cpp
+    src/IndexCheck.cpp
+    src/Ranges.cpp
     src/StaticString.cpp
     src/Mir.cpp
     src/BorrowCheck.cpp

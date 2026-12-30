@@ -7,6 +7,7 @@
 #include "BorrowCheck.h"
 #include "FactDb.h"
 #include "FactsCheck.h"
+#include "IndexCheck.h"
 #include "SendSyncCheck.h"
 #include "StaticString.h"
 #include "UninitCheck.h"
@@ -40,6 +41,7 @@ public:
     add<AtomicContextCheck>(f, "reloco-atomic-context");
     add<BorrowCheck>(f, "reloco-borrow");
     add<FactsCheck>(f, "reloco-facts"); // which configures it again, with its std validation switch
+    add<IndexCheck>(f, "reloco-index");
     add<SendSyncCheck>(f, "reloco-send-sync");
     add<StaticStringCheck>(f, "reloco-static-string");
     add<UninitCheck>(f, "reloco-uninit");

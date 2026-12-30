@@ -21,6 +21,7 @@ other check off.
 | `reloco-static-string` | static strings (RELOCO_STATIC_STR) given storage that is not static |
 | `reloco-annotation` | lifetime hints that are missing or say something the code does not do |
 | `reloco-atomic-context` | calls that may sleep in atomic context, and atomic-only calls outside it |
+| `reloco-index` | indexes whose own check is wrong (signed and never compared with 0, a limit past the end), and products widened to 64 bits after they may have wrapped |
 | `reloco-send-sync` | values moved to another thread that are not Send, and values shared between threads that are not Sync |
 
 ## Core rules
@@ -38,7 +39,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [B5](#core-b5-use-after-move) | An object that was moved from may not be used again until it is assigned; a borrow of it taken before the move may not be used after it either. | borrow, send-sync, static-string, uninit, unsafe | 12 bad, 6 good |
 | [B6](#core-b6-carriers) | A value that carries borrows passes them on to whatever keeps it, and still uses them when it is destroyed: a buffer returns its memory to the heap it came from, so the heap must outlive the buffer. | borrow, send-sync, static-string, uninit, unsafe | 10 bad, 5 good |
 | [B7](#core-b7-closures) | A closure borrows what it captures by reference from its creation for as long as the closure (or anything holding it) lives, so the captures must outlive it. | borrow, send-sync, static-string, uninit, unsafe | 10 bad, 11 good |
-| [B12](#core-b12-struct-lifetimes) | A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good |
+| [B12](#core-b12-struct-lifetimes) | A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 3 good |
 | [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 8 good |
 | [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good |
 | [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 5 good |
@@ -50,6 +51,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [C17](#core-c17-invalid-values) | A value is made only from what its type holds. | unsafe | 5 bad, 4 good |
 | [C18](#core-c18-promises-and-escapes) | A promise to the optimizer and a way out of the language's rules are unsafe code. | unsafe | 9 bad, 5 good |
 | [C19](#core-c19-interior-mutability) | A `mutable` field is unsafe code. | unsafe | 3 bad, 4 good |
+| [C20](#core-c20-wrong-index-checks) | A check of an index has to be right. | index | 16 bad, 14 good |
 | [D1](#core-d1-hints) | The lifetime hints other tools read say what the code does. | annotation | 27 bad, 38 good |
 | [D2](#core-d2-shared-owner) | A class declared a shared owner (RELOCO_SHARED_OWNER) co-owns what it points to, as Rust's Rc does: its raw pointer carries no lifetime, and a shared owner built or assigned from another is another owner, not a borrow of it. | borrow, annotation | 2 bad, 3 good |
 | [D3](#core-d3-frees) | A function whose body the analyzer cannot see has the signature its declaration states, as an extern function's does in Rust. | borrow, annotation | 11 bad, 7 good |
@@ -501,7 +503,7 @@ void good_write_one_part_while_reading_another() {
 }
 ```
 
-All cases: bad: `change_the_borrowed_part_while_it_is_read`, `part_outlives_what_it_borrows`, `two_views_of_one_part`; good: `write_one_part_while_reading_another`, `parts_of_a_copy_keep_their_borrows`.
+All cases: bad: `change_the_borrowed_part_while_it_is_read`, `part_outlives_what_it_borrows`, `two_views_of_one_part`, `change_what_a_part_borrows_shared`, `use_a_mutably_borrowed_device`, `write_through_a_view_behind_const`; good: `write_one_part_while_reading_another`, `parts_of_a_copy_keep_their_borrows`, `read_what_a_mutably_borrowed_part_borrows_shared`.
 
 <a id="core-b13-nested-lifetimes"></a>
 
@@ -938,6 +940,41 @@ template class good_lock_parameter_instantiated_with_a_lock<std::mutex>;
 ```
 
 All cases: bad: `mutable_cache`, `mutable_container`, `mutable_in_template`; good: `lock_parameter_instantiated_with_a_lock`, `synchronizing_primitives`, `marked_field`, `plain_fields`.
+
+<a id="core-c20-wrong-index-checks"></a>
+
+### C20: Wrong index checks
+
+A check of an index has to be right. Safe code needs no rule for that: `array` and `span` check every index when the program runs. In unsafe code nothing does. An index without any check is what the reason given there vouches for, but one whose own check is wrong is a mistake: a signed index compared with its upper limit and never with 0, or a limit past the end of the array. And everywhere, a product that is computed in 32 bits and then widened may have wrapped before: a check that uses it checks the wrong number.
+
+- **Rust:** an index is a `usize`, and `u32` does not become one without `as`; clippy's `indexing_slicing`, rustc's `unconditional_panic` for a constant index, overflow checks of debug builds.
+- **Prevents:** reads and writes in front of an array or behind it, and sizes and offsets that have wrapped.
+- **Derived:** the values that an index can have, from its type, constants, masks, remainders and shifts, and from the conditions that hold where it is used and that nothing has changed since: an enclosing if, loop, ?: or &&, an earlier `if (...) return;`, an assertion.
+- **Declared:** nothing. A product that cannot wrap for a reason the code does not show is widened first (`std::size_t{a} * b`), which costs nothing.
+- **Checks:** `reloco-index`
+- **Spec:** `reloco-tidy/spec/core/C20_wrong_index_checks.cpp`
+
+Reported (`half_checked`):
+
+```cpp
+int half_checked(int i) {
+  UNSAFE("i is checked") {
+    return i < 8 ? table[i] : 0; // expect: reloco-index
+  }
+}
+void bad_half_checked() { sink = half_checked(from_outside); }
+```
+
+Accepted (`both_checked`):
+
+```cpp
+int both_checked(int i) {
+  UNSAFE("i is checked") { return i >= 0 && i < 8 ? table[i] : 0; }
+}
+void good_both_checked() { sink = both_checked(from_outside); }
+```
+
+All cases: bad: `half_checked`, `half_checked_early_return`, `half_checked_assertion`, `half_checked_cast`, `wide_mask`, `one_too_many`, `wide_shift`, `wide_limit_of_array`, `wide_limit_of_instantiation`, `starts_at_the_end`, `widened_product`, `widened_index`, `widened_check`, `widened_shorts`, `checked_too_little`, `changed_after_check`; good: `both_checked`, `both_checked_apart`, `checked_as_unsigned`, `never_negative`, `unchecked`, `right_limits`, `changed_since`, `widened_first`, `written_out`, `fits_by_type`, `fits_by_check`, `only_low_bits`, `constants`, `limits_of_instantiations`.
 
 ## Core rules: Declarations and hints
 

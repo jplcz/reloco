@@ -223,6 +223,8 @@ def render(sets: list[tuple[str, list[Rule]]], held: dict) -> str:
         "| `reloco-static-string` | static strings (RELOCO_STATIC_STR) given storage that is not static |",
         "| `reloco-annotation` | lifetime hints that are missing or say something the code does not do |",
         "| `reloco-atomic-context` | calls that may sleep in atomic context, and atomic-only calls outside it |",
+        "| `reloco-index` | indexes whose own check is wrong (signed and never compared with 0, a limit past the end), "
+        "and products widened to 64 bits after they may have wrapped |",
         "| `reloco-send-sync` | values moved to another thread that are not Send, and values shared between threads "
         "that are not Sync |",
         "",

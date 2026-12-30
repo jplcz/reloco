@@ -16,6 +16,7 @@ The rules, each with the bad and good cases that specify it, are in
 | `reloco-borrow` | Borrows that are used after their owner is changed, moved or destroyed; use after move; aliased mutable arguments; members that borrow other members (declaration order, movable self-borrows); copies and moves that make two owners; `unique_ptr<Derived>` converted to `unique_ptr<Base>` when `Base` has no virtual destructor |
 | `reloco-unsafe` | Unsafe operations outside unsafe code: raw pointer dereference and arithmetic, C arrays, aliasing casts, union reads, mutable globals, unchecked standard-library access, raw allocation, and calls to functions marked unsafe. Also reports unsafe marks that have no reason |
 | `reloco-uninit` | Locals read before they are initialized on every path; a pure virtual reached from a constructor or destructor |
+| `reloco-index` | In unsafe code, an index whose own check is wrong: signed and never compared with 0, or a limit past the end of the array. Anywhere, a 32-bit product widened to 64 bits when it may have wrapped already: write `std::size_t{a} * b` |
 | `reloco-atomic-context` | Calls that may sleep in atomic context (spinlock held, interrupts or preemption off), and atomic-only calls (per-CPU data) outside it |
 | `reloco-send-sync` | Values that cross threads but are not Send, and sharing of values that are not Sync |
 | `reloco-static-string` | `RELOCO_STATIC_STR` parameters given storage that is not static |
