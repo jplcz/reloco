@@ -233,6 +233,9 @@ TEST(SpanTest, ProvidesCheckedAndFallibleSubviews) {
     EXPECT_EQ(middle.size(), 2u);
     EXPECT_EQ(middle.front(), values[1]);
     EXPECT_FALSE(view.try_subspan(3, 2).has_value());
+    EXPECT_EQ(view.try_subspan(1, static_cast<std::size_t>(-1)).error(), reloco::error::out_of_bounds); // no "rest"
+    EXPECT_EQ(view.try_subspan(view.size()).value().size(), 0u);
+    EXPECT_FALSE(view.try_subspan(view.size() + 1).has_value());
     EXPECT_FALSE(view.try_first(5).has_value());
     EXPECT_FALSE(view.try_last(5).has_value());
 

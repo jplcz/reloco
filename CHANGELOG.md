@@ -42,6 +42,7 @@
 
 ### Fixed
 
+- `span::try_subspan(offset, count)` refuses a count of all ones, as every other that is too large. It took it for "the rest", also if a file said so.
 - `string_interner` hashes with a random key: nobody can choose strings that make it slow.
 - `io/dtls.hpp`: a client that connects again from the same address is not confused by late answers to its last attempt.
 - On Windows, headers can be used after `<ole2.h>` and others that define `small` or `far` as macros.

@@ -805,21 +805,27 @@ public:
   }
 
   /**
-   * @brief Attempts to create a subspan without trapping.
-   * @param offset Zero-based starting index.
-   * @param count Requested number of elements, or all remaining elements.
+   * @brief All elements from @p offset on, without trapping.
    * @return The requested span or @ref error::out_of_bounds.
    */
-  [[nodiscard]] result<span<T>> try_subspan(std::size_t offset,
-                                            std::size_t count = static_cast<std::size_t>(-1)) const & noexcept {
+  [[nodiscard]] result<span<T>> try_subspan(std::size_t offset) const & noexcept {
     if (offset > m_size)
       return reloco::unexpected(error::out_of_bounds);
-    const std::size_t rem = m_size - offset;
-    const std::size_t actual_count = count == static_cast<std::size_t>(-1) ? rem : count;
-    if (actual_count > rem)
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(pointer_at(offset), m_size - offset);
+    }
+  }
+
+  /**
+   * @brief @p count elements from @p offset on, without trapping. No count is special: one that was read from a file
+   * and is all ones is refused as any other that is too large, and does not mean "the rest".
+   * @return The requested span or @ref error::out_of_bounds.
+   */
+  [[nodiscard]] result<span<T>> try_subspan(std::size_t offset, std::size_t count) const & noexcept {
+    if (offset > m_size || count > m_size - offset)
       return reloco::unexpected(error::out_of_bounds);
     RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
-      return span<T>(pointer_at(offset), actual_count);
+      return span<T>(pointer_at(offset), count);
     }
   }
 
