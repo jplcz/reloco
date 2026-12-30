@@ -107,8 +107,8 @@ template <unsigned Bits> [[nodiscard]] constexpr array<color, std::size_t{1} << 
   std::uint32_t least = static_cast<std::uint32_t>(-1);
   std::size_t i = 0;
   for (const color &p : palette) {
-    if (const std::uint32_t far = color_distance(p, c); far < least) {
-      least = far;
+    if (const std::uint32_t distance = color_distance(p, c); distance < least) {
+      least = distance;
       best = i;
     }
     ++i;
@@ -225,10 +225,10 @@ private:
         if (static_cast<std::uint32_t>(weight_ * apart * apart) > least) {
           return false;
         }
-        const std::uint32_t far = color_distance(p, c);
+        const std::uint32_t distance = color_distance(p, c);
         const std::size_t number = w.number.unchecked_at(i);
-        if (far < least || (far == least && number < best)) {
-          least = far;
+        if (distance < least || (distance == least && number < best)) {
+          least = distance;
           best = number;
         }
       }
@@ -409,17 +409,17 @@ template <typename F> void for_each_bin(color_counts count, const color_box &box
 }
 /** @brief Makes the box no larger than its colours need. */
 RELOCO_NOINLINE inline void shrink(color_counts count, color_box &box) noexcept {
-  color_box small;
-  small.low.fill(15);
-  small.high.fill(0);
-  for_each_bin(count, box, [&small](const array<std::uint8_t, 3> &at, std::uint32_t n) noexcept {
-    small.pixels += n;
+  color_box little;
+  little.low.fill(15);
+  little.high.fill(0);
+  for_each_bin(count, box, [&little](const array<std::uint8_t, 3> &at, std::uint32_t n) noexcept {
+    little.pixels += n;
     for (std::size_t i = 0; i < 3; ++i) {
-      small.low[i] = std::min(small.low[i], at[i]);
-      small.high[i] = std::max(small.high[i], at[i]);
+      little.low[i] = std::min(little.low[i], at[i]);
+      little.high[i] = std::max(little.high[i], at[i]);
     }
   });
-  box = small;
+  box = little;
 }
 /** @brief Cuts the box in two with about as many pixels each: this one keeps the lower half, the other is returned. It
  * has more than one colour. */

@@ -79,11 +79,11 @@ inline constexpr string_view trailer = "TRAILER!!!";
   std::uint32_t v = 0;
   for (const std::byte b : header.subspan(6 + 8 * i, 8)) {
     const auto c = std::to_integer<unsigned>(b);
-    const unsigned small = c | 0x20U;
-    if ((c < '0' || c > '9') && (small < 'a' || small > 'f')) {
+    const unsigned little = c | 0x20U;
+    if ((c < '0' || c > '9') && (little < 'a' || little > 'f')) {
       return nullopt;
     }
-    v = v << 4U | (c <= '9' ? c - '0' : small - 'a' + 10U);
+    v = v << 4U | (c <= '9' ? c - '0' : little - 'a' + 10U);
   }
   return v;
 }

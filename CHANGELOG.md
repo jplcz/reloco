@@ -37,6 +37,7 @@
 ### Fixed
 
 - `io/dtls.hpp`: a client that connects again from the same address is not confused by late answers to its last attempt.
+- On Windows, headers can be used after `<ole2.h>` and others that define `small` or `far` as macros.
 - With libgcrypt, secret keys go through its secure memory if the program has set that up, so it wipes its copies.
 
 ## v0.14.0

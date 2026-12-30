@@ -157,8 +157,8 @@ public:
     }
     return carry != 0;
   }
-  [[nodiscard]] constexpr bool add(std::uint32_t small) noexcept {
-    std::uint64_t carry = small;
+  [[nodiscard]] constexpr bool add(std::uint32_t little) noexcept {
+    std::uint64_t carry = little;
     for (std::size_t i = 0; i < limb_count && carry != 0; ++i) {
       carry += limbs_[i];
       limbs_[i] = static_cast<std::uint32_t>(carry);
@@ -176,8 +176,8 @@ public:
     }
     return borrow != 0;
   }
-  [[nodiscard]] constexpr bool subtract(std::uint32_t small) noexcept {
-    std::uint64_t borrow = small;
+  [[nodiscard]] constexpr bool subtract(std::uint32_t little) noexcept {
+    std::uint64_t borrow = little;
     for (std::size_t i = 0; i < limb_count && borrow != 0; ++i) {
       const std::uint64_t d = std::uint64_t{limbs_[i]} - borrow;
       limbs_[i] = static_cast<std::uint32_t>(d);
@@ -187,23 +187,23 @@ public:
   }
   /** @brief Multiplies by @p small and gives what did not fit: that times 2^Bits is missing. For two large numbers
    * there is the function `reloco::multiply`. */
-  [[nodiscard]] constexpr std::uint32_t multiply(std::uint32_t small) noexcept {
+  [[nodiscard]] constexpr std::uint32_t multiply(std::uint32_t little) noexcept {
     std::uint64_t carry = 0;
     for (std::uint32_t &l : limbs_) {
-      carry += std::uint64_t{l} * small;
+      carry += std::uint64_t{l} * little;
       l = static_cast<std::uint32_t>(carry);
       carry >>= 32U;
     }
     return static_cast<std::uint32_t>(carry);
   }
   /** @brief Divides by @p small, which is not 0, and gives the remainder. */
-  [[nodiscard]] constexpr std::uint32_t divide(std::uint32_t small) noexcept {
-    RELOCO_ASSERT(small != 0, "big_uint: division by zero");
+  [[nodiscard]] constexpr std::uint32_t divide(std::uint32_t little) noexcept {
+    RELOCO_ASSERT(little != 0, "big_uint: division by zero");
     std::uint64_t rest = 0;
     for (std::size_t i = limb_count; i-- != 0;) {
       rest = (rest << 32U) | limbs_[i];
-      limbs_[i] = static_cast<std::uint32_t>(rest / small);
-      rest %= small;
+      limbs_[i] = static_cast<std::uint32_t>(rest / little);
+      rest %= little;
     }
     return static_cast<std::uint32_t>(rest);
   }

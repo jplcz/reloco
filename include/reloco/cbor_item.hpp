@@ -207,15 +207,15 @@ private:
       return reloco::unexpected(error::bad_message);
     }
     const auto first = std::to_integer<unsigned>(in[0]);
-    const unsigned small = first & 31U;
-    head h{static_cast<cbor_kind>(first >> 5U), 1, small};
-    if (small == 31) {
+    const unsigned little = first & 31U;
+    head h{static_cast<cbor_kind>(first >> 5U), 1, little};
+    if (little == 31) {
       return reloco::unexpected((first >> 5U) >= 2 && (first >> 5U) <= 5 ? error::unsupported_operation
                                                                          : error::bad_message);
     }
-    if (small >= 24) {
-      const std::size_t n = std::size_t{1} << (small - 24U);
-      if (small > 27 || in.size() <= n) {
+    if (little >= 24) {
+      const std::size_t n = std::size_t{1} << (little - 24U);
+      if (little > 27 || in.size() <= n) {
         return reloco::unexpected(error::bad_message);
       }
       h.value = 0;
@@ -224,8 +224,8 @@ private:
       }
       h.size += n;
     }
-    if (h.kind == cbor_kind::simple && small >= 24) {
-      if (small > 24) {
+    if (h.kind == cbor_kind::simple && little >= 24) {
+      if (little > 24) {
         h.kind = cbor_kind::floating;
       } else if (h.value < 32) {
         return reloco::unexpected(error::bad_message);

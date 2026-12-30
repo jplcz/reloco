@@ -5,6 +5,26 @@
 // Compiles every public reloco header under each supported C++ standard.
 // Used by RELOCO_BUILD_HEADER_CHECKS and scripts/check-unsafe-buffer-usage.sh.
 
+#if defined(_WIN32)
+// What a program may have included before: these headers define `small`, `interface`, `far` and `near` as macros, some
+// of them only with Microsoft's SDK, so no header of reloco can use these names.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+// winsock2.h has to be the first
+#include <ole2.h>
+#include <windows.h>
+#undef small
+#undef interface
+#undef far
+#undef near
+#define small char
+#define interface struct
+#define far
+#define near
+#endif
+
 #include <reloco/adler32.hpp>
 #include <reloco/aead.hpp>
 #include <reloco/allocator.hpp>

@@ -377,9 +377,9 @@ private:
     bits_ = std::to_integer<std::uint8_t>(data[8]);
     color_ = std::to_integer<std::uint8_t>(data[9]);
     interlaced_ = data[12] == std::byte{1};
-    const bool small = bits_ == 1 || bits_ == 2 || bits_ == 4;
-    const bool good = color_ == 0   ? small || bits_ == 8 || bits_ == 16
-                      : color_ == 3 ? small || bits_ == 8
+    const bool little = bits_ == 1 || bits_ == 2 || bits_ == 4;
+    const bool good = color_ == 0   ? little || bits_ == 8 || bits_ == 16
+                      : color_ == 3 ? little || bits_ == 8
                                     : (color_ == 2 || color_ == 4 || color_ == 6) && (bits_ == 8 || bits_ == 16);
     return good && width_ != 0 && height_ != 0 && width_ <= most && height_ <= most && data[10] == std::byte{0} &&
            data[11] == std::byte{0} && std::to_integer<unsigned>(data[12]) <= 1;
@@ -484,7 +484,7 @@ private:
     const unsigned scale = 255U / ((1U << bits_) - 1U);
     for (color &c : to) {
       RELOCO_UNSAFE("the pixels up to x + to.size() are in the row: asserted above") {
-        const unsigned v = small(row, x++);
+        const unsigned v = little(row, x++);
         const auto g = static_cast<std::uint8_t>(v * scale);
         c = {g, g, g, is_transparent(v, v, v) ? std::uint8_t{0} : std::uint8_t{255}};
       }
@@ -492,8 +492,8 @@ private:
     return true;
   }
   /** @brief The number @p x of a row, of less than 8 bits. */
-  [[nodiscard]] RELOCO_UNSAFE("callers pass a pixel of the row") unsigned small(span<const std::byte> row,
-                                                                                std::size_t x) const noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a pixel of the row") unsigned little(span<const std::byte> row,
+                                                                                 std::size_t x) const noexcept {
     const std::size_t bit = x * bits_;
     RELOCO_UNSAFE("the pixel is in the row, by the contract") {
       return std::to_integer<unsigned>(row.unchecked_at(bit / 8U)) >> (8U - bits_ - bit % 8U) & ((1U << bits_) - 1U);
@@ -503,7 +503,7 @@ private:
     const std::size_t colors = palette_.size() / 3;
     for (color &c : to) {
       RELOCO_UNSAFE("`load` asserted that the row has all these pixels, and i is compared before it is used") {
-        const std::size_t i = bits_ == 8 ? std::to_integer<std::size_t>(row.unchecked_at(x)) : small(row, x);
+        const std::size_t i = bits_ == 8 ? std::to_integer<std::size_t>(row.unchecked_at(x)) : little(row, x);
         ++x;
         if (i >= colors) {
           return false;
@@ -623,18 +623,18 @@ template <unsigned Filter>
 [[nodiscard]] std::size_t weight(span<const std::byte> row, span<const std::byte> above, std::size_t bpp) noexcept {
   RELOCO_ASSERT(above.size() == row.size(), "png: rows of different sizes");
   std::uint32_t sum = 0; // a row has less than 2^24 bytes for that; if more, the choice is not the best
-  const auto far = [](unsigned v) noexcept { return (v & 0xFFU) < 128 ? v & 0xFFU : 256U - (v & 0xFFU); };
+  const auto distance = [](unsigned v) noexcept { return (v & 0xFFU) < 128 ? v & 0xFFU : 256U - (v & 0xFFU); };
   const std::size_t n = row.size();
   const std::size_t head = std::min(bpp, n);
   RELOCO_UNSAFE("i < n, the size of both rows (asserted above), and i - bpp is only used from bpp on") {
     const auto value = [](std::byte b) noexcept { return std::to_integer<unsigned>(b); };
     for (std::size_t i = 0; i < head; ++i) {
-      sum += far(value(row.unchecked_at(i)) - predict(Filter, 0, value(above.unchecked_at(i)), 0));
+      sum += distance(value(row.unchecked_at(i)) - predict(Filter, 0, value(above.unchecked_at(i)), 0));
     }
     for (std::size_t i = head; i < n; ++i) {
-      sum +=
-          far(value(row.unchecked_at(i)) - predict(Filter, value(row.unchecked_at(i - bpp)),
-                                                   value(above.unchecked_at(i)), value(above.unchecked_at(i - bpp))));
+      sum += distance(value(row.unchecked_at(i)) - predict(Filter, value(row.unchecked_at(i - bpp)),
+                                                           value(above.unchecked_at(i)),
+                                                           value(above.unchecked_at(i - bpp))));
     }
   }
   return sum;

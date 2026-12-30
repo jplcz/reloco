@@ -210,11 +210,11 @@ private:
     if (in_.take(1) != 0) {
       bits = 17 + in_.take(3);
       if (bits == 17) {
-        const unsigned small = in_.take(3);
-        if (small == 1) {
+        const unsigned little = in_.take(3);
+        if (little == 1) {
           return reloco::unexpected(error::unsupported_operation); // a larger window, or nonsense
         }
-        bits = small == 0 ? 17 : 8 + small;
+        bits = little == 0 ? 17 : 8 + little;
       }
     }
     window_ = (std::size_t{1} << bits) - 16;

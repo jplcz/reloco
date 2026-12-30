@@ -48,7 +48,7 @@ enum class base32_variant : std::uint8_t { standard, standard_unpadded, typed };
 
 namespace detail {
 /** @brief The 5 bits of a character, or something above 31; without a branch or a table. */
-[[nodiscard]] constexpr unsigned base32_value(char c, bool small) noexcept {
+[[nodiscard]] constexpr unsigned base32_value(char c, bool lower) noexcept {
   const unsigned v = static_cast<unsigned char>(c);
   // All ones if from <= v < from + count, by the borrow of a subtraction.
   const auto in = [v](unsigned from, unsigned count) noexcept {
@@ -56,7 +56,7 @@ namespace detail {
     return 0U - (((at - count) >> 31U) & 1U);
   };
   const unsigned large = in('A', 26);
-  const unsigned little = small ? in('a', 26) : 0U;
+  const unsigned little = lower ? in('a', 26) : 0U;
   const unsigned digit = in('2', 6);
   return (large & (v - 'A')) | (little & (v - 'a')) | (digit & (v - '2' + 26U)) | (~(large | little | digit) & 0xFFU);
 }

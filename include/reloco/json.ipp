@@ -336,10 +336,10 @@ struct json_impl {
     if (parse_float == nullptr) {
       return reloco::unexpected(error::unsupported_operation);
     }
-    array<char, 64> small{};
+    array<char, 64> little{};
     scratch_buffer big(a);
-    span<char> scratch = small.as_span();
-    if (t.size() >= small.size()) {
+    span<char> scratch = little.as_span();
+    if (t.size() >= little.size()) {
       auto buf = big.try_allocate(t.size() + 1);
       if (!buf) {
         return reloco::unexpected(buf.error());
