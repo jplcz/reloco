@@ -170,4 +170,40 @@ inline constexpr std::int64_t shorter = 667681663043;
   return out;
 }
 
+namespace detail::cordic {
+
+/** @brief The sine as a series, for tables that the compiler makes: fewer steps than `sin_cos`, and several
+ * multiplications. It is off by at most about 4 in the last of 30 bits. */
+[[nodiscard]] constexpr fixed_point<std::int32_t, 30> table_sine(angle32 angle) noexcept {
+  using value = fixed_point<std::int32_t, 30>;
+  const std::uint32_t quarter = wrapping_add(angle.raw(), 0x20000000U) >> 30U;
+  const std::int64_t part =
+      std::int64_t{wrapping_add(wrapping_sub(angle.raw(), quarter << 30U), 0x20000000U)} - 0x20000000;
+  // In radians, up to pi / 4: part / 2^32 * 2 pi.
+  const value x = value::from_raw(static_cast<std::int32_t>(part * 3373259426 / (std::int64_t{1} << 31U)));
+  const value y = x * x;
+  const auto c = [](std::int32_t raw) noexcept { return value::from_raw(raw); };
+  // 1 / 3!, 1 / 5! and so on for the sine, 1 / 2!, 1 / 4! and so on for the cosine
+  const value r =
+      quarter % 2 == 0
+          ? x * (c(1 << 30) - y * (c(178956971) - y * (c(8947849) - y * (c(213044) - y * (c(2959) - y * c(27))))))
+          : c(1 << 30) - y * (c(536870912) - y * (c(44739243) - y * (c(1491308) - y * (c(26631) - y * c(296)))));
+  return quarter < 2 ? r : value() - r;
+}
+/** @brief sin(2 pi edge x) / (pi x) for x = @p at / @p per, where @p edge has 32 bits behind the point, and is at most
+ * a half. */
+[[nodiscard]] constexpr fixed_point<std::int32_t, 30> table_sinc(std::int64_t edge, std::int64_t at,
+                                                                 std::int64_t per) noexcept {
+  using value = fixed_point<std::int32_t, 30>;
+  if (at == 0) {
+    return value::from_raw(static_cast<std::int32_t>(edge / 2)); // 2 edge
+  }
+  const auto turn = static_cast<std::uint64_t>(edge * at / per) & 0xFFFFFFFFU;
+  const std::int64_t sine = table_sine(angle32::from_raw(static_cast<std::uint32_t>(turn))).raw();
+  constexpr std::int64_t pi_20 = 3294199;
+  return value::from_raw(static_cast<std::int32_t>(sine * (std::int64_t{1} << 20U) / at * per / pi_20));
+}
+
+} // namespace detail::cordic
+
 } // namespace reloco

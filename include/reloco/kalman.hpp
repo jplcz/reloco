@@ -6,17 +6,18 @@
 
 /** @file kalman.hpp
  * @brief A Kalman filter: estimates what cannot be measured well, or at all, from a model and noisy measurements. For
- * `float`, `double` and `fixed_point`.
+ * `fixed_point`, and with `RELOCO_ENABLE_FLOAT` also for `float` and `double`.
  *
  * @code
+ * using q16 = reloco::fixed_point<std::int32_t, 16>;
  * // position and speed, of which only the position is measured, every 10 ms
- * constexpr reloco::matrix<float, 2, 2> model(1, 0.01F, 0, 1);
- * constexpr reloco::matrix<float, 2, 2> drift(0, 0, 0, 0.1F);      // how far the model may be off, each time
- * constexpr reloco::matrix<float, 1, 2> sees(1, 0);                // what the sensor sees of the state
+ * constexpr reloco::matrix<q16, 2, 2> model(1, q16::from_ratio(1, 100), 0, 1);
+ * constexpr reloco::matrix<q16, 2, 2> drift(0, 0, 0, q16::from_ratio(1, 10)); // how far the model may be off, each
+ * time constexpr reloco::matrix<q16, 1, 2> sees(1, 0);                // what the sensor sees of the state
  *
- * reloco::kalman<float, 2> f({}, reloco::matrix<float, 2, 2>::diagonal(100));      // we know nothing yet
+ * reloco::kalman<q16, 2> f({}, reloco::matrix<q16, 2, 2>::diagonal(100));      // we know nothing yet
  * f.predict(model, drift);                                         // each 10 ms
- * (void)f.correct(sees, measured, 4.0F);                           // when there is one; its variance is 4
+ * (void)f.correct(sees, measured, q16::from_int(4));                           // when there is one; its variance is 4
  * use(f.state()[1]);
  * @endcode
  *

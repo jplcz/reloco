@@ -5,17 +5,17 @@
 #pragma once
 
 /** @file quaternion.hpp
- * @brief How something is turned in space, without the places where angles fail: quaternions, for `float`, `double` and
- * `fixed_point`.
+ * @brief How something is turned in space, without the places where angles fail: quaternions, for `fixed_point`, and
+ * with `RELOCO_ENABLE_FLOAT` also for `float` and `double`.
  *
  * @code
- * using quat = reloco::quaternion<float>;
+ * using quat = reloco::quaternion<reloco::fixed_point<std::int32_t, 24>>;
  * quat q;                                                   // not turned
  * q = q.turned_by(gyro * dt);                               // radians around x, y, z in this step; from a gyroscope
- * auto down = q.unrotate(column<float, 3>(0, 0, 1));        // what the accelerometer should see
+ * auto down = q.unrotate(quat::vector(0, 0, 1));        // what the accelerometer should see
  * auto a = q.to_angles();                                   // roll, pitch, yaw: to show, not to calculate with
  *
- * auto half_way = mix(q, goal, 0.5f);
+ * auto half_way = mix(q, goal, part);
  * auto m = q.to_matrix();                                   // for many vectors
  * @endcode
  *
@@ -29,6 +29,7 @@
  */
 
 #include "cordic.hpp"
+#include "detail/floating.hpp"
 #include "filter.hpp"
 #include "fixed_point.hpp"
 #include "matrix.hpp"
@@ -42,6 +43,7 @@ namespace reloco {
 namespace detail::quaternion {
 
 template <typename T> struct number {
+  static_assert(is_float_v<T>, "quaternion: use a fixed_point; or define RELOCO_ENABLE_FLOAT for float and double");
   /** @brief The root of a sum of products. */
   [[nodiscard]] static constexpr T root(T v) noexcept {
     if (!(v > T(0)) || v > std::numeric_limits<T>::max()) {
@@ -65,7 +67,11 @@ template <typename T> struct number {
   }
   /** @brief With 29 bits behind the point. */
   [[nodiscard]] static constexpr std::int32_t to_29(T v) noexcept {
+#ifdef RELOCO_ENABLE_FLOAT
     return filter::arithmetic<fixed_point<std::int32_t, 29>>::from(static_cast<double>(v)).raw();
+#else
+    return static_cast<std::int32_t>(v);
+#endif
   }
 };
 template <typename Rep, unsigned FracBits> struct number<fixed_point<Rep, FracBits>> {
@@ -103,7 +109,7 @@ public:
   };
 
   /** @brief No turn. */
-  constexpr quaternion() noexcept : w_(math::from(1.0)) {}
+  constexpr quaternion() noexcept : w_(math::whole(1)) {}
   /** @brief As it is, of any length. */
   constexpr quaternion(T w, T x, T y, T z) noexcept : w_(w), x_(x), y_(y), z_(z) {}
 
@@ -181,19 +187,19 @@ public:
    * multiplication with the time since the last. For steps up to about one radian; the result has length 1.
    */
   [[nodiscard]] constexpr quaternion turned_by(const vector &step) const noexcept {
-    const T half = math::from(0.5);
+    const T half = math::ratio(1, 2);
     const vector h(times(step[0], half), times(step[1], half), times(step[2], half));
     const T square = math::round(dot(h[0], h[0], h[1], h[1], h[2], h[2]));
     // cos = 1 - s/2 + s^2/24, and sin / length = 1 - s/6 + s^2/120
-    const T one = math::from(1.0);
-    const T c = math::minus(one, times(square, math::minus(half, times(square, math::from(1.0 / 24)))));
-    const T s = math::minus(one, times(square, math::minus(math::from(1.0 / 6), times(square, math::from(1.0 / 120)))));
+    const T one = math::whole(1);
+    const T c = math::minus(one, times(square, math::minus(half, times(square, math::ratio(1, 24)))));
+    const T s = math::minus(one, times(square, math::minus(math::ratio(1, 6), times(square, math::ratio(1, 120)))));
     return (*this * quaternion(c, times(h[0], s), times(h[1], s), times(h[2], s))).normalized();
   }
 
   /** @brief The matrix with `m * v == rotate(v)`. */
   [[nodiscard]] constexpr matrix<T, 3, 3> to_matrix() const noexcept {
-    const T one = math::from(1.0);
+    const T one = math::whole(1);
     const T zero{};
     const vector x = rotate(vector(one, zero, zero));
     const vector y = rotate(vector(zero, one, zero));
@@ -202,7 +208,7 @@ public:
   }
   /** @brief The turn as three angles. If the pitch is 90 degrees up or down, only the sum of the others counts. */
   [[nodiscard]] constexpr angles to_angles() const noexcept {
-    const T one = math::from(1.0);
+    const T one = math::whole(1);
     const T zero{};
     // The last row and the first column of the matrix.
     const vector down = unrotate(vector(zero, zero, one));
@@ -229,7 +235,7 @@ public:
   [[nodiscard]] friend constexpr quaternion mix(const quaternion &a, const quaternion &b, T t) noexcept {
     const T same = math::round(math::add(dot(a.w_, b.w_, a.x_, b.x_, a.y_, b.y_), math::product(a.z_, b.z_)));
     const bool other = same < T{}; // b and -b are the same turn
-    const T rest = math::minus(math::from(1.0), t);
+    const T rest = math::minus(math::whole(1), t);
     const auto part = [&](T p, T q) noexcept {
       return math::round(math::add(math::product(p, rest), math::product(other ? minus(q) : q, t)));
     };

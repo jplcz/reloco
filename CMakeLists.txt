@@ -401,6 +401,9 @@ if(JPLCZ_RELOCO_CHECK_NO_STD_TYPES)
             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-no-std-types.py"
             --include-dir "${CMAKE_CURRENT_SOURCE_DIR}/include"
         COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-no-floats.py"
+            --include-dir "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-compile-header.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/include/reloco/reloco_compile.hpp" --except error_std.ipp --except model.hpp
             --all-headers "${CMAKE_CURRENT_SOURCE_DIR}/tests/compile_all_headers.cpp"
@@ -408,6 +411,7 @@ if(JPLCZ_RELOCO_CHECK_NO_STD_TYPES)
             "${CMAKE_CURRENT_BINARY_DIR}/jplcz_reloco_check_no_std_types.stamp"
         DEPENDS ${JPLCZ_RELOCO_PUBLIC_HEADERS}
             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-no-std-types.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-no-floats.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-compile-header.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/compile_all_headers.cpp"
         COMMENT "Checking include/ for disallowed std:: usage (scripts/check-no-std-types.py)"
@@ -905,13 +909,21 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         endforeach()
     endif()
 
-    # The RELOCO_ENABLE_FLOAT path of json_stream.hpp/json.hpp: the macro must be the same in every translation
-    # unit that includes those headers, so it gets its own executable.
-    add_executable(jplcz_reloco_json_float_tests tests/test_json_float.cpp)
-    target_link_libraries(jplcz_reloco_json_float_tests PRIVATE jplcz_reloco GTest::gtest_main)
-    target_compile_definitions(jplcz_reloco_json_float_tests PRIVATE RELOCO_ENABLE_FLOAT)
-    jplcz_reloco_enable_warnings(jplcz_reloco_json_float_tests)
-    gtest_discover_tests(jplcz_reloco_json_float_tests)
+    # What is there only with RELOCO_ENABLE_FLOAT: the macro must be the same in every translation unit, so it gets its
+    # own executable.
+    add_executable(jplcz_reloco_float_tests
+        tests/test_json_float.cpp
+        tests/test_fft.cpp
+        tests/test_filter.cpp
+        tests/test_kalman.cpp
+        tests/test_quaternion.cpp
+        tests/test_random.cpp
+        tests/test_type_id.cpp
+    )
+    target_link_libraries(jplcz_reloco_float_tests PRIVATE jplcz_reloco GTest::gtest_main)
+    target_compile_definitions(jplcz_reloco_float_tests PRIVATE RELOCO_ENABLE_FLOAT)
+    jplcz_reloco_enable_warnings(jplcz_reloco_float_tests)
+    gtest_discover_tests(jplcz_reloco_float_tests TEST_PREFIX "Float.")
 
     add_executable(jplcz_reloco_value_ref_tests tests/test_value_ref.cpp)
     target_link_libraries(jplcz_reloco_value_ref_tests PRIVATE

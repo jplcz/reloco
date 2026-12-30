@@ -37,7 +37,7 @@
  * reloco::xoshiro256ss rng(42);
  * const std::uint64_t die = reloco::uniform_below(rng, 6) + 1; // 1..6, no modulo bias
  * const std::int32_t delay = reloco::uniform_in(rng, -50, 50);  // inclusive
- * const double p = reloco::uniform_unit(rng);                  // [0, 1)
+ * const bool rare = reloco::bernoulli(rng, 1, 1000);           // one time in 1000
  * reloco::shuffle(reloco::span<int>(items), rng);
  * @endcode
  */
@@ -216,6 +216,13 @@ template <typename Rng, typename Int, std::enable_if_t<std::is_integral_v<Int> &
   return static_cast<Int>(static_cast<U>(static_cast<U>(lo) + static_cast<U>(offset)));
 }
 
+/** @brief `true` with probability @p part / @p of, exactly. @p of is not 0. */
+template <typename Rng>
+[[nodiscard]] constexpr bool bernoulli(Rng &rng, std::uint64_t part, std::uint64_t of) noexcept {
+  return uniform_below(rng, of) < part;
+}
+
+#ifdef RELOCO_ENABLE_FLOAT
 /** @brief A uniform `double` in `[0, 1)`, with 53 random bits. */
 template <typename Rng> [[nodiscard]] constexpr double uniform_unit(Rng &rng) noexcept {
   return static_cast<double>(next_u64(rng) >> 11) * 0x1.0p-53;
@@ -225,6 +232,7 @@ template <typename Rng> [[nodiscard]] constexpr double uniform_unit(Rng &rng) no
 template <typename Rng> [[nodiscard]] constexpr bool bernoulli(Rng &rng, double p) noexcept {
   return uniform_unit(rng) < p;
 }
+#endif
 
 /** @brief Shuffles @p items in place (Fisher-Yates); every permutation is equally likely. */
 template <typename T, typename Rng> constexpr void shuffle(span<T> items, Rng &rng) noexcept {

@@ -27,6 +27,7 @@
  * about what the value means, never about whether it is a value at all.
  */
 
+#include "detail/floating.hpp"
 #include "detail/shared_bytes.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -204,7 +205,7 @@ public:
    */
   template <typename T> result<void> write(std::size_t offset, const T &value) const noexcept {
     static_assert(std::is_trivially_copyable_v<T> &&
-                      (std::has_unique_object_representations_v<T> || std::is_floating_point_v<T>),
+                      (std::has_unique_object_representations_v<T> || detail::is_float_v<T>),
                   "untrusted_bytes_mut::write: T has padding, which would leak memory to the other side");
     static_assert(!std::is_pointer_v<T>, "untrusted_bytes_mut::write: a pointer tells the other side an address");
     return write(offset, span<const T>(&value, 1).as_bytes());

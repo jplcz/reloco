@@ -165,6 +165,24 @@ public:
     return from_raw(static_cast<Rep>(static_cast<Rep>(value) * one_raw));
   }
 
+  /**
+   * @brief `numerator / denominator`, to the nearest: how to write 0.05 without floating point. The denominator is not
+   * 0, and the value fits.
+   */
+  [[nodiscard]] static constexpr fixed_point from_ratio(Rep numerator, Rep denominator) noexcept {
+    const wide down = static_cast<wide>(denominator);
+    wide up = static_cast<wide>(numerator) * static_cast<wide>(one_raw);
+    if constexpr (detail::is_signed_rep_v<Rep>) {
+      const wide size = down < wide{0} ? static_cast<wide>(-down) : down;
+      const bool minus = (up < wide{0}) != (down < wide{0});
+      up = minus ? static_cast<wide>(up - (up < wide{0} ? size / wide{2} : static_cast<wide>(-(size / wide{2}))))
+                 : static_cast<wide>(up + (up < wide{0} ? static_cast<wide>(-(size / wide{2})) : size / wide{2}));
+    } else {
+      up = static_cast<wide>(up + down / wide{2});
+    }
+    return from_raw(static_cast<Rep>(up / down));
+  }
+
   /** @brief The raw, scaled bit pattern (`get() == as_int() * one_raw` plus whatever fraction is represented). */
   [[nodiscard]] constexpr Rep raw() const noexcept { return raw_; }
 

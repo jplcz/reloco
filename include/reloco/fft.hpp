@@ -5,8 +5,8 @@
 #pragma once
 
 /** @file fft.hpp
- * @brief The frequencies in a signal: the fast Fourier transform, for `float`, `double` and `fixed_point`, in place and
- * with tables made by the compiler.
+ * @brief The frequencies in a signal: the fast Fourier transform for `fixed_point`, and with `RELOCO_ENABLE_FLOAT` also
+ * for `float` and `double`, in place and with tables made by the compiler.
  *
  * @code
  * using q15 = reloco::fixed_point<std::int16_t, 15>;
@@ -17,8 +17,8 @@
  * reloco::real_fft<q15, 256>::forward(samples, bins);
  * const auto loudness = reloco::power(bins[10]);                    // of 10 * sample rate / 256
  *
- * reloco::fft<float, 1024>::forward(values);                        // of complex values, in place
- * reloco::fft<float, 1024>::inverse(values);                        // and back
+ * reloco::fft<q15, 1024>::forward(values);                          // of complex values, in place
+ * reloco::fft<q15, 1024>::inverse(values);                          // and back
  * @endcode
  *
  * - The size is a power of two, 2 to 16384 (32768 for `real_fft`). There is a table of a quarter as many values for
@@ -33,7 +33,9 @@
  */
 
 #include "array.hpp"
+#include "cordic.hpp"
 #include "detail/assert.hpp"
+#include "detail/floating.hpp"
 #include "filter.hpp"
 #include "fixed_point.hpp"
 #include "span.hpp"
@@ -64,20 +66,20 @@ template <typename T> [[nodiscard]] constexpr T power(const complex<T> &c) noexc
 
 namespace detail::fft {
 
-template <typename T> inline constexpr bool divides = !std::is_floating_point_v<T>;
+template <typename T> inline constexpr bool divides = !is_float_v<T>;
 
 template <typename T, bool Halve> struct steps {
   using math = filter::arithmetic<T>;
   /** @brief a + b, or half of it. */
   [[nodiscard]] static constexpr T sum(T a, T b) noexcept {
-    if constexpr (std::is_floating_point_v<T>) {
+    if constexpr (is_float_v<T>) {
       return Halve ? (a + b) / 2 : a + b;
     } else {
       return fit(std::int64_t{a.raw()} + std::int64_t{b.raw()});
     }
   }
   [[nodiscard]] static constexpr T difference(T a, T b) noexcept {
-    if constexpr (std::is_floating_point_v<T>) {
+    if constexpr (is_float_v<T>) {
       return Halve ? (a - b) / 2 : a - b;
     } else {
       return fit(std::int64_t{a.raw()} - std::int64_t{b.raw()});
@@ -100,8 +102,15 @@ private:
 template <typename T, std::size_t N> [[nodiscard]] constexpr array<T, N / 4 + 1> make_quarter() noexcept {
   array<T, N / 4 + 1> out{};
   for (std::size_t i = 0; i < out.size(); ++i) {
-    out[i] =
-        filter::arithmetic<T>::from(filter::sine(2 * filter::pi * static_cast<double>(i) / static_cast<double>(N)));
+#ifdef RELOCO_ENABLE_FLOAT
+    if constexpr (is_float_v<T>) {
+      out[i] =
+          filter::arithmetic<T>::from(filter::sine(2 * filter::pi * static_cast<double>(i) / static_cast<double>(N)));
+      continue;
+    }
+#endif
+    const auto angle = angle32::from_raw(static_cast<std::uint32_t>((std::uint64_t{i} << 32U) / N));
+    out[i] = filter::arithmetic<T>::from(cordic::table_sine(angle));
   }
   return out;
 }
@@ -110,9 +119,9 @@ template <typename T, std::size_t N> inline constexpr array<T, N / 4 + 1> quarte
 /** @brief cos(2 pi k / N) - i sin(2 pi k / N), for k < N / 2; the other way round if @p Inverse. */
 template <typename T, std::size_t N, bool Inverse> [[nodiscard]] constexpr complex<T> turn(std::size_t k) noexcept {
   using math = filter::arithmetic<T>;
-  constexpr T none = math::from(0);
+  constexpr T none = math::whole(0);
   if constexpr (N < 4) {
-    return {math::from(1), none};
+    return {math::whole(1), none};
   } else {
     const bool first = k <= N / 4;
     const T s = quarter<T, N>[first ? k : N / 2 - k];
@@ -122,7 +131,7 @@ template <typename T, std::size_t N, bool Inverse> [[nodiscard]] constexpr compl
 }
 template <typename T> [[nodiscard]] constexpr complex<T> multiply(const complex<T> &a, const complex<T> &b) noexcept {
   using math = filter::arithmetic<T>;
-  const T minus_im = math::minus(math::from(0), a.im);
+  const T minus_im = math::minus(math::whole(0), a.im);
   return {math::round(math::add(math::product(a.re, b.re), math::product(minus_im, b.im))),
           math::round(math::add(math::product(a.re, b.im), math::product(a.im, b.re)))};
 }
@@ -204,13 +213,13 @@ public:
     RELOCO_ASSERT(samples.size() == N && out.size() == bins, "real_fft: wrong number of values");
     for (std::size_t i = 0; i < half; ++i) {
       // Two real ones may be 1.4 as a complex one: `fixed_point` takes their halves, and does not divide at the end.
-      out[i] = {first_step::sum(samples[2 * i], math::from(0)), first_step::sum(samples[2 * i + 1], math::from(0))};
+      out[i] = {first_step::sum(samples[2 * i], math::whole(0)), first_step::sum(samples[2 * i + 1], math::whole(0))};
     }
     detail::fft::run<T, half, false>(out.first(half));
     // Those of the even and the odd samples are mixed there, and come apart as the ones of real values are symmetric.
     const complex<T> first = out[0];
-    out[0] = {step::sum(first.re, first.im), math::from(0)};
-    out[half] = {step::difference(first.re, first.im), math::from(0)};
+    out[0] = {step::sum(first.re, first.im), math::whole(0)};
+    out[half] = {step::difference(first.re, first.im), math::whole(0)};
     for (std::size_t k = 1; k <= half / 2; ++k) {
       const complex<T> a = out[k];
       const complex<T> b = out[half - k];
@@ -233,8 +242,18 @@ private:
 template <typename T, std::size_t N> [[nodiscard]] constexpr array<T, N> hann_window() noexcept {
   array<T, N> out{};
   for (std::size_t i = 0; i < N; ++i) {
-    const double x = 2 * detail::filter::pi * static_cast<double>(i) / static_cast<double>(N);
-    out[i] = detail::filter::arithmetic<T>::from(0.5 - 0.5 * detail::filter::cosine(x));
+#ifdef RELOCO_ENABLE_FLOAT
+    if constexpr (detail::is_float_v<T>) {
+      const double x = 2 * detail::filter::pi * static_cast<double>(i) / static_cast<double>(N);
+      out[i] = detail::filter::arithmetic<T>::from(0.5 - 0.5 * detail::filter::cosine(x));
+      continue;
+    }
+#endif
+    // (1 - cos) / 2, with one bit more behind the point
+    const std::uint64_t turn = (std::uint64_t{i} << 32U) / N + (std::uint64_t{1} << 30U);
+    const auto cosine = detail::cordic::table_sine(angle32::from_raw(static_cast<std::uint32_t>(turn & 0xFFFFFFFFU)));
+    const std::int64_t rest = (std::int64_t{1} << 30U) - cosine.raw();
+    out[i] = detail::filter::arithmetic<T>::from(fixed_point<std::int64_t, 31>::from_raw(rest));
   }
   return out;
 }

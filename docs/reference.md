@@ -153,9 +153,9 @@ where, not a tutorial.
 | `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |
 | `bpf.hpp` | `bpf_verifier<Most>`, `bpf_machine<Depth>`, `bpf_region`, `bpf_calls` | Checks and runs BPF programs that nobody has to trust |
 | `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
-| `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for floating and fixed point |
-| `fft.hpp` | `fft<T, N>`, `real_fft<T, N>`, `hann_window`, `power` | The frequencies in a signal, for floating and fixed point, with tables made by the compiler |
-| `matrix.hpp` | `matrix<T, R, C>`, `column<T, N>`, `solve`, `inverse` | Small matrices of a fixed size, for floating and fixed point |
+| `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for fixed point, and floating point with `RELOCO_ENABLE_FLOAT` |
+| `fft.hpp` | `fft<T, N>`, `real_fft<T, N>`, `hann_window`, `power` | The frequencies in a signal, for fixed point, and floating point with `RELOCO_ENABLE_FLOAT`, with tables made by the compiler |
+| `matrix.hpp` | `matrix<T, R, C>`, `column<T, N>`, `solve`, `inverse` | Small matrices of a fixed size, for fixed point, and floating point with `RELOCO_ENABLE_FLOAT` |
 | `kalman.hpp` | `kalman<T, N>` | A Kalman filter, also for a movement or a sensor that is not linear |
 | `metrics.hpp` | `counter`, `gauge`, `prometheus_writer` | Metrics, and the text that Prometheus collects |
 | `retry.hpp` | `retry_policy`, `circuit_breaker`, `is_transient` | Whether to try again, and when |
@@ -178,7 +178,7 @@ where, not a tutorial.
 | `trace_context.hpp` | `trace_context`, `find_trace_state`, `set_trace_state` | Which request a piece of work belongs to, across services: the `traceparent` and `tracestate` headers |
 | `nmea.hpp` | `nmea::receiver`, `nmea::sentence`, `nmea::fix`, `nmea::motion`, `nmea::writer` | The sentences of GPS receivers and ship instruments (NMEA 0183), without floating point |
 | `cordic.hpp` | `angle32`, `sin_cos`, `to_polar` | Sine, cosine, angle and length of a vector, without floating point |
-| `quaternion.hpp` | `quaternion` | Rotations in space, from gyroscopes or angles, for `float`, `double` and `fixed_point` |
+| `quaternion.hpp` | `quaternion` | Rotations in space, from gyroscopes or angles, for `fixed_point`, and `float` and `double` with `RELOCO_ENABLE_FLOAT` |
 | `lin.hpp` | `lin::node`, `lin::schedule`, `lin::header_of`, `lin::checksum` | The LIN bus of vehicles, for the commander and the responders; no I/O |
 | `doip.hpp` | `doip::tester`, `doip::entity`, `doip::vehicle`, `doip::read` | Vehicle diagnostics over Ethernet (ISO 13400-2), which carries `uds.hpp`; no I/O |
 | `base32.hpp` | `base32_encode`, `base32_decode` | Base32 (RFC 4648), also as people type it |
@@ -4324,8 +4324,9 @@ Deterministic, non-cryptographic generators: `splitmix64`, `xoshiro256ss`
 stream selector). Each meets UniformRandomBitGenerator. Helpers taking any
 of them: `next_u64`, `uniform_below(rng, bound)` (no modulo bias),
 `uniform_in(rng, lo, hi)` (inclusive, any integer type, full ranges
-included), `uniform_unit` (`[0, 1)` with 53 bits), `bernoulli(rng, p)` and
-`shuffle(span, rng)`. Never use them for keys or nonces. structo's
+included), `bernoulli(rng, part, of)` and `shuffle(span, rng)`. With
+`RELOCO_ENABLE_FLOAT` there are `uniform_unit` (`[0, 1)` with 53 bits) and
+`bernoulli(rng, p)`, too. Never use them for keys or nonces. structo's
 `prng.hpp` derives from these and adds hardware seeding.
 
 ## `inline_id_allocator<Count>` / `id_allocator`
@@ -5351,20 +5352,26 @@ sense, such as one with a state that nothing leads to.
 `include/reloco/filter.hpp`
 
 `biquad` (`biquad_lowpass`, `_highpass`, `_bandpass`, `_notch`), `fir` (`fir_lowpass`), `moving_average`,
-`exponential_average`, and `pid`, which does not wind up and does not jump when the wish changes. For `float`, `double` and
-signed `fixed_point` of up to 32 bits; coefficients can be computed by the compiler, so none of it needs an FPU.
+`exponential_average`, and `pid`, which does not wind up and does not jump when the wish changes. For
+signed `fixed_point` of up to 32 bits, and with `RELOCO_ENABLE_FLOAT` for `float` and `double`.
+
+```cpp
+using number = reloco::design_number;                                  // a fixed_point with 32 bits behind the point
+constexpr auto smooth = reloco::biquad_lowpass<q16>(number::from_ratio(50, 1000));   // 50 Hz of 1000 samples a second
+```
 
 ## `matrix.hpp` / `kalman.hpp`
 
 `include/reloco/matrix.hpp`, `include/reloco/kalman.hpp`
 
 ```cpp
-reloco::kalman<float, 2> f(start, uncertainty);          // place and speed
+reloco::kalman<q16, 2> f(start, uncertainty);          // place and speed
 f.predict(movement, noise);
 if (auto r = f.correct(sensor, measured, variance); !r) { ... }   // one number, or several at a time
 ```
 
-Matrices have a fixed size and live where they are declared. For `float`, `double` and signed `fixed_point`.
+Matrices have a fixed size and live where they are declared. For signed `fixed_point`, and with
+`RELOCO_ENABLE_FLOAT` for `float` and `double`.
 `predict_to` and `correct_by` are for what is not linear (the extended filter), and `surprise` tells a measurement that
 cannot be true.
 

@@ -499,8 +499,10 @@ RELOCO_TYPE_ID_NAME(long, "long");
 RELOCO_TYPE_ID_NAME(unsigned long, "unsigned long");
 RELOCO_TYPE_ID_NAME(long long, "long long");
 RELOCO_TYPE_ID_NAME(unsigned long long, "unsigned long long");
+#ifdef RELOCO_ENABLE_FLOAT
 RELOCO_TYPE_ID_NAME(float, "float");
 RELOCO_TYPE_ID_NAME(double, "double");
 RELOCO_TYPE_ID_NAME(long double, "long double");
+#endif
 RELOCO_TYPE_ID_NAME(std::nullptr_t, "std::nullptr_t");
 RELOCO_TYPE_ID_NAME(reloco::type_id, "reloco::type_id");

@@ -82,6 +82,19 @@ TEST(RandomTest, UniformInHonoursInclusiveBoundsAndFullRanges) {
   (void)any;
 }
 
+TEST(RandomTest, Bernoulli) {
+  reloco::xoshiro256ss rng(9);
+  int heads = 0;
+  for (int i = 0; i < 10000; ++i) {
+    heads += reloco::bernoulli(rng, 1, 4) ? 1 : 0;
+  }
+  EXPECT_GT(heads, 2200);
+  EXPECT_LT(heads, 2800);
+  EXPECT_FALSE(reloco::bernoulli(rng, 0, 1000));
+  EXPECT_TRUE(reloco::bernoulli(rng, 1000, 1000));
+}
+
+#ifdef RELOCO_ENABLE_FLOAT
 TEST(RandomTest, UniformUnitAndBernoulli) {
   reloco::xoshiro256ss rng(9);
   int heads = 0;
@@ -96,6 +109,7 @@ TEST(RandomTest, UniformUnitAndBernoulli) {
   EXPECT_FALSE(reloco::bernoulli(rng, 0.0));
   EXPECT_TRUE(reloco::bernoulli(rng, 1.0));
 }
+#endif
 
 TEST(RandomTest, ShufflePermutesAndIsSeedDeterministic) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {

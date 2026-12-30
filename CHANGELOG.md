@@ -25,6 +25,13 @@
 - `zstd_compress.hpp`: compresses with Zstandard, in the caller's memory, for small machines too.
 - `pixel_convert.hpp`, `indexed_picture.hpp`, `yuv.hpp` and `color_math.hpp`: 18 pixel formats, palettes, dithering, pictures of cameras and videos, and colour maths.
 
+### Changed
+
+- Floating point needs `RELOCO_ENABLE_FLOAT` everywhere now: also in `filter.hpp`, `fft.hpp`, `matrix.hpp`, `kalman.hpp`,
+  `quaternion.hpp` and `random.hpp`. Without it, filters are designed with `design_number`, a `fixed_point`:
+  `biquad_lowpass<q16>(design_number::from_ratio(50, 1000))`. No table is calculated with floating point any more.
+- `fixed_point::from_ratio(1, 20)` is 0.05, and `bernoulli(rng, 1, 1000)` is true one time in 1000.
+
 ### Fixed
 
 - `io/dtls.hpp`: a client that connects again from the same address is not confused by late answers to its last attempt.

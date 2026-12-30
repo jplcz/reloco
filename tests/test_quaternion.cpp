@@ -8,6 +8,7 @@
 #include <reloco/quaternion.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <random>
 
 namespace {
@@ -17,12 +18,18 @@ using reloco::column;
 using q16 = reloco::fixed_point<std::int32_t, 16>;
 using q24 = reloco::fixed_point<std::int32_t, 24>;
 
+#ifdef RELOCO_ENABLE_FLOAT
 double real(double v) { return v; }
 double real(float v) { return static_cast<double>(v); }
+#endif
 template <unsigned F> double real(reloco::fixed_point<std::int32_t, F> v) {
   return static_cast<double>(v.raw()) / static_cast<double>(1 << F);
 }
-template <typename T> T make(double v) { return reloco::detail::filter::arithmetic<T>::from(v); }
+/** @p v for a filter's design: the tests may use floating point, the library does not. */
+constexpr reloco::design_number design(double v) {
+  return reloco::design_number::from_raw(static_cast<std::int64_t>(v * 4294967296.0 + (v < 0 ? -0.5 : 0.5)));
+}
+template <typename T> T make(double v) { return reloco::detail::filter::arithmetic<T>::from(design(v)); }
 template <typename T> column<T, 3> vec(double x, double y, double z) {
   return column<T, 3>(make<T>(x), make<T>(y), make<T>(z));
 }
@@ -39,7 +46,11 @@ template <typename T> class Quaternion : public testing::Test {
 public:
   static double off() { return std::is_same_v<T, double> ? 1e-8 : std::is_same_v<T, q16> ? 3e-4 : 3e-6; }
 };
+#ifdef RELOCO_ENABLE_FLOAT
 using types = testing::Types<float, double, q16, q24>;
+#else
+using types = testing::Types<q16, q24>;
+#endif
 TYPED_TEST_SUITE(Quaternion, types, );
 
 TYPED_TEST(Quaternion, Turns) {
@@ -124,12 +135,17 @@ TYPED_TEST(Quaternion, Mix) {
 }
 
 TEST(QuaternionLimits, StraightUpAndTheCompiler) {
-  using quat = reloco::quaternion<double>;
+  using quat = reloco::quaternion<q24>;
   const auto up = quat::from_angles({angle32(), angle32::from_degrees(90), angle32()}).to_angles();
-  EXPECT_NEAR(up.pitch.degrees(1000), 90'000, 1);
-  constexpr auto q = quat::around(column<double, 3>(0, 0, 1), angle32::from_degrees(90));
-  static_assert(q.rotate(column<double, 3>(1, 0, 0))[1] > 0.999999);
-  EXPECT_NEAR(quat(1e-150, 0, 0, 1e-150).normalized().z(), std::sqrt(0.5), 1e-12);
+  EXPECT_NEAR(up.pitch.degrees(1000), 90'000, 100); // the sine is flat there
+  constexpr auto q = quat::around(quat::vector(0, 0, 1), angle32::from_degrees(90));
+  static_assert(q.rotate(quat::vector(1, 0, 0))[1] > q24::from_ratio(99'999, 100'000));
+#ifdef RELOCO_ENABLE_FLOAT
+  using large = reloco::quaternion<double>;
+  EXPECT_NEAR(large::from_angles({angle32(), angle32::from_degrees(90), angle32()}).to_angles().pitch.degrees(1000),
+              90'000, 1);
+  EXPECT_NEAR(large(1e-150, 0, 0, 1e-150).normalized().z(), std::sqrt(0.5), 1e-12);
+#endif
 }
 
 } // namespace

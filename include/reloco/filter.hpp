@@ -5,28 +5,30 @@
 #pragma once
 
 /** @file filter.hpp
- * @brief Digital filters and a PID controller, for `float`, `double` and `fixed_point`: the same code with an FPU and
- * without one. No allocation; each object has all it needs, and takes one sample at a time.
+ * @brief Digital filters and a PID controller for `fixed_point`, and with `RELOCO_ENABLE_FLOAT` also for `float` and
+ * `double`. No allocation; each object has all it needs, and takes one sample at a time.
  *
  * @code
  * using q16 = reloco::fixed_point<std::int32_t, 16>;
  *
  * // removes what is faster than 50 Hz, of samples that come 1000 times a second; computed by the compiler
- * constexpr auto smooth = reloco::biquad_lowpass<q16>(50.0 / 1000.0);
+ * constexpr auto smooth = reloco::biquad_lowpass<q16>(reloco::design_number::from_ratio(50, 1000));
  * reloco::biquad<q16> filter(smooth);
  * const q16 y = filter(x);                                 // for each sample
  *
  * reloco::moving_average<std::int32_t, 16> average;        // of the last 16
  *
  * // a controller that runs every 10 ms
- * constexpr auto gains = reloco::pid_gains_for<q16>(2.0, 0.5, 0.1, 0.01);
+ * using number = reloco::design_number;
+ * constexpr auto gains = reloco::pid_gains_for<q16>(number::from_int(2), number::from_ratio(1, 2),
+ *                                                   number::from_ratio(1, 10), number::from_ratio(1, 100));
  * reloco::pid<q16> heater(gains, q16::from_int(0), q16::from_int(100));       // the output is within 0 and 100
  * set_power(heater(wanted, measured));
  * @endcode
  *
  * - Frequencies are given as a part of the sample rate: below 0.5, which is the most that samples can carry.
- * - The functions that design a filter are meant for `constexpr`: then no floating point is left in the program. They
- *   work at run time as well, if there is an FPU.
+ * - The functions that design a filter calculate with whole numbers, at compile time or at run time. With
+ *   `RELOCO_ENABLE_FLOAT` they take `double` as well: `biquad_lowpass<q16>(0.05)`.
  * - `fixed_point` needs a signed type of 32 bits or fewer. Products are added up in 64 bits and rounded once at the
  * end, and a result that does not fit becomes the largest one that does, as a wrap-around would turn a motor the other
  * way. Leave bits for the coefficients: those of a biquad reach 2, so Q16.16 is good, and Q1.31 is not. A low-pass far
@@ -36,7 +38,9 @@
  */
 
 #include "array.hpp"
+#include "cordic.hpp"
 #include "detail/assert.hpp"
+#include "detail/floating.hpp"
 #include "fixed_point.hpp"
 #include "int_ops.hpp"
 #include "span.hpp"
@@ -48,18 +52,33 @@
 
 namespace reloco {
 
+/** @brief What filters and controllers are designed with: 32 bits before the point, and 32 behind it. */
+using design_number = fixed_point<std::int64_t, 32>;
+
 namespace detail::filter {
 
 /** @brief Sums of products of @p T. */
 template <typename T, typename = void> struct arithmetic {
-  static_assert(std::is_floating_point_v<T>, "filter: use float, double, or a fixed_point of 32 bits or fewer, signed");
+  static_assert(is_float_v<T>,
+                "filter: use a fixed_point of 32 bits or fewer, signed; or define RELOCO_ENABLE_FLOAT for "
+                "float and double");
   using sum = T;
   [[nodiscard]] static constexpr sum product(T a, T b) noexcept { return a * b; }
   [[nodiscard]] static constexpr sum add(sum a, sum b) noexcept { return a + b; }
   [[nodiscard]] static constexpr sum of(T v) noexcept { return v; }
   [[nodiscard]] static constexpr T round(sum v) noexcept { return v; }
   [[nodiscard]] static constexpr T minus(T a, T b) noexcept { return a - b; }
+  [[nodiscard]] static constexpr T ratio(std::int32_t a, std::int32_t b) noexcept {
+    return static_cast<T>(a) / static_cast<T>(b);
+  }
+  template <typename Int> [[nodiscard]] static constexpr T whole(Int v) noexcept { return static_cast<T>(v); }
+  template <typename Rep, unsigned FracBits>
+  [[nodiscard]] static constexpr T from(fixed_point<Rep, FracBits> v) noexcept {
+    return static_cast<T>(v.raw()) / static_cast<T>(std::int64_t{1} << FracBits);
+  }
+#ifdef RELOCO_ENABLE_FLOAT
   [[nodiscard]] static constexpr T from(double v) noexcept { return static_cast<T>(v); }
+#endif
 };
 template <typename Rep, unsigned FracBits>
 struct arithmetic<fixed_point<Rep, FracBits>,
@@ -91,6 +110,34 @@ struct arithmetic<fixed_point<Rep, FracBits>,
   [[nodiscard]] static constexpr value minus(value a, value b) noexcept {
     return clamp(std::int64_t{a.raw()} - std::int64_t{b.raw()});
   }
+  /** @brief a / b, to the nearest. */
+  [[nodiscard]] static constexpr value ratio(std::int32_t a, std::int32_t b) noexcept {
+    return from(design_number::from_ratio(a, b));
+  }
+  template <typename Int> [[nodiscard]] static constexpr value whole(Int v) noexcept {
+    static_assert(std::is_integral_v<Int>, "filter: a whole number");
+    constexpr std::int64_t one = std::int64_t{1} << FracBits;
+    if constexpr (std::is_unsigned_v<Int>) {
+      return v > static_cast<std::uint64_t>(most / one) ? clamp(most) : clamp(static_cast<std::int64_t>(v) * one);
+    } else {
+      return v > most / one ? clamp(most) : v < least / one ? clamp(least) : clamp(std::int64_t{v} * one);
+    }
+  }
+  /** @brief The nearest, or the largest one that there is. */
+  template <typename Rep2, unsigned FracBits2>
+  [[nodiscard]] static constexpr value from(fixed_point<Rep2, FracBits2> v) noexcept {
+    const std::int64_t raw = v.raw();
+    if constexpr (FracBits2 > FracBits) {
+      constexpr unsigned less = FracBits2 - FracBits;
+      const std::int64_t size = raw < 0 ? -raw : raw; // what is in the middle goes away from 0
+      const std::int64_t rounded = saturating_add(size, std::int64_t{1} << (less - 1U)) / (std::int64_t{1} << less);
+      return clamp(raw < 0 ? -rounded : rounded);
+    } else {
+      constexpr std::int64_t more = std::int64_t{1} << (FracBits - FracBits2);
+      return raw > most / more ? clamp(most) : raw < least / more ? clamp(least) : clamp(raw * more);
+    }
+  }
+#ifdef RELOCO_ENABLE_FLOAT
   [[nodiscard]] static constexpr value from(double v) noexcept {
     const double scaled = v * static_cast<double>(std::int64_t{1} << FracBits);
     if (scaled >= static_cast<double>(most)) {
@@ -101,7 +148,22 @@ struct arithmetic<fixed_point<Rep, FracBits>,
     }
     return clamp(static_cast<std::int64_t>(scaled + (scaled < 0 ? -0.5 : 0.5)));
   }
+#endif
 };
+
+/** @brief Sine and cosine of @p part of a circle, which is just what `angle32` is made of. */
+struct wave_numbers {
+  design_number sin;
+  design_number cos;
+};
+[[nodiscard]] constexpr wave_numbers wave(design_number part) noexcept {
+  const auto p =
+      sin_cos(angle32::from_raw(static_cast<std::uint32_t>(static_cast<std::uint64_t>(part.raw()) & 0xFFFFFFFFU)));
+  return {design_number::from_raw(std::int64_t{p.sin.raw()} * 4),
+          design_number::from_raw(std::int64_t{p.cos.raw()} * 4)};
+}
+
+#ifdef RELOCO_ENABLE_FLOAT
 
 inline constexpr double pi = 3.14159265358979323846;
 
@@ -122,6 +184,28 @@ inline constexpr double pi = 3.14159265358979323846;
   return sum;
 }
 [[nodiscard]] constexpr double cosine(double x) noexcept { return sine(x + pi / 2); }
+
+struct wave_doubles {
+  double sin;
+  double cos;
+};
+[[nodiscard]] constexpr wave_doubles wave(double part) noexcept { return {sine(2 * pi * part), cosine(2 * pi * part)}; }
+/** @brief For the largest and smallest ones, the largest and smallest there is. */
+[[nodiscard]] constexpr design_number to_design(double v) noexcept {
+  const double scaled = v * 4294967296.0;
+  return design_number::from_raw(scaled >= 9.2e18    ? std::numeric_limits<std::int64_t>::max()
+                                 : scaled <= -9.2e18 ? std::numeric_limits<std::int64_t>::min()
+                                                     : static_cast<std::int64_t>(scaled + (scaled < 0 ? -0.5 : 0.5)));
+}
+#endif
+/** @brief A number that a filter of type @p T is designed with. */
+template <typename N> [[nodiscard]] constexpr N counted(int v) noexcept {
+  if constexpr (std::is_same_v<N, design_number>) {
+    return design_number::from_int(v);
+  } else {
+    return static_cast<N>(v);
+  }
+}
 
 } // namespace detail::filter
 
@@ -173,51 +257,94 @@ private:
 };
 
 namespace detail::filter {
-/** @brief Those of R. Bristow-Johnson's "Audio EQ Cookbook", divided by a0. */
-template <typename T>
-[[nodiscard]] constexpr biquad_coefficients<T> design(double b0, double b1, double b2, double cos_w,
-                                                      double alpha) noexcept {
-  using math = arithmetic<T>;
-  const double a0 = 1 + alpha;
-  return {math::from(b0 / a0), math::from(b1 / a0), math::from(b2 / a0), math::from(-2 * cos_w / a0),
-          math::from((1 - alpha) / a0)};
+/** @brief Those of R. Bristow-Johnson's "Audio EQ Cookbook", divided by a0. @p N is what is calculated with. */
+template <typename T, typename N> struct designer {
+  constexpr designer(N frequency, N q) noexcept : w(wave(frequency)), alpha(w.sin / (counted<N>(2) * q)) {
+    RELOCO_ASSERT(frequency > counted<N>(0) && frequency + frequency < counted<N>(1),
+                  "filter: the frequency is a part of the sample rate, below a half");
+  }
+  [[nodiscard]] constexpr biquad_coefficients<T> with(N b0, N b1, N b2) const noexcept {
+    using math = arithmetic<T>;
+    const N one = counted<N>(1);
+    const N a0 = one + alpha;
+    return {math::from(b0 / a0), math::from(b1 / a0), math::from(b2 / a0),
+            math::from((counted<N>(0) - w.cos - w.cos) / a0), math::from((one - alpha) / a0)};
+  }
+  [[nodiscard]] constexpr biquad_coefficients<T> low() const noexcept {
+    const N all = counted<N>(1) - w.cos;
+    return with(all / counted<N>(2), all, all / counted<N>(2));
+  }
+  [[nodiscard]] constexpr biquad_coefficients<T> high() const noexcept {
+    const N all = counted<N>(1) + w.cos;
+    return with(all / counted<N>(2), counted<N>(0) - all, all / counted<N>(2));
+  }
+  [[nodiscard]] constexpr biquad_coefficients<T> band() const noexcept {
+    return with(alpha, counted<N>(0), counted<N>(0) - alpha);
+  }
+  [[nodiscard]] constexpr biquad_coefficients<T> notch() const noexcept {
+    return with(counted<N>(1), counted<N>(0) - w.cos - w.cos, counted<N>(1));
+  }
+
+  decltype(wave(N{})) w;
+  N alpha;
+};
+#ifdef RELOCO_ENABLE_FLOAT
+/** @brief With `double` for `float` and `double`; for `fixed_point`, all is calculated as it is without them. */
+template <typename T> [[nodiscard]] constexpr auto design(double frequency, double q) noexcept {
+  if constexpr (is_float_v<T>) {
+    return designer<T, double>(frequency, q);
+  } else {
+    return designer<T, design_number>(to_design(frequency), to_design(q));
+  }
 }
-[[nodiscard]] constexpr double angle(double frequency) noexcept {
-  RELOCO_ASSERT(frequency > 0 && frequency < 0.5, "filter: the frequency is a part of the sample rate, below a half");
-  return 2 * pi * frequency;
-}
+#endif
 } // namespace detail::filter
 
-/** @brief The q of a filter that is as flat as can be (Butterworth). */
-inline constexpr double butterworth_q = 0.70710678118654752;
+/** @brief The q of a filter that is as flat as can be (Butterworth): the root of a half. */
+inline constexpr design_number butterworth_q = design_number::from_raw(3037000500);
 
 /** @brief Lets through what is slower than @p frequency. */
 template <typename T>
-[[nodiscard]] constexpr biquad_coefficients<T> biquad_lowpass(double frequency, double q = butterworth_q) noexcept {
-  const double w = detail::filter::angle(frequency);
-  const double c = detail::filter::cosine(w);
-  return detail::filter::design<T>((1 - c) / 2, 1 - c, (1 - c) / 2, c, detail::filter::sine(w) / (2 * q));
+[[nodiscard]] constexpr biquad_coefficients<T> biquad_lowpass(design_number frequency,
+                                                              design_number q = butterworth_q) noexcept {
+  return detail::filter::designer<T, design_number>(frequency, q).low();
 }
 /** @brief Lets through what is faster than @p frequency; removes a constant part. */
 template <typename T>
-[[nodiscard]] constexpr biquad_coefficients<T> biquad_highpass(double frequency, double q = butterworth_q) noexcept {
-  const double w = detail::filter::angle(frequency);
-  const double c = detail::filter::cosine(w);
-  return detail::filter::design<T>((1 + c) / 2, -(1 + c), (1 + c) / 2, c, detail::filter::sine(w) / (2 * q));
+[[nodiscard]] constexpr biquad_coefficients<T> biquad_highpass(design_number frequency,
+                                                               design_number q = butterworth_q) noexcept {
+  return detail::filter::designer<T, design_number>(frequency, q).high();
 }
 /** @brief Lets through what is near @p frequency; the band is @p frequency / @p q wide. */
 template <typename T>
-[[nodiscard]] constexpr biquad_coefficients<T> biquad_bandpass(double frequency, double q) noexcept {
-  const double w = detail::filter::angle(frequency);
-  const double alpha = detail::filter::sine(w) / (2 * q);
-  return detail::filter::design<T>(alpha, 0, -alpha, detail::filter::cosine(w), alpha);
+[[nodiscard]] constexpr biquad_coefficients<T> biquad_bandpass(design_number frequency, design_number q) noexcept {
+  return detail::filter::designer<T, design_number>(frequency, q).band();
 }
 /** @brief Removes what is near @p frequency, such as the hum of the mains. */
-template <typename T> [[nodiscard]] constexpr biquad_coefficients<T> biquad_notch(double frequency, double q) noexcept {
-  const double w = detail::filter::angle(frequency);
-  const double c = detail::filter::cosine(w);
-  return detail::filter::design<T>(1, -2 * c, 1, c, detail::filter::sine(w) / (2 * q));
+template <typename T>
+[[nodiscard]] constexpr biquad_coefficients<T> biquad_notch(design_number frequency, design_number q) noexcept {
+  return detail::filter::designer<T, design_number>(frequency, q).notch();
 }
+
+#ifdef RELOCO_ENABLE_FLOAT
+template <typename T>
+[[nodiscard]] constexpr biquad_coefficients<T> biquad_lowpass(double frequency,
+                                                              double q = 0.70710678118654752) noexcept {
+  return detail::filter::design<T>(frequency, q).low();
+}
+template <typename T>
+[[nodiscard]] constexpr biquad_coefficients<T> biquad_highpass(double frequency,
+                                                               double q = 0.70710678118654752) noexcept {
+  return detail::filter::design<T>(frequency, q).high();
+}
+template <typename T>
+[[nodiscard]] constexpr biquad_coefficients<T> biquad_bandpass(double frequency, double q) noexcept {
+  return detail::filter::design<T>(frequency, q).band();
+}
+template <typename T> [[nodiscard]] constexpr biquad_coefficients<T> biquad_notch(double frequency, double q) noexcept {
+  return detail::filter::design<T>(frequency, q).notch();
+}
+#endif
 
 // ---- finite -------------------------------------------------------------------------------------------------------
 
@@ -256,22 +383,22 @@ private:
 
 /** @brief The coefficients of a low-pass (a sinc in a Hamming window). It delays all by (N - 1) / 2 samples, and keeps
  * the form of a signal, which a biquad does not. The edge is about 3.3 / @p N of the sample rate wide. */
-template <typename T, std::size_t N> [[nodiscard]] constexpr array<T, N> fir_lowpass(double frequency) noexcept {
-  static_assert(N % 2 == 1, "fir_lowpass: an odd number of coefficients");
-  (void)detail::filter::angle(frequency);
-  array<double, N> h{};
-  double total = 0;
+template <typename T, std::size_t N> [[nodiscard]] constexpr array<T, N> fir_lowpass(design_number frequency) noexcept {
+  static_assert(N % 2 == 1 && N < 65536, "fir_lowpass: an odd number of coefficients");
+  RELOCO_ASSERT(frequency.raw() > 0 && frequency.raw() < design_number::one_raw / 2,
+                "fir_lowpass: the frequency is a part of the sample rate, below a half");
+  using number = fixed_point<std::int32_t, 30>;
+  constexpr auto wide = static_cast<std::int64_t>(N) - 1;
+  array<number, N> h{};
+  number total;
   for (std::size_t i = 0; i < N; ++i) {
-    const double x = static_cast<double>(i) - static_cast<double>(N - 1) / 2;
-    const bool middle = 2 * i == N - 1;
-    const double sinc = middle
-                            ? 2 * frequency
-                            : detail::filter::sine(2 * detail::filter::pi * frequency * x) / (detail::filter::pi * x);
-    const double window = N == 1
-                              ? 1.0
-                              : 0.54 - 0.46 * detail::filter::cosine(2 * detail::filter::pi * static_cast<double>(i) /
-                                                                     static_cast<double>(N == 1 ? 1 : N - 1));
-    h[i] = sinc * window;
+    const auto at = static_cast<std::int64_t>(i);
+    const std::int64_t turn = wide == 0 ? 0 : (at << 32U) / wide; // sin(x + 90 degrees) is cos(x)
+    const auto cosine = detail::cordic::table_sine(
+        angle32::from_raw(static_cast<std::uint32_t>((turn + (std::int64_t{1} << 30U)) & 0xFFFFFFFF)));
+    const number window =
+        wide == 0 ? number::from_int(1) : number::from_ratio(54, 100) - number::from_ratio(46, 100) * cosine;
+    h[i] = detail::cordic::table_sinc(frequency.raw(), 2 * at - wide, 2) * window;
     total += h[i];
   }
   array<T, N> out{};
@@ -280,6 +407,11 @@ template <typename T, std::size_t N> [[nodiscard]] constexpr array<T, N> fir_low
   }
   return out;
 }
+#ifdef RELOCO_ENABLE_FLOAT
+template <typename T, std::size_t N> [[nodiscard]] constexpr array<T, N> fir_lowpass(double frequency) noexcept {
+  return fir_lowpass<T, N>(detail::filter::to_design(frequency));
+}
+#endif
 
 // ---- averages -----------------------------------------------------------------------------------------------------
 
@@ -394,10 +526,18 @@ template <typename T> struct pid_gains {
 };
 /** @brief From the usual gains, whose time is in seconds, for a controller that is called every @p period seconds. */
 template <typename T>
+[[nodiscard]] constexpr pid_gains<T> pid_gains_for(design_number kp, design_number ki, design_number kd,
+                                                   design_number period) noexcept {
+  using math = detail::filter::arithmetic<T>;
+  return {math::from(kp), math::from(ki * period), math::from(kd / period)};
+}
+#ifdef RELOCO_ENABLE_FLOAT
+template <typename T>
 [[nodiscard]] constexpr pid_gains<T> pid_gains_for(double kp, double ki, double kd, double period) noexcept {
   using math = detail::filter::arithmetic<T>;
   return {math::from(kp), math::from(ki * period), math::from(kd / period)};
 }
+#endif
 
 /**
  * @brief A PID controller. Call it at a fixed rate.

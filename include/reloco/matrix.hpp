@@ -5,17 +5,17 @@
 #pragma once
 
 /** @file matrix.hpp
- * @brief Small matrices of a size known to the compiler, of `float`, `double` or `fixed_point`: no allocation, and
- * `constexpr`.
+ * @brief Small matrices of a size known to the compiler, of `fixed_point`, or with `RELOCO_ENABLE_FLOAT` of `float` and
+ * `double`: no allocation, and `constexpr`.
  *
  * @code
  * using q16 = reloco::fixed_point<std::int32_t, 16>;
- * constexpr reloco::matrix<float, 2, 2> turn(0, -1,
- *                                            1,  0);       // row by row
- * reloco::column<float, 2> v(3, 4);
+ * constexpr reloco::matrix<q16, 2, 2> turn(0, -1,
+ *                                          1,  0);       // row by row
+ * reloco::column<q16, 2> v(3, 4);
  * v = turn * v;                                            // -4, 3
  * auto x = reloco::solve(a, b);                            // result: a x = b; out_of_range if there is none
- * constexpr reloco::matrix<q16, 2, 2> f(1, 0.01, 0, 1);    // numbers are converted, here by the compiler
+ * constexpr reloco::matrix<q16, 2, 2> f(1, q16::from_ratio(1, 100), 0, 1);
  * @endcode
  *
  * - Sizes that do not fit do not compile.
@@ -28,6 +28,7 @@
 
 #include "array.hpp"
 #include "detail/assert.hpp"
+#include "detail/floating.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "filter.hpp"
@@ -49,7 +50,7 @@ template <typename T> [[nodiscard]] constexpr T plus(T a, T b) noexcept {
 }
 /** @brief @p b is not 0. */
 template <typename T> [[nodiscard]] constexpr T divide(T a, T b) noexcept {
-  if constexpr (std::is_floating_point_v<T>) {
+  if constexpr (is_float_v<T>) {
     return a / b;
   } else {
     const std::int64_t up = math<T>::of(a); // with twice as many bits behind the point
@@ -59,17 +60,27 @@ template <typename T> [[nodiscard]] constexpr T divide(T a, T b) noexcept {
   }
 }
 template <typename T> [[nodiscard]] constexpr T size_of(T v) noexcept { return v < T{} ? math<T>::minus(T{}, v) : v; }
+template <typename U> inline constexpr bool is_element = std::is_integral_v<U> || is_float_v<U>;
 template <typename T, typename U> [[nodiscard]] constexpr T convert(U v) noexcept {
   if constexpr (std::is_same_v<T, U>) {
     return v;
   } else {
-    static_assert(std::is_arithmetic_v<U>, "matrix: elements are of its own type, or plain numbers");
-    return math<T>::from(static_cast<double>(v));
+    static_assert(is_element<U>, "matrix: elements are of its own type, or plain numbers (floating-point ones only "
+                                 "with RELOCO_ENABLE_FLOAT)");
+#ifdef RELOCO_ENABLE_FLOAT
+    if constexpr (is_float_v<U>) {
+      return math<T>::from(static_cast<double>(v));
+    } else {
+      return math<T>::whole(v);
+    }
+#else
+    return math<T>::whole(v);
+#endif
   }
 }
 /** Whether a matrix of `T` can be made of elements of these types. Not written where it is used: MSVC cannot parse it. */
 template <typename T, typename... U>
-inline constexpr bool are_elements = ((std::is_same_v<U, T> || std::is_arithmetic_v<U>) && ...);
+inline constexpr bool are_elements = ((std::is_same_v<U, T> || is_element<U>) && ...);
 } // namespace detail::matrix
 
 /** @brief @p Rows by @p Columns numbers; see the file comment. Zeros by default. */
@@ -106,7 +117,7 @@ public:
     }
     return m;
   }
-  [[nodiscard]] static constexpr matrix identity() noexcept { return diagonal(math::from(1.0)); }
+  [[nodiscard]] static constexpr matrix identity() noexcept { return diagonal(math::whole(1)); }
 
   [[nodiscard]] constexpr T operator()(std::size_t row, std::size_t column) const noexcept {
     return v_[at(row, column)];

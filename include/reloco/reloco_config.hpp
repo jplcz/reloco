@@ -389,8 +389,10 @@
 //     reloco/json_stream.hpp and reloco/json.hpp: writing floats as JSON
 //     text, reading JSON numbers that are not 64-bit integers, json(double)
 //     and json::get<double>(). Off by default, so kernels and other code
-//     built without an FPU (-mgeneral-regs-only, -msoft-float) can use the
-//     CBOR/JSON code. When on, the conversions use the C library's snprintf
+//     built without an FPU (-mgeneral-regs-only, -msoft-float) can use all
+//     of reloco. The same macro allows float and double in filter.hpp,
+//     fft.hpp, matrix.hpp, kalman.hpp and quaternion.hpp, and the functions
+//     that take or give a double. When on, the conversions use the C library's snprintf
 //     and strtod (and so its locale's decimal point: keep the C locale).
 //     CBOR floats need no FPU either way: they are read, stored and written
 //     as the bits of a double. The conversions are inline in the headers,

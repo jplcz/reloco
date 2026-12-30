@@ -94,8 +94,10 @@ TEST(TypeIdTest, FundamentalTypesHaveRegisteredNames) {
   EXPECT_STREQ(reloco::type_id::of<int>().name(), "int");
   EXPECT_STREQ(reloco::type_id::of<unsigned int>().name(), "unsigned int");
   EXPECT_STREQ(reloco::type_id::of<long long>().name(), "long long");
+#ifdef RELOCO_ENABLE_FLOAT
   EXPECT_STREQ(reloco::type_id::of<float>().name(), "float");
   EXPECT_STREQ(reloco::type_id::of<double>().name(), "double");
+#endif
   EXPECT_STREQ(reloco::type_id::of<std::nullptr_t>().name(), "std::nullptr_t");
 }
 

@@ -450,6 +450,7 @@
 #include <reloco/detail/intrusive_bst_base.hpp>
 #include <reloco/detail/lock_location_traits.hpp>
 #include <reloco/detail/node_base.hpp>
+#include <reloco/detail/floating.hpp>
 #include <reloco/detail/rbtree_base.hpp>
 #include <reloco/detail/sanitizer.hpp>
 #include <reloco/detail/slot_instance.hpp>
