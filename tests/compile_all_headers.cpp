@@ -22,6 +22,7 @@
 #include <reloco/bit_ops.hpp>
 #include <reloco/bit_stream.hpp>
 #include <reloco/bloom_filter.hpp>
+#include <reloco/bpf.hpp>
 #include <reloco/broadcast.hpp>
 #include <reloco/btree_map.hpp>
 #include <reloco/btree_set.hpp>

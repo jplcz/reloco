@@ -19,6 +19,7 @@
 - `lms.hpp`: checks LMS and HSS signatures, for secure boot.
 - `ssh.hpp` and `io/ssh.hpp`: an SSH server for a remote shell on a device, with post-quantum key agreement if the crypto library has it.
 - `mail.hpp`, `smtp.hpp` and `io/smtp.hpp`: write mail with attachments, and send it through a mail server, with STARTTLS and login.
+- `bpf.hpp`: checks and runs small programs that nobody has to trust (BPF, as clang compiles it), such as packet filters.
 - `jpeg.hpp`: reads baseline and progressive JPEG and writes baseline, in the caller's memory.
 - `png.hpp` and `qoi.hpp`: read and write pictures, in the caller's memory.
 - `zstd_compress.hpp`: compresses with Zstandard, in the caller's memory, for small machines too.

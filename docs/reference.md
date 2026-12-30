@@ -151,6 +151,7 @@ where, not a tutorial.
 | `flash_log.hpp` | `flash_log<Flash>`, `flash_log_position` | A log in flash memory: numbered records that survive a loss of power, the newest in place of the oldest when it is full |
 | `flash_files.hpp` | `flash_files<Flash>`, `flash_file` | A small file system in flash memory that survives a loss of power and wears all sectors alike |
 | `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |
+| `bpf.hpp` | `bpf_verifier<Most>`, `bpf_machine<Depth>`, `bpf_region`, `bpf_calls` | Checks and runs BPF programs that nobody has to trust |
 | `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
 | `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for floating and fixed point |
 | `fft.hpp` | `fft<T, N>`, `real_fft<T, N>`, `hann_window`, `power` | The frequencies in a signal, for floating and fixed point, with tables made by the compiler |
@@ -5054,6 +5055,37 @@ auto size = reloco::write_png(screen, out, scratch, pack, reloco::deflate_level:
 - `write_png` needs `png_scratch(picture)` bytes besides the output, about as much as the pixels.
 - `read_indexed` leaves a picture with a palette, or with few grays, as it is: 1 to 8 bits for a pixel.
 - QOI needs only a `qoi_workspace` of 256 bytes, and is several times faster.
+
+## `bpf.hpp`
+
+`include/reloco/bpf.hpp`
+
+Runs small programs of others in a kernel or a firmware, without trusting them: BPF (RFC 9669), as clang makes it.
+
+```c
+unsigned long long filter(const unsigned char *packet, unsigned long long size) {       // clang -O2 -target bpfel
+  return size > 23 && packet[23] == 17;
+}
+```
+
+```cpp
+static reloco::bpf_verifier<4096> work;                     // 6 bytes for each instruction
+auto program = work.verify(code);                           // expected<bpf_program, bpf_problem>
+
+static reloco::bpf_machine<> machine;                       // 4.4 KiB; bpf_machine<1>: 0.6 KiB
+reloco::array<reloco::bpf_region, 1> memory{{reloco::bpf_region::read_only(packet)}};
+auto verdict = machine.run(*program, memory, 10000);        // result<std::uint64_t>
+```
+
+- A program can calculate, use the memory that it is given and its stack, and call your functions. It never has an
+  address of this machine; each access is checked, and it is stopped after a number of instructions.
+- It begins with the first function of its section. Calls to others in the same section work, constants in other
+  sections don't: there is no loader for whole object files.
+- `bpf_calls` are your functions. What they get are numbers: `bpf_memory::read` and `write` turn an address of the
+  program into a span, if all of that is the program's.
+- `verify` refuses what makes no sense, and tells where. Unlike Linux it does not prove that all accesses are good:
+  they are looked at when they happen, and end the program with `permission_denied`.
+- All instructions up to version 4 (`-mcpu=v4`), but not the old packet loads and references to maps.
 
 ## `jpeg.hpp`
 
