@@ -62,7 +62,7 @@ public:
       return reloco::unexpected(error::io_error);
     }
     if (reloco::saturating_sum(at, data.size()) > d.bytes.size()) {
-      d.bytes.resize(reloco::checked_add(at, data.size()).value());
+      d.bytes.resize(reloco::checked_add(static_cast<std::size_t>(at), data.size()).value());
     }
     room(d.bytes).subspan(at, data.size()).copy_from(data);
     return {};
