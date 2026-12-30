@@ -10,6 +10,7 @@
 #include "IndexCheck.h"
 #include "SendSyncCheck.h"
 #include "StaticString.h"
+#include "SurpriseCheck.h"
 #include "UninitCheck.h"
 #include "UnsafeCheck.h"
 
@@ -44,6 +45,7 @@ public:
     add<IndexCheck>(f, "reloco-index");
     add<SendSyncCheck>(f, "reloco-send-sync");
     add<StaticStringCheck>(f, "reloco-static-string");
+    add<SurpriseCheck>(f, "reloco-surprise");
     add<UninitCheck>(f, "reloco-uninit");
     add<UnsafeCheck>(f, "reloco-unsafe");
   }

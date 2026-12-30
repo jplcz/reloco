@@ -1,0 +1,70 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// reloco-surprise (rules P1 to P3): code that compiles, and does something else than it says. Each report names what
+// happens, and what to write instead:
+//
+//  * moves that copy (`std::move` of something const), and a moved-from optional that a destructor takes for a full
+//  one;
+//  * objects and results dropped at once: a guard without a name, the future of std::async, what std::remove returns;
+//  * conversions nobody asked for: `s = 65`, `string{50, '*'}`, `if (o)` with an optional<bool>, a literal as a bool,
+//    a sum in the type of its start value, a slice of a derived object;
+//  * copies that look like references: `const pair<K, V> &` over a map, `auto` of a vector<bool>'s element;
+//  * a std::thread that nobody joins, which ends the program.
+//
+// Option reloco-surprise.Strict (off): also `map[key]` that is only read, and an optional ordered against a value.
+#pragma once
+
+#include "Ranges.h"
+
+#include "clang-tidy/ClangTidyCheck.h"
+
+#include "llvm/ADT/DenseSet.h"
+
+#include <memory>
+
+namespace reloco::tidy {
+
+class SurpriseCheck : public clang::tidy::ClangTidyCheck {
+public:
+  SurpriseCheck(llvm::StringRef name, clang::tidy::ClangTidyContext *context)
+      : ClangTidyCheck(name, context), strict_(Options.get("Strict", false)) {}
+  void storeOptions(clang::tidy::ClangTidyOptions::OptionMap &options) override {
+    Options.store(options, "Strict", strict_);
+  }
+  void registerMatchers(clang::ast_matchers::MatchFinder *finder) override;
+  void check(const clang::ast_matchers::MatchFinder::MatchResult &result) override;
+  bool isLanguageVersionSupported(const clang::LangOptions &lo) const override { return lo.CPlusPlus; }
+
+private:
+  void dropped(const clang::Expr *whole, clang::ASTContext &ctx);
+  void call(const clang::CallExpr *c, clang::ASTContext &ctx);
+  void construct(const clang::CXXConstructExpr *c);
+  void variable(const clang::VarDecl *v);
+  void destructor(const clang::CXXDestructorDecl *d);
+  void overMap(const clang::CXXForRangeStmt *loop);
+  bool once(clang::SourceLocation at);
+
+  // SurpriseNumbers.cpp
+  void number(const clang::ImplicitCastExpr *cast, clang::ASTContext &ctx);
+  void compare(const clang::BinaryOperator *b, clang::ASTContext &ctx);
+  Changes &changes(clang::ASTContext &ctx);
+
+  // SurpriseHabits.cpp
+  void habit(const clang::CallExpr *c, clang::ASTContext &ctx);
+  void operatorNames(const clang::CXXOperatorCallExpr *c);
+  void forwarding(const clang::CallExpr *c, clang::ASTContext &ctx);
+  void caught(const clang::CXXCatchStmt *s);
+  void overrides(const clang::CXXMethodDecl *m);
+  void bitField(const clang::FieldDecl *f);
+  void sizeOf(const clang::UnaryExprOrTypeTraitExpr *e);
+  void lateQuestion(const clang::IfStmt *s, clang::ASTContext &ctx);
+
+  std::unique_ptr<Changes> changes_;
+
+  bool strict_;
+  llvm::DenseSet<unsigned> reported_;
+};
+
+} // namespace reloco::tidy

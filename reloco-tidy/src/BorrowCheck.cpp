@@ -197,6 +197,7 @@ public:
     for (size_t i = 0; i < body_.loans.size(); ++i)
       if (body_.loans[i].exclusive)
         exclusive_.set(i);
+    findParts();
     // Loans held and moves, forward.
     State empty{std::vector<LoanSet>(nl), std::vector<llvm::BitVector>(nl, llvm::BitVector(nl)), llvm::BitVector(nl)};
     in_.assign(nb, empty);
@@ -740,6 +741,100 @@ private:
     return false;
   }
 
+  // The parts of what one call returned (`const auto [x, y] = s.split_at(8);`, Rust's `(&mut [T], &mut [T])`), as far
+  // as nothing else ever got into a local: for a local, the hidden object and the part everything it holds is from.
+  // The call was lent one thing, so what it returned in two parts is apart, or its own body would not pass.
+  using PartOf = std::pair<LocalId, PathStep>;
+  static bool returnedInParts(const Local &l) {
+    const auto *dd = llvm::dyn_cast_or_null<DecompositionDecl>(l.decl);
+    if (!dd || dd->getType()->isReferenceType() || !dd->getInit())
+      return false;
+    const auto *call = llvm::dyn_cast<CallExpr>(dd->getInit()->IgnoreImplicit());
+    if (!call || llvm::isa<CXXOperatorCallExpr>(call))
+      return false;
+    const auto lends = [](const Expr *e) {
+      const QualType t = e->getType();
+      return !t->isArithmeticType() && !t->isEnumeralType();
+    };
+    unsigned lent = 0;
+    if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(call))
+      lent += mc->getImplicitObjectArgument() ? 1 : 0;
+    for (const Expr *a : call->arguments())
+      lent += lends(a) ? 1 : 0;
+    return lent == 1;
+  }
+
+  void findParts() {
+    // Written through a borrow of its own (`fill(&ys)`), a local may get anything.
+    bool through = false;
+    for (const Block &b : body_.blocks)
+      for (const Op &op : b.ops)
+        through |= op.kind == Op::assignThrough;
+    llvm::BitVector unknown(body_.locals.size());
+    if (through)
+      for (const Loan &loan : body_.loans)
+        if (!loan.place.deref)
+          unknown.set(loan.place.root);
+    std::vector<std::vector<const Op *>> sets(body_.locals.size());
+    for (const Block &b : body_.blocks)
+      for (const Op &op : b.ops)
+        if (op.kind == Op::assign || op.kind == Op::assignPartial)
+          sets[op.local].push_back(&op);
+    llvm::BitVector whole(body_.locals.size());
+    for (unsigned l = 0; l < body_.locals.size(); ++l)
+      if (!unknown.test(l) && sets[l].size() == 1 && returnedInParts(body_.locals[l]))
+        whole.set(l);
+    if (whole.none())
+      return;
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (unsigned l = 0; l < body_.locals.size(); ++l) {
+        if (unknown.test(l) || whole.test(l) || partOf_.count(l) || sets[l].empty())
+          continue;
+        std::optional<PartOf> all;
+        bool one = true;
+        for (const Op *op : sets[l])
+          for (const Source &x : op->sources) {
+            std::optional<PartOf> from;
+            if (x.kind == Source::copy && x.part && whole.test(x.id))
+              from = PartOf{x.id, *x.part};
+            else if (auto it = partOf_.find(x.id); x.kind == Source::copy && it != partOf_.end())
+              from = it->second;
+            else if (x.kind == Source::deref)
+              from = partReferredTo(sets[x.id], whole); // a range-for's iterator: of what `__range` refers to
+            one &= from && (!all || (all->first == from->first && all->second == from->second));
+            if (from && !all)
+              all = from;
+          }
+        if (one && all) {
+          partOf_.insert({l, *all});
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // What a reference set by @p sets refers to: one local that holds a part of what a call returned.
+  std::optional<PartOf> partReferredTo(llvm::ArrayRef<const Op *> sets, const llvm::BitVector &whole) const {
+    if (sets.size() != 1 || sets[0]->sources.size() != 1 || sets[0]->sources[0].kind != Source::loan)
+      return std::nullopt;
+    const Place &place = body_.loans[sets[0]->sources[0].id].place;
+    if (!place.deref && place.path.size() == 1 && whole.test(place.root))
+      return PartOf{place.root, place.path.front()};
+    auto it = partOf_.find(place.root);
+    if (place.deref || !place.path.empty() || it == partOf_.end())
+      return std::nullopt;
+    return it->second;
+  }
+
+  // `r` and `l` hold different parts of what one call returned.
+  bool partsApart(unsigned r, unsigned l) const {
+    auto a = partOf_.find(r);
+    auto b = partOf_.find(l);
+    return a != partOf_.end() && b != partOf_.end() && a->second.first == b->second.first &&
+           a->second.second != b->second.second;
+  }
+
   // A write through `op.place.root`: everything it borrows is written.
   void conflictsThrough(const Op &op, const State &s, const llvm::BitVector &live) {
     const unsigned r = op.place.root;
@@ -754,6 +849,8 @@ private:
           continue; // a part of what r refers to, reborrowed through r, apart from the place written
         if (siblingsApart(r, l, target, s))
           continue; // r and l reborrowed parts of one referent apart from each other
+        if (partsApart(r, l))
+          continue; // `ys` of `y` and `xs` of `x`, in `const auto [x, y] = s.split_at(8);`
         for (auto [id, slot] : s.holds[l]) {
           const Loan &loan = body_.loans[id];
           if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, t.place))
@@ -923,7 +1020,9 @@ private:
     if (!reported_.insert(op.loc.getRawEncoding()).second)
       return;
     const std::string name = body_.locals[op.local].name();
-    const char *take = "take it with std::exchange or swap (Rust's mem::replace)";
+    // The optional that is moved from still says that it holds a value.
+    const std::string take =
+        op.movedOptional ? takeAdvice(op.movedOptional) : "take it with std::exchange or swap (Rust's mem::replace)";
     switch (op.moveOut) {
     case Op::MoveOut::behindRef:
       check_.diag(op.loc, "cannot move out of '%0', which is behind a reference or pointer: %1") << name << take;
@@ -958,6 +1057,15 @@ private:
     }
   }
 
+  // How to move out of an optional, so that it is empty afterwards (Rust's Option::take).
+  static std::string takeAdvice(const CXXRecordDecl *optional) {
+    return optional->isInStdNamespace()
+               ? "std::move leaves an optional that still says it holds a value; take it with std::exchange(o, "
+                 "std::nullopt) (Rust's Option::take)"
+               : "std::move leaves an optional that still says it holds a value; take it with .take() (Rust's "
+                 "Option::take)";
+  }
+
   // Reported once per move (rustc keeps one error per set of moves): the value counts as present again from here
   // on this path, so the uses after it that only the same move explains say nothing more. A later move reports anew.
   void reportMovedUse(const Op &op, LocalId l, State &s) {
@@ -965,7 +1073,11 @@ private:
     s.movedParts.erase(l);
     if (!reported_.insert(op.loc.getRawEncoding()).second)
       return;
-    check_.diag(op.loc, "'%0' is used after it was moved from") << body_.locals[l].name();
+    const ValueDecl *decl = body_.locals[l].decl;
+    if (const CXXRecordDecl *optional = decl ? Facts::optionalClass(decl->getType()) : nullptr)
+      check_.diag(op.loc, "'%0' is used after it was moved from: %1") << body_.locals[l].name() << takeAdvice(optional);
+    else
+      check_.diag(op.loc, "'%0' is used after it was moved from") << body_.locals[l].name();
   }
 
   const Body &body_;
@@ -975,6 +1087,7 @@ private:
   std::vector<State> in_;
   llvm::DenseSet<uint64_t> reported_;
   mutable llvm::DenseMap<const FieldDecl *, bool> sharedSlots_; // sharedSlot(), once found
+  llvm::DenseMap<LocalId, PartOf> partOf_;                      // locals that hold only a part of what a call returned
   llvm::BitVector exclusive_; // loans written through: Rust's `&mut` borrows (rule B1)
 };
 

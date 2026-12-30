@@ -90,6 +90,11 @@ bool same(const Expr *a, const Expr *b, const ASTContext &ctx) {
     return x->getOpcode() == y->getOpcode() && !x->isAssignmentOp() && same(x->getLHS(), y->getLHS(), ctx) &&
            same(x->getRHS(), y->getRHS(), ctx);
   }
+  if (const auto *x = llvm::dyn_cast<CXXOperatorCallExpr>(a)) { // `*n` of a const result or optional
+    const auto *y = llvm::cast<CXXOperatorCallExpr>(b);
+    return x->getOperator() == OO_Star && y->getOperator() == OO_Star && x->getNumArgs() == 1 && y->getNumArgs() == 1 &&
+           x->getArg(0)->IgnoreParenImpCasts()->getType().isConstQualified() && same(x->getArg(0), y->getArg(0), ctx);
+  }
   if (const auto *x = llvm::dyn_cast<CXXMemberCallExpr>(a)) {
     const auto *y = llvm::cast<CXXMemberCallExpr>(b);
     const CXXMethodDecl *m = x->getMethodDecl();
@@ -131,7 +136,7 @@ public:
 private:
   bool note(const Expr *e, const ValueDecl *d) {
     if (!llvm::isa<VarDecl, FieldDecl>(d) || !d->getType().getNonReferenceType()->isIntegralOrEnumerationType() ||
-        d->getType().getNonReferenceType().isConstQualified())
+        d->getType().getNonReferenceType().isConstQualified() || e->getType().isConstQualified())
       return true;
     const Stmt *child = e;
     for (DynTypedNodeList p = ctx_.getParents(*e); !p.empty(); p = ctx_.getParents(*child)) {
@@ -194,7 +199,8 @@ const std::vector<const Expr *> &Changes::of(const Stmt *body, const ValueDecl *
   return found == it->second.end() ? none : found->second;
 }
 
-Ranges::Ranges(ASTContext &ctx, Changes &changes, const Expr *use) : ctx_(ctx), changes_(changes), use_(use) {
+Ranges::Ranges(ASTContext &ctx, Changes &changes, const Expr *use, unsigned calls)
+    : ctx_(ctx), changes_(changes), use_(use), calls_(calls) {
   collect(use);
 }
 
@@ -317,6 +323,8 @@ bool Ranges::holds(const Fact &f, const Expr *e, bool stable) {
   return true;
 }
 
+bool findsPosition(const Expr *e, const ASTContext &ctx);
+
 void Ranges::narrow(const Expr *cond, bool truth, const Expr *e, ValueRange &r, bool &above, unsigned depth) {
   cond = cond->IgnoreParenImpCasts();
   if (const auto *w = llvm::dyn_cast<ExprWithCleanups>(cond))
@@ -405,12 +413,154 @@ void Ranges::narrow(const Expr *cond, bool truth, const Expr *e, ValueRange &r, 
   case BO_NE:
     if (k && *k == r.lo)
       ++r.lo;
-    if (k && *k == r.hi)
+    if (k && *k == r.hi) {
       --r.hi;
+      if (r.hi == (Int(1) << 64) - 2 && findsPosition(e, ctx_)) // not npos: a position
+        r.hi = (Int(1) << 63) - 1;
+    }
     break;
   default:
     break;
   }
+}
+
+bool Ranges::stays(const BinaryOperator *b) {
+  const std::optional<ValueRange> type = ofType(b->getType(), ctx_);
+  const std::optional<ValueRange> l = of(b->getLHS());
+  const std::optional<ValueRange> r = of(b->getRHS());
+  if (!type || !l || !r)
+    return true; // nothing is known: no integers, or a template
+  const Expr *lhs = b->getLHS();
+  const Expr *rhs = b->getRHS();
+  Int lo = 0;
+  Int hi = 0;
+  switch (b->getOpcode()) {
+  case BO_Add:
+    lo = l->lo + r->lo;
+    hi = l->hi + r->hi;
+    break;
+  case BO_Sub:
+    lo = l->lo - r->hi;
+    hi = l->hi - r->lo;
+    break;
+  case BO_Mul: {
+    Int all[4];
+    if (__builtin_mul_overflow(l->lo, r->lo, &all[0]) || __builtin_mul_overflow(l->lo, r->hi, &all[1]) ||
+        __builtin_mul_overflow(l->hi, r->lo, &all[2]) || __builtin_mul_overflow(l->hi, r->hi, &all[3])) {
+      lo = type->lo;
+      hi = greatestInt; // more than any type holds: only a comparison can show it
+      break;
+    }
+    lo = *std::min_element(all, all + 4);
+    hi = *std::max_element(all, all + 4);
+    break;
+  }
+  default:
+    return true;
+  }
+  if (lo >= type->lo && hi <= type->hi)
+    return true;
+  // `a + b < a`, written to find out whether it wrapped.
+  const auto itself = [&](const Expr *sum, const Expr *other) {
+    const auto *s = llvm::dyn_cast<BinaryOperator>(withoutCasts(sum, ctx_));
+    return s && s->getOpcode() == BO_Add && b->getOpcode() == BO_Add && same(s, b, ctx_) &&
+           (same(other, lhs, ctx_) || same(other, rhs, ctx_));
+  };
+  if (type->lo == 0)
+    for (DynTypedNodeList up = ctx_.getParents(*b); !up.empty(); up = ctx_.getParents(up[0])) {
+      if (const auto *c = up[0].get<BinaryOperator>()) {
+        if (c->isRelationalOp() && (itself(c->getLHS(), c->getRHS()) || itself(c->getRHS(), c->getLHS())))
+          return true;
+        break;
+      }
+      if (!up[0].get<ParenExpr>() && !up[0].get<ImplicitCastExpr>())
+        break;
+    }
+  // The smaller and the larger side of each comparison that holds here.
+  const auto shows = [&](const Expr *less, const Expr *more) {
+    if (type->lo == 0 && itself(more, less))
+      return true;
+    if (b->getOpcode() == BO_Sub)
+      return same(less, rhs, ctx_) && same(more, lhs, ctx_);
+    const auto *m = llvm::dyn_cast<BinaryOperator>(withoutCasts(more, ctx_));
+    if (b->getOpcode() == BO_Add)
+      return m && m->getOpcode() == BO_Sub &&
+             ((same(less, lhs, ctx_) && same(m->getRHS(), rhs, ctx_)) ||
+              (same(less, rhs, ctx_) && same(m->getRHS(), lhs, ctx_)));
+    return m && m->getOpcode() == BO_Div && // `n <= limit / size` for `n * size`
+           ((same(less, lhs, ctx_) && same(m->getRHS(), rhs, ctx_)) ||
+            (same(less, rhs, ctx_) && same(m->getRHS(), lhs, ctx_)));
+  };
+  const auto walk = [&](const auto &self, const Expr *c, bool truth) -> bool {
+    c = c->IgnoreParenImpCasts();
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(c); u && u->getOpcode() == UO_LNot)
+      return self(self, u->getSubExpr(), !truth);
+    // `!mul_overflows(a, b)`: reloco's own question for it.
+    if (const auto *call = llvm::dyn_cast<CallExpr>(c);
+        call && !truth && call->getNumArgs() == 2 && call->getDirectCallee() &&
+        call->getDirectCallee()->getIdentifier() &&
+        call->getDirectCallee()->getName() == (b->getOpcode() == BO_Mul ? "mul_overflows" : "add_overflows") &&
+        b->getOpcode() != BO_Sub)
+      return (same(call->getArg(0), lhs, ctx_) && same(call->getArg(1), rhs, ctx_)) ||
+             (same(call->getArg(1), lhs, ctx_) && same(call->getArg(0), rhs, ctx_));
+    if (const auto *call = llvm::dyn_cast<CallExpr>(c))
+      return call->getDirectCallee() && call->getDirectCallee()->getBuiltinID() == Builtin::BI__builtin_expect &&
+             self(self, call->getArg(0), truth);
+    const auto *x = llvm::dyn_cast<BinaryOperator>(c);
+    if (!x)
+      return false;
+    if (x->getOpcode() == (truth ? BO_LAnd : BO_LOr))
+      return self(self, x->getLHS(), truth) || self(self, x->getRHS(), truth);
+    if (!x->isComparisonOp() || x->getOpcode() == BO_Cmp)
+      return false;
+    const BinaryOperatorKind op = truth ? x->getOpcode() : BinaryOperator::negateComparisonOp(x->getOpcode());
+    return (op == BO_LT || op == BO_LE || op == BO_EQ) ? shows(x->getLHS(), x->getRHS())
+           : (op == BO_GT || op == BO_GE)              ? shows(x->getRHS(), x->getLHS())
+                                                       : false;
+  };
+  for (const Fact &f : facts_)
+    if (walk(walk, f.cond, f.truth) && holds(f, b, false))
+      return true;
+  // `at + std::min(n, size - at)`, `std::min(n, room / size) * size`
+  if (b->getOpcode() == BO_Sub || type->lo != 0)
+    return false;
+  const BinaryOperatorKind back = b->getOpcode() == BO_Add ? BO_Sub : BO_Div;
+  return atMost(lhs, back, rhs, 0) || atMost(rhs, back, lhs, 0);
+}
+
+// The value is at most `x op by`, for some x: it is that, or the smaller of that and something else.
+bool Ranges::atMost(const Expr *e, BinaryOperatorKind op, const Expr *by, unsigned depth) {
+  if (depth > 4)
+    return false;
+  e = withoutCasts(e, ctx_);
+  if (const auto *b = llvm::dyn_cast<BinaryOperator>(e))
+    return b->getOpcode() == op && same(b->getRHS(), by, ctx_);
+  if (const auto *c = llvm::dyn_cast<ConditionalOperator>(e)) { // a < b ? a : b
+    const auto *cond = llvm::dyn_cast<BinaryOperator>(c->getCond()->IgnoreParenImpCasts());
+    if (!cond || !cond->isRelationalOp())
+      return false;
+    const bool less = cond->getOpcode() == BO_LT || cond->getOpcode() == BO_LE;
+    const Expr *small = less ? cond->getLHS() : cond->getRHS();
+    const Expr *large = less ? cond->getRHS() : cond->getLHS();
+    return same(small, c->getTrueExpr(), ctx_) && same(large, c->getFalseExpr(), ctx_) &&
+           (atMost(small, op, by, depth + 1) || atMost(large, op, by, depth + 1));
+  }
+  if (const auto *call = llvm::dyn_cast<CallExpr>(e))
+    return call->getNumArgs() == 2 && call->getDirectCallee() && call->getDirectCallee()->getIdentifier() &&
+           call->getDirectCallee()->getName() == "min" &&
+           (atMost(call->getArg(0), op, by, depth + 1) || atMost(call->getArg(1), op, by, depth + 1));
+  const auto *d = llvm::dyn_cast<DeclRefExpr>(e);
+  const auto *vd = d ? llvm::dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  if (!vd || !vd->isLocalVarDecl() || llvm::isa<ParmVarDecl>(vd) || !vd->getInit() ||
+      vd->getType()->isReferenceType() || !changes_.of(body_, vd).empty())
+    return false;
+  // What it is measured against has to be as it was, too.
+  llvm::SmallVector<const ValueDecl *, 4> roots;
+  rootsOf(by, roots);
+  for (const ValueDecl *r : roots)
+    if (!changes_.of(body_, r).empty())
+      return false;
+  return atMost(vd->getInit(), op, by, depth + 1);
 }
 
 std::optional<ValueRange> Ranges::ofType(QualType t, const ASTContext &ctx) {
@@ -430,6 +580,74 @@ std::optional<ValueRange> Ranges::ofType(QualType t, const ASTContext &ctx) {
   return ValueRange{0, (one << bits) - 1, false};
 }
 
+// What a function whose body is seen returns, whatever it is called with: `bytes_per_pixel(f)`, `padding(n)`, the
+// value of a narrower field.
+std::optional<ValueRange> Ranges::returned(const FunctionDecl *fd, unsigned depth) {
+  const FunctionDecl *def = nullptr;
+  if (calls_ >= 3 || depth + 1 >= maxDepth || !fd->hasBody(def) || def->isDependentContext())
+    return std::nullopt;
+  if (const auto *m = llvm::dyn_cast<CXXMethodDecl>(def); m && m->isVirtual())
+    return std::nullopt;
+  struct V : RecursiveASTVisitor<V> {
+    llvm::SmallVector<const Expr *, 4> values;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool VisitReturnStmt(ReturnStmt *r) {
+      values.push_back(r->getRetValue());
+      return values.size() <= 16;
+    }
+  } v;
+  v.TraverseStmt(def->getBody());
+  if (v.values.empty() || v.values.size() > 16)
+    return std::nullopt;
+  std::optional<ValueRange> all;
+  for (const Expr *x : v.values) {
+    const std::optional<ValueRange> r =
+        x ? Ranges(ctx_, changes_, x, calls_ + 1).eval(x, depth + 1, false) : std::nullopt;
+    if (!r)
+      return std::nullopt;
+    all = all ? ValueRange{std::min(all->lo, r->lo), std::max(all->hi, r->hi), false} : ValueRange{r->lo, r->hi, false};
+  }
+  return all;
+}
+
+// `s.find(x)`: a position in something that is in memory, or npos, the greatest value.
+bool findsPosition(const Expr *e, const ASTContext &ctx) {
+  e = withoutCasts(e, ctx);
+  if (const auto *d = llvm::dyn_cast<DeclRefExpr>(e))
+    if (const auto *vd = llvm::dyn_cast<VarDecl>(d->getDecl()); vd && vd->getInit() && vd->isLocalVarDecl())
+      e = withoutCasts(vd->getInit(), ctx);
+  const auto *c = llvm::dyn_cast<CXXMemberCallExpr>(e);
+  const CXXMethodDecl *m = c ? c->getMethodDecl() : nullptr;
+  return m && m->getIdentifier() && (m->getName().starts_with("find") || m->getName().starts_with("rfind"));
+}
+
+// A 64-bit variable that starts small and only ever grows by small steps: no program runs long enough to wrap it.
+bool Ranges::counts(const VarDecl *vd, const std::vector<const Expr *> &changes, unsigned depth) {
+  const Int small = Int(1) << 32;
+  const std::optional<ValueRange> type = ofType(vd->getType(), ctx_);
+  if (!type || type->lo != 0 || type->hi < small * small - 1 || depth + 1 >= maxDepth)
+    return false;
+  const std::optional<ValueRange> first = eval(vd->getInit(), depth + 1, true);
+  const Int half = (Int(1) << 62);
+  if (!first || first->hi > half)
+    return false;
+  for (const Expr *c : changes) {
+    const DynTypedNodeList up = ctx_.getParents(*c);
+    if (up.empty())
+      return false;
+    if (const auto *u = up[0].get<UnaryOperator>(); u && u->isIncrementOp())
+      continue;
+    const auto *b = up[0].get<BinaryOperator>();
+    if (!b || b->getOpcode() != BO_AddAssign || b->getLHS()->IgnoreParens() != c)
+      return false;
+    const std::optional<ValueRange> step = ofType(withoutCasts(b->getRHS(), ctx_)->getType(), ctx_);
+    const std::optional<Int> k = constantOf(b->getRHS(), ctx_);
+    if (!(k && *k >= 0 && *k < small) && !(step && step->lo == 0 && step->hi < small))
+      return false;
+  }
+  return true;
+}
+
 // The values a variable gets from its initializer: one that never changes, or a loop's counter.
 std::optional<ValueRange> Ranges::variable(const VarDecl *vd, unsigned depth) {
   std::optional<ValueRange> type = ofType(vd->getType(), ctx_);
@@ -441,6 +659,8 @@ std::optional<ValueRange> Ranges::variable(const VarDecl *vd, unsigned depth) {
     std::optional<ValueRange> r = eval(init, depth + 1, true);
     return r && fits(*r, *type) ? r : type;
   }
+  if (counts(vd, changes, depth))
+    return ValueRange{0, (Int(1) << 63) - 1, false};
   if (changes.size() != 1)
     return type;
   // for (T i = init; ...; ++i): never less than it was at first; --i: never more.
@@ -572,8 +792,13 @@ std::optional<ValueRange> Ranges::plain(const Expr *e, unsigned depth, bool stab
   if (const auto *b = llvm::dyn_cast<BinaryOperator>(e))
     return binary(b, depth, stable);
   if (const auto *c = llvm::dyn_cast<ConditionalOperator>(e)) {
-    std::optional<ValueRange> l = eval(c->getTrueExpr(), depth + 1, stable);
-    std::optional<ValueRange> r = eval(c->getFalseExpr(), depth + 1, stable);
+    // Each side with what the condition says: `v > 0 ? size(v) : 0`.
+    const auto side = [&](const Expr *x) {
+      return calls_ < 4 && !stable ? Ranges(ctx_, changes_, x, calls_ + 1).eval(x, depth + 1, stable)
+                                   : eval(x, depth + 1, stable);
+    };
+    std::optional<ValueRange> l = side(c->getTrueExpr());
+    std::optional<ValueRange> r = side(c->getFalseExpr());
     if (!l || !r)
       return type;
     return ValueRange{std::min(l->lo, r->lo), std::max(l->hi, r->hi), l->hi >= r->hi ? l->stated : r->stated};
@@ -606,10 +831,19 @@ std::optional<ValueRange> Ranges::plain(const Expr *e, unsigned depth, bool stab
         return ValueRange{std::min(l->lo, r->lo), std::min(l->hi, r->hi), l->hi <= r->hi ? l->stated : r->stated};
       return ValueRange{std::max(l->lo, r->lo), std::max(l->hi, r->hi), l->hi >= r->hi ? l->stated : r->stated};
     }
+    // What is in memory: no object is larger than half of the address space.
+    if (const auto *m = llvm::dyn_cast<CXXMethodDecl>(fd);
+        m && call->getNumArgs() == 0 && type->lo == 0 &&
+        (name == "size" || name == "length" || name == "size_bytes" || name == "ssize")) {
+      type->hi = std::min(type->hi, (Int(1) << (ctx_.getTypeSize(ctx_.getSizeType()) - 1)) - 1);
+      return type;
+    }
     if (name == "to_integer" && call->getNumArgs() == 1) {
       std::optional<ValueRange> r = eval(call->getArg(0), depth + 1, stable);
       return r && fits(*r, *type) ? r : type;
     }
+    if (const std::optional<ValueRange> r = returned(fd, depth); r && fits(*r, *type))
+      return r;
   }
   return type;
 }
@@ -681,6 +915,56 @@ bool Ranges::neverComparedBelow(const Expr *e) {
   if (body_)
     search.TraverseStmt(const_cast<Stmt *>(body_));
   return !search.found;
+}
+
+bool mentions(const Stmt *s, const ValueDecl *d) {
+  struct V : RecursiveASTVisitor<V> {
+    const ValueDecl *d = nullptr;
+    bool found = false;
+    bool VisitDeclRefExpr(DeclRefExpr *r) { return see(r->getDecl()); }
+    bool VisitMemberExpr(MemberExpr *m) { return see(m->getMemberDecl()); }
+    bool see(const ValueDecl *x) {
+      found |= x->getCanonicalDecl() == d->getCanonicalDecl();
+      return !found;
+    }
+  } v;
+  v.d = d;
+  v.TraverseStmt(const_cast<Stmt *>(s));
+  return v.found;
+}
+
+// Whether the function compares @p d somewhere before @p at, other than in @p itself.
+bool comparedBefore(const ValueDecl *d, const Expr *itself, ASTContext &ctx) {
+  const FunctionDecl *fn = nullptr;
+  for (DynTypedNodeList p = ctx.getParents(*itself); !p.empty() && !fn; p = ctx.getParents(p[0]))
+    fn = p[0].get<FunctionDecl>();
+  if (!fn || !fn->getBody())
+    return true;
+  struct V : RecursiveASTVisitor<V> {
+    const ValueDecl *d = nullptr;
+    const Expr *itself = nullptr;
+    SourceLocation at;
+    const SourceManager *sm = nullptr;
+    bool found = false;
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      if (b->isComparisonOp() && b != itself && sm->isBeforeInTranslationUnit(b->getOperatorLoc(), at))
+        found |= mentions(b, d);
+      return !found;
+    }
+    bool VisitCallExpr(CallExpr *c) { // `std::min(n, room)`, `v.empty()`
+      if (sm->isBeforeInTranslationUnit(c->getExprLoc(), at) && c->getDirectCallee() &&
+          c->getDirectCallee()->getDeclName().isIdentifier() &&
+          llvm::is_contained({"min", "empty"}, c->getDirectCallee()->getName()))
+        found |= mentions(c, d);
+      return !found;
+    }
+  } v;
+  v.d = d;
+  v.itself = itself;
+  v.at = itself->getExprLoc();
+  v.sm = &ctx.getSourceManager();
+  v.TraverseStmt(fn->getBody());
+  return v.found;
 }
 
 } // namespace reloco::tidy

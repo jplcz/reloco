@@ -82,6 +82,37 @@ void bad_element_of_part_kept_while_it_grows(std::pair<std::vector<int>, int> &p
   sink(first);
 }
 
+// case: bad views_of_the_same_part
+void bad_views_of_the_same_part() {
+  std::vector<int> v(64, 7);
+  const auto [a, b] = reloco::span<int>(v).split_at(8);
+  const reloco::span<int> to = b.subspan(1);
+  const reloco::span<int> from = b.subspan(1);
+  to[0] = 1; // expect: reloco-borrow
+  sink(from[0]);
+}
+
+// case: bad views_of_either_part
+void bad_views_of_either_part(bool first) {
+  std::vector<int> v(64, 7);
+  const auto [a, b] = reloco::span<int>(v).split_at(8);
+  const reloco::span<int> to = b.subspan(1);
+  const reloco::span<int> from = first ? a.subspan(0) : b.subspan(1);
+  to[0] = 1; // expect: reloco-borrow
+  sink(from[0]);
+}
+
+// case: bad view_set_to_the_other_part
+void bad_view_set_to_the_other_part() {
+  std::vector<int> v(64, 7);
+  const auto [a, b] = reloco::span<int>(v).split_at(8);
+  reloco::span<int> to = b.subspan(1);
+  const reloco::span<int> from = a.subspan(0);
+  to = a.subspan(0);
+  to[0] = 1; // expect: reloco-borrow
+  sink(from[0]);
+}
+
 // case: good owner_changes_after_last_use run
 void good_owner_changes_after_last_use() {
   std::vector<int> v(64, 7);
@@ -135,4 +166,20 @@ void good_loop_over_pairs() {
 reloco::span<const int> good_returned_part_of_parameter(reloco::span<const int> s RELOCO_LIFETIMEBOUND) noexcept {
   const auto [a, b] = s.split_at(1);
   return b;
+}
+
+// case: good views_of_two_parts run
+void good_views_of_two_parts() {
+  std::vector<int> v(64, 7);
+  const auto [a, b] = reloco::span<int>(v).split_at(8);
+  const reloco::span<int> to = b.subspan(1);
+  for (const int x : a.subspan(1)) {
+    to[0] = x;
+  }
+  for (const int x : a) {
+    to[0] = x;
+  }
+  const reloco::span<int> from = a.subspan(1).first(2);
+  to[1] = 2;
+  sink(from[0]);
 }

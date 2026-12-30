@@ -5,7 +5,8 @@
 // Rule C10: raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and
 // `operator delete` functions, and the C allocator. They are trivial to misuse (a double free, the wrong form of
 // delete, freeing what the code does not own, leaking on an early return) and nothing can check them, so they
-// belong to owner types, written as unsafe code; safe code allocates through those owners.
+// belong to owner types, written as unsafe code; safe code allocates through those owners. So is `alloca`: nothing
+// compares its size with the room that the stack has.
 //
 // Rust:      Box::new is safe; std::alloc::alloc / dealloc and Box::from_raw are `unsafe`.
 // Prevents:  double free, mismatched release, release of memory the code does not own.
@@ -168,4 +169,9 @@ spec_task bad_raw_new_in_coroutine_body() {
   int *p = new int(1); // expect: reloco-unsafe
   sink(p != nullptr);
   co_return;
+}
+
+// case: bad stack_of_any_size
+int bad_stack_of_any_size(int n) {
+  return __builtin_alloca(static_cast<unsigned>(n)) != nullptr ? 1 : 0; // expect: reloco-unsafe
 }

@@ -1801,6 +1801,21 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
       if (reached)
         raise(ResultFrom::objectsBorrows);
     }
+    // The view that @p e converts to a view of another type, taking what it borrows and not its address.
+    const Expr *ofView(const Expr *e) const {
+      const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e);
+      if (!ce || ce->getNumArgs() == 0 || ce->getConstructor()->isCopyOrMoveConstructor() ||
+          !viewType(*facts, ce->getType()))
+        return nullptr;
+      for (unsigned i = 1; i < ce->getNumArgs(); ++i)
+        if (!llvm::isa<CXXDefaultArgExpr>(ce->getArg(i)))
+          return nullptr;
+      const Expr *from = strip(ce->getArg(0));
+      return from && viewType(*facts, from->getType()) && facts->paramFlows(ce->getConstructor(), 0) &&
+                     !facts->paramFlows(ce->getConstructor(), 0, true)
+                 ? from
+                 : nullptr;
+    }
     void classify(const Expr *e, bool deref = false) {
       e = strip(e);
       if (!e)
@@ -1854,11 +1869,16 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
             vd && vd->isLocalVarDecl() && !vd->isStaticLocal() && vd->getInit() && !vd->getType()->isReferenceType() &&
             facts->carrier(vd->getType()) && !assignedAfterInit(vd) && !linkedIntoThis(local)) {
           const Expr *init = strip(vd->getInit());
-          if (llvm::isa<CXXMemberCallExpr>(init) || llvm::isa<CXXOperatorCallExpr>(init)) {
+          if (llvm::isa<CXXMemberCallExpr>(init) || llvm::isa<CXXOperatorCallExpr>(init) || ofView(init)) {
             classify(init, deref);
             return;
           }
         }
+      // `string_view(buf_.as_span().first(n))`: a view made of a view borrows what that one does.
+      if (const Expr *view = ofView(e)) {
+        classify(view, deref);
+        return;
+      }
       // A member of a place reached through a local (`pair.second`, with `auto &pair = ...`): it lies in that place,
       // as `&mut p.1` of a `p: &mut (K, V)` borrows what `p` borrows.
       if (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && !me->isArrow() && !rootedAtThis(me)) {
@@ -3641,6 +3661,28 @@ bool Facts::returnsFrom(const FunctionDecl *def, unsigned i, bool itself) {
   v.o.throughCopies = !itself;
   v.TraverseStmt(def->getBody());
   return v.found;
+}
+
+const CXXRecordDecl *Facts::optionalClass(QualType t) {
+  const CXXRecordDecl *rd = t.isNull() ? nullptr : t.getNonReferenceType()->getAsCXXRecordDecl();
+  if (!rd || !rd->getDeclName().isIdentifier() || rd->getName() != "optional")
+    return nullptr;
+  for (const DeclContext *c = rd->getDeclContext(); c; c = c->getParent())
+    if (const auto *ns = llvm::dyn_cast<NamespaceDecl>(c);
+        ns && c->getRedeclContext()->getParent()->isTranslationUnit())
+      return ns->getName() == "std" || ns->getName() == "reloco" ? rd : nullptr;
+  return nullptr;
+}
+
+const CXXRecordDecl *Facts::optionalMoved(const Expr *e) {
+  e = e->IgnoreParenImpCasts();
+  if (const CXXRecordDecl *whole = optionalClass(e->getType()))
+    return whole;
+  if (const auto *star = llvm::dyn_cast<CXXOperatorCallExpr>(e); star && star->getNumArgs() == 1)
+    return optionalClass(star->getArg(0)->IgnoreParenImpCasts()->getType());
+  if (const auto *call = llvm::dyn_cast<CXXMemberCallExpr>(e))
+    return optionalClass(call->getImplicitObjectArgument()->IgnoreParenImpCasts()->getType());
+  return nullptr;
 }
 
 bool Facts::bodyFlows(const FunctionDecl *fd, unsigned i) {

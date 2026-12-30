@@ -7,6 +7,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/ParentMapContext.h"
+#include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 
 #include <string>
@@ -114,6 +115,64 @@ void products(const Expr *e, llvm::SmallVectorImpl<const BinaryOperator *> &out)
   }
 }
 
+// Whether the function around @p at also uses `d >> n`.
+bool shifted(const ValueDecl *d, const Expr *at, ASTContext &ctx) {
+  const FunctionDecl *fn = nullptr;
+  for (DynTypedNodeList p = ctx.getParents(*at); !p.empty() && !fn; p = ctx.getParents(p[0]))
+    fn = p[0].get<FunctionDecl>();
+  struct V : RecursiveASTVisitor<V> {
+    const ValueDecl *d = nullptr;
+    bool found = false;
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      found |= b->getOpcode() == BO_Shr && mentions(b->getLHS(), d);
+      return !found;
+    }
+  } v;
+  v.d = d;
+  if (fn && fn->getBody())
+    v.TraverseStmt(fn->getBody());
+  return v.found;
+}
+
+// Whether a number that the program does not bound comes into the expression from outside of the class: a parameter,
+// what a function returns, a field of another object. A class keeps its own fields within limits that its members do
+// not repeat (`at_ <= size_`).
+bool fromOutside(const Expr *e, Ranges &ranges, Changes &changes, ASTContext &ctx, unsigned depth) {
+  e = withoutCasts(e, ctx);
+  const std::optional<ValueRange> r = ranges.of(e);
+  if (!r || r->hi < (ValueRange::Int(1) << 32) - 1 || depth > 6)
+    return false;
+  if (const auto *b = llvm::dyn_cast<BinaryOperator>(e))
+    return fromOutside(b->getLHS(), ranges, changes, ctx, depth + 1) ||
+           fromOutside(b->getRHS(), ranges, changes, ctx, depth + 1);
+  if (const auto *c = llvm::dyn_cast<ConditionalOperator>(e))
+    return fromOutside(c->getTrueExpr(), ranges, changes, ctx, depth + 1) ||
+           fromOutside(c->getFalseExpr(), ranges, changes, ctx, depth + 1);
+  if (const auto *m = llvm::dyn_cast<MemberExpr>(e))
+    return !llvm::isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts());
+  if (const auto *d = llvm::dyn_cast<DeclRefExpr>(e)) {
+    const auto *vd = llvm::dyn_cast<VarDecl>(d->getDecl());
+    if (!vd)
+      return false;
+    if (llvm::isa<ParmVarDecl>(vd))
+      return true;
+    return vd->isLocalVarDecl() && vd->getInit() && !vd->getInit()->isValueDependent() &&
+           fromOutside(vd->getInit(), ranges, changes, ctx, depth + 1);
+  }
+  if (const auto *c = llvm::dyn_cast<CallExpr>(e)) {
+    const FunctionDecl *fd = c->getDirectCallee();
+    const llvm::StringRef name = fd && fd->getIdentifier() ? fd->getName() : "";
+    if (name == "min" || name == "max")
+      return llvm::any_of(c->arguments(),
+                          [&](const Expr *a) { return fromOutside(a, ranges, changes, ctx, depth + 1); });
+    if (const auto *m = llvm::dyn_cast<CXXMemberCallExpr>(c))
+      return !llvm::isa<CXXThisExpr>(m->getImplicitObjectArgument()->IgnoreParenImpCasts()) &&
+             !(m->getNumArgs() == 0 && (name == "size" || name == "length"));
+    return fd != nullptr;
+  }
+  return false;
+}
+
 } // namespace
 
 void IndexCheck::registerMatchers(MatchFinder *finder) {
@@ -122,6 +181,10 @@ void IndexCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(cxxMemberCallExpr(callee(cxxMethodDecl(hasName("unchecked_at"))), argumentCountIs(1)).bind("at"),
                      this);
   finder->addMatcher(implicitCastExpr(hasCastKind(CK_IntegralCast)).bind("cast"), this);
+  finder->addMatcher(callExpr().bind("call"), this);
+  finder->addMatcher(binaryOperator(hasAnyOperatorName("<", "<=", ">", ">=")).bind("compared"), this);
+  finder->addMatcher(implicitCastExpr(hasCastKind(CK_LValueToRValue)).bind("read"), this);
+  finder->addMatcher(explicitCastExpr(hasType(isInteger())).bind("written"), this);
 }
 
 void IndexCheck::check(const MatchFinder::MatchResult &result) {
@@ -144,6 +207,23 @@ void IndexCheck::check(const MatchFinder::MatchResult &result) {
   } else if (const auto *cast = result.Nodes.getNodeAs<ImplicitCastExpr>("cast")) {
     if (!outside(cast))
       widened(cast, ctx);
+  } else if (const auto *c = result.Nodes.getNodeAs<CallExpr>("call")) {
+    if (outside(c))
+      return;
+    sizeArgument(c, ctx);
+    if (const FunctionDecl *fd = c->getDirectCallee(); fd && llvm::isa<CXXMethodDecl>(fd) &&
+                                                       fd->getDeclName().isIdentifier() && fd->getName() == "load" &&
+                                                       c->getType()->isIntegerType())
+      readAgain(c, ctx);
+  } else if (const auto *b = result.Nodes.getNodeAs<BinaryOperator>("compared")) {
+    if (!outside(b))
+      sizeCompared(b, ctx);
+  } else if (const auto *read = result.Nodes.getNodeAs<ImplicitCastExpr>("read")) {
+    if (read->getSubExpr()->getType().isVolatileQualified() && !outside(read) && read->getType()->isIntegerType())
+      readAgain(read, ctx);
+  } else if (const auto *w = result.Nodes.getNodeAs<ExplicitCastExpr>("written")) {
+    if (!outside(w))
+      cut(w, ctx);
   }
 }
 
@@ -208,6 +288,177 @@ void IndexCheck::widened(const ImplicitCastExpr *cast, ASTContext &ctx) {
                               "wrapped: widen an operand first")
         << b->getType() << cast->getType();
   }
+}
+
+// `const std::size_t end = at + n; if (end < at) return false;`
+bool checkedByHand(const VarDecl *vd, ASTContext &ctx) {
+  const auto *sum = llvm::dyn_cast<BinaryOperator>(withoutCasts(vd->getInit(), ctx));
+  const auto *fn = llvm::dyn_cast_or_null<FunctionDecl>(vd->getParentFunctionOrMethod());
+  if (!sum || sum->getOpcode() != BO_Add || !fn || !fn->getBody())
+    return false;
+  struct V : RecursiveASTVisitor<V> {
+    ASTContext *ctx = nullptr;
+    const VarDecl *vd = nullptr;
+    llvm::FoldingSetNodeID parts[2];
+    bool found = false;
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      if (!b->isRelationalOp())
+        return true;
+      for (const auto &[one, other] : {std::pair(b->getLHS(), b->getRHS()), std::pair(b->getRHS(), b->getLHS())}) {
+        const auto *d = llvm::dyn_cast<DeclRefExpr>(withoutCasts(one, *ctx));
+        if (!d || d->getDecl() != vd)
+          continue;
+        llvm::FoldingSetNodeID id;
+        withoutCasts(other, *ctx)->Profile(id, *ctx, true);
+        found |= id == parts[0] || id == parts[1];
+      }
+      return !found;
+    }
+  } v;
+  v.ctx = &ctx;
+  v.vd = vd;
+  withoutCasts(sum->getLHS(), ctx)->Profile(v.parts[0], ctx, true);
+  withoutCasts(sum->getRHS(), ctx)->Profile(v.parts[1], ctx, true);
+  v.TraverseStmt(fn->getBody());
+  return v.found;
+}
+
+// A number that is a size: every sum and product in it has to fit, or be checked.
+void IndexCheck::computed(const Expr *size, ASTContext &ctx) {
+  size = withoutCasts(size, ctx);
+  // `const std::size_t end = at + n;`: what it was made from counts, not that it has a name.
+  if (const auto *d = llvm::dyn_cast<DeclRefExpr>(size)) {
+    const auto *vd = llvm::dyn_cast<VarDecl>(d->getDecl());
+    if (vd && vd->isLocalVarDecl() && !llvm::isa<ParmVarDecl>(vd) && vd->getType().isConstQualified() &&
+        !vd->getType()->isReferenceType() && vd->getInit() && !vd->getInit()->isValueDependent() &&
+        !vd->isConstexpr() && !checkedByHand(vd, ctx))
+      computed(vd->getInit(), ctx);
+    return;
+  }
+  const auto *b = llvm::dyn_cast<BinaryOperator>(size);
+  if (!b || (!b->isAdditiveOp() && b->getOpcode() != BO_Mul))
+    return;
+  computed(b->getLHS(), ctx);
+  computed(b->getRHS(), ctx);
+  Expr::EvalResult k;
+  if (b->getOpcode() == BO_Sub || !b->getType()->isUnsignedIntegerType() || b->isValueDependent() ||
+      b->EvaluateAsInt(k, ctx))
+    return;
+  Ranges ranges(ctx, *changes_, b);
+  if (ranges.stays(b) ||
+      (!strict_ && !fromOutside(b->getLHS(), ranges, *changes_, ctx, 0) &&
+       !fromOutside(b->getRHS(), ranges, *changes_, ctx, 0)) ||
+      neverRuns(b, ctx) ||
+      !reported_.insert(ctx.getSourceManager().getExpansionLoc(b->getOperatorLoc()).getRawEncoding()).second)
+    return;
+  diag(b->getOperatorLoc(), "nothing shows that this size fits %0, and once it has wrapped it is small: use %1")
+      << b->getType() << (b->getOpcode() == BO_Mul ? "checked_mul" : "checked_add");
+}
+
+void IndexCheck::sizeCompared(const BinaryOperator *b, ASTContext &ctx) {
+  computed(b->getLHS(), ctx);
+  computed(b->getRHS(), ctx);
+}
+
+void IndexCheck::sizeArgument(const CallExpr *call, ASTContext &ctx) {
+  const FunctionDecl *fd = call->getDirectCallee();
+  if (!fd)
+    return;
+  const llvm::StringRef name = fd->getDeclName().isIdentifier() ? fd->getName() : "";
+  const bool member = llvm::isa<CXXMethodDecl>(fd);
+  const bool raw = fd->getOverloadedOperator() == OO_New || fd->getOverloadedOperator() == OO_Array_New ||
+                   llvm::is_contained({"malloc", "realloc", "aligned_alloc", "alloca", "__builtin_alloca"}, name);
+  const bool sized = member && llvm::is_contained({"allocate", "unsafe_allocate", "first", "last", "subspan",
+                                                   "nth_chunk", "first_chunks", "skip_chunks", "substr", "reserve",
+                                                   "resize", "try_reserve", "try_resize", "try_allocate"},
+                                                  name);
+  if (!raw && !sized)
+    return;
+  for (const Expr *arg : call->arguments())
+    if (arg->getType()->isUnsignedIntegerType() && !arg->isValueDependent())
+      computed(arg, ctx);
+}
+
+// `if (*length <= room) copy(to, from, *length);`: another thread, a device or a user program may write in between.
+void IndexCheck::readAgain(const Expr *read, ASTContext &ctx) {
+  // Used as an index, or as an argument.
+  const Expr *e = read;
+  bool used = false;
+  const FunctionDecl *fn = nullptr;
+  for (DynTypedNodeList p = ctx.getParents(*read); !p.empty(); p = ctx.getParents(p[0])) {
+    if (const auto *f = p[0].get<FunctionDecl>()) {
+      fn = f;
+      break;
+    }
+    const auto *up = p[0].get<Expr>();
+    if (!up || used)
+      continue;
+    if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(up)) {
+      used = as->getIdx() == e;
+    } else if (const auto *c = llvm::dyn_cast<CallExpr>(up)) {
+      const FunctionDecl *callee = c->getDirectCallee();
+      used = c->getCallee() != e && e->getType()->isIntegerType() && callee &&
+             !(llvm::isa<CXXOperatorCallExpr>(c) && c->getDirectCallee()->getOverloadedOperator() != OO_Subscript);
+      if (!used)
+        return;
+    } else if (!llvm::isa<ParenExpr, CastExpr>(up)) {
+      const auto *b = llvm::dyn_cast<BinaryOperator>(up);
+      if (!b || !b->isAdditiveOp())
+        return;
+    }
+    e = up;
+  }
+  if (!used || !fn || !fn->getBody())
+    return;
+  struct V : RecursiveASTVisitor<V> {
+    ASTContext *ctx = nullptr;
+    llvm::FoldingSetNodeID wanted;
+    const Expr *read = nullptr;
+    bool found = false;
+    bool same(const Expr *x) const {
+      llvm::FoldingSetNodeID id;
+      x->Profile(id, *ctx, true);
+      return id == wanted;
+    }
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      if (b->isRelationalOp() &&
+          ctx->getSourceManager().isBeforeInTranslationUnit(b->getOperatorLoc(), read->getExprLoc()))
+        for (const Expr *side : {b->getLHS(), b->getRHS()})
+          found |= same(withoutCasts(side, *ctx)) || same(side->IgnoreParenImpCasts());
+      return !found;
+    }
+  } v;
+  v.ctx = &ctx;
+  v.read = read;
+  read->IgnoreParenImpCasts()->Profile(v.wanted, ctx, true);
+  v.TraverseStmt(fn->getBody());
+  if (v.found && !neverRuns(read, ctx) &&
+      reported_.insert(ctx.getSourceManager().getExpansionLoc(read->getExprLoc()).getRawEncoding()).second)
+    diag(read->getExprLoc(), "this is read again after it was compared, and may have changed since: read it once into "
+                             "a local, and compare and use that");
+}
+
+void IndexCheck::cut(const ExplicitCastExpr *cast, ASTContext &ctx) {
+  const Expr *from = cast->getSubExprAsWritten()->IgnoreParens();
+  if (!llvm::isa<DeclRefExpr, MemberExpr>(from) || !from->getType()->isIntegerType() ||
+      cast->getType()->isBooleanType() || ctx.getTypeSize(cast->getType()) >= ctx.getTypeSize(from->getType()))
+    return;
+  Ranges ranges(ctx, *changes_, cast);
+  const std::optional<ValueRange> r = ranges.of(from);
+  const std::optional<ValueRange> type = Ranges::ofType(cast->getType(), ctx);
+  // The same number of bits with the other sign loses nothing.
+  if (!r || !type || !r->stated || r->hi <= type->hi ||
+      r->hi >> static_cast<int>(ctx.getTypeSize(cast->getType())) == 0)
+    return;
+  // `out[0] = x >> 8; out[1] = static_cast<std::uint8_t>(x);`: the value is taken apart.
+  const ValueDecl *d = llvm::isa<DeclRefExpr>(from) ? llvm::cast<DeclRefExpr>(from)->getDecl()
+                                                    : llvm::cast<MemberExpr>(from)->getMemberDecl();
+  if (shifted(d, cast, ctx))
+    return;
+  if (!neverRuns(cast, ctx) &&
+      reported_.insert(ctx.getSourceManager().getExpansionLoc(cast->getExprLoc()).getRawEncoding()).second)
+    diag(cast->getExprLoc(), "the value can be %0 by its own limits, which does not fit %1")
+        << text(r->hi) << cast->getType();
 }
 
 } // namespace reloco::tidy

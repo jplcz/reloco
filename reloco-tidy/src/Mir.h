@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -134,6 +135,8 @@ struct Source {
   bool keepSlots = true;
   bool shared = false; // the loans are held through a shared borrow (Loan::shared)
   bool raw = false;    // held by a raw pointer (Rust's `&raw mut x`): must not dangle, conflicts with nothing
+  // copy: of what this part of a structured binding's hidden object holds (`y.subspan(1)` in `auto [x, y] = f();`).
+  std::optional<PathStep> part;
 };
 using Sources = llvm::SmallVector<Source, 2>;
 
@@ -180,6 +183,7 @@ struct Op {
     returned
   } moveOut = MoveOut::none;
   const clang::NamedDecl *moved = nullptr; // the member or capture moved, for the message
+  const clang::CXXRecordDecl *movedOptional = nullptr; // the optional that is moved, or moved out of (`std::move(*o)`)
   // A write or mutable lend through this reference member, reached through shared (const) access (Rust: E0594,
   // E0596 through `&&mut T`): reported, nothing else is checked for the op.
   const clang::FieldDecl *throughShared = nullptr;

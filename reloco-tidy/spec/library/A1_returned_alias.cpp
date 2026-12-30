@@ -241,7 +241,7 @@ public:
       const char c = name_[i];
       buf_[i] = c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
     }
-    return reloco::string_view(buf_.data(), length_);
+    return buf_.as_span().first(length_);
   }
 
 private:
@@ -551,3 +551,29 @@ void good_rule_given_as_a_function_pointer() {
   a1_indirect::stream s{reloco::string_view(text)};
   sink(static_cast<int>(a1_indirect::attempt(s, a1_indirect::word).size()));
 }
+
+// case: bad view_of_a_view_of_its_own_buffer
+class bad_line {
+public:
+  [[nodiscard]] reloco::string_view at_once() const noexcept { // expect: reloco-annotation
+    return buf_.as_span().first(length_);
+  }
+  [[nodiscard]] reloco::string_view by_name() const noexcept { // expect: reloco-annotation
+    const reloco::string_view text = buf_.as_span().first(length_);
+    return text;
+  }
+
+private:
+  reloco::array<char, 16> buf_{};
+  std::size_t length_ = 0;
+};
+
+// case: good view_of_a_view_it_borrows
+class RELOCO_POINTER good_line {
+public:
+  explicit good_line(reloco::span<const char> text RELOCO_LIFETIMEBOUND) noexcept : text_(text) {}
+  [[nodiscard]] reloco::string_view start() const noexcept { return text_.first(1); }
+
+private:
+  reloco::span<const char> text_;
+};

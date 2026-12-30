@@ -6,7 +6,9 @@
 // index when the program runs. In unsafe code nothing does. An index without any check is what the reason given there
 // vouches for, but one whose own check is wrong is a mistake: a signed index compared with its upper limit and never
 // with 0, or a limit past the end of the array. And everywhere, a product that is computed in 32 bits and then widened
-// may have wrapped before: a check that uses it checks the wrong number.
+// may have wrapped before: a check that uses it checks the wrong number. So does a check of a value that is then read
+// again from memory that others write, a size of an allocation that has wrapped, and a cast to a type that the limit
+// just checked does not fit.
 //
 // Rust:      an index is a `usize`, and `u32` does not become one without `as`; clippy's `indexing_slicing`,
 //            rustc's `unconditional_panic` for a constant index, overflow checks of debug builds.
@@ -314,4 +316,142 @@ template <std::uint32_t N> std::size_t limits_of_instantiations(std::uint32_t n)
 template <typename T> std::size_t last_digits(T value) { return static_cast<unsigned>(value % 100) * 2; }
 std::size_t uses_instantiations() {
   return limits_of_instantiations<16>(3) + last_digits(~static_cast<unsigned __int128>(0));
+}
+
+extern "C" void *malloc(std::size_t) noexcept;
+extern "C" void *memcpy(void *, const void *, std::size_t) noexcept;
+struct item {
+  int a[4];
+};
+// case: bad allocation_that_may_wrap
+void *allocation_that_may_wrap(std::size_t n) {
+  UNSAFE("the caller frees it") { return malloc(n * sizeof(item)); } // expect: reloco-index
+}
+// case: good allocation_that_fits
+void *allocation_that_fits(std::size_t n, std::uint32_t small) {
+  UNSAFE("the caller frees it") {
+    if (n > SIZE_MAX / sizeof(item))
+      return malloc(small * sizeof(item));
+    return malloc(n * sizeof(item));
+  }
+}
+
+struct mailbox {
+  volatile std::uint32_t length;
+  char data[64];
+};
+// case: bad read_twice
+void read_twice(mailbox *m, char *to) {
+  UNSAFE("both have 64 bytes") {
+    if (m->length <= 64)
+      memcpy(to, m->data, m->length); // expect: reloco-index
+  }
+}
+// case: good read_once
+void read_once(mailbox *m, char *to) {
+  UNSAFE("both have 64 bytes") {
+    const std::uint32_t length = m->length;
+    if (length <= 64)
+      memcpy(to, m->data, length);
+  }
+}
+
+// case: bad cast_after_a_wider_limit
+std::uint8_t cast_after_a_wider_limit(std::size_t n) {
+  if (n > 1024)
+    return 0;
+  return static_cast<std::uint8_t>(n); // expect: reloco-index
+}
+// case: good cast_after_a_limit
+std::uint8_t cast_after_a_limit(std::size_t n) {
+  const auto low = static_cast<std::uint8_t>(n); // all that is wanted
+  return n > 255 ? low : static_cast<std::uint8_t>(n);
+}
+// case: good taken_apart
+void taken_apart(std::size_t n, std::uint8_t (&to)[2]) {
+  if (n > 0xFFFF)
+    return;
+  to[0] = static_cast<std::uint8_t>(n >> 8);
+  to[1] = static_cast<std::uint8_t>(n);
+}
+
+// case: bad sum_in_a_check
+bool sum_in_a_check(std::size_t at, std::size_t n, std::size_t size) {
+  return at + n <= size; // expect: reloco-index
+}
+// case: good sum_that_fits
+struct bytes {
+  std::size_t size_;
+  std::size_t size() const noexcept { return size_; }
+};
+bool sum_that_fits(const bytes &a, const bytes &b, std::size_t n, std::uint8_t few) {
+  if (n > a.size() - few)
+    return false;
+  for (std::size_t i = 0; i < a.size(); ++i)
+    if (i + 1 < a.size() && few + n < 9)
+      return true;
+  return a.size() + b.size() < 100;
+}
+// case: good sum_of_what_functions_return
+struct text {
+  static constexpr std::size_t npos = static_cast<std::size_t>(-1);
+  std::size_t size_;
+  std::size_t find(char c) const noexcept { return c == '=' && size_ != 0 ? size_ - 1 : npos; }
+  text substr(std::size_t at) const noexcept { return {at < size_ ? size_ - at : 0}; }
+};
+std::size_t pixel_size(int format) noexcept {
+  switch (format) {
+  case 0:
+    return 1;
+  default:
+    return format > 7 ? 4 : 3;
+  }
+}
+text sum_of_what_functions_return(const text &t, int format) {
+  const std::size_t at = t.find('=');
+  return at == text::npos ? t.substr(pixel_size(format) + 1) : t.substr(at + 1);
+}
+// case: bad sum_with_npos
+text sum_with_npos(const text &t) {
+  const std::size_t at = t.find('=');
+  return t.substr(at + 1); // expect: reloco-index
+}
+// case: good checked_for_wrapping_by_hand
+bool checked_for_wrapping_by_hand(std::uint64_t at, std::uint64_t size, std::uint64_t limit) {
+  if (at + size < at)
+    return false;
+  return at + size <= limit;
+}
+// case: good as_many_as_there_is_room_for
+std::size_t as_many_as_there_is_room_for(std::size_t wanted, std::size_t room, std::size_t block, std::size_t at) {
+  if (block == 0 || at > room)
+    return 0;
+  const std::size_t most = room / block;
+  const std::size_t n = wanted < most ? wanted : most;
+  const std::size_t left = room - at;
+  const std::size_t k = left < wanted ? left : wanted;
+  return n * block <= room && at + k <= room ? n : 0;
+}
+// case: bad as_many_of_another_size
+std::size_t as_many_of_another_size(std::size_t wanted, std::size_t room, std::size_t block, std::size_t other) {
+  const std::size_t most = room / (block | 1);
+  const std::size_t n = wanted < most ? wanted : most;
+  return n * other <= room ? n : 0; // expect: reloco-index
+}
+// case: bad sum_that_has_a_name
+bool sum_that_has_a_name(std::uint32_t offset, std::uint32_t i, std::uint32_t bits, std::size_t room) {
+  const std::uint32_t at = offset + i * bits; // expect: reloco-index
+  return at <= room;
+}
+// case: good named_sum_checked_by_hand
+bool named_sum_checked_by_hand(std::size_t at, std::size_t n, std::size_t room) {
+  const std::size_t end = at + n;
+  if (end < at)
+    return false;
+  return end <= room;
+}
+// case: good each_side_has_its_condition
+std::size_t as_size(int v) { return v > 0 ? static_cast<std::size_t>(v) : std::size_t{0}; }
+bool each_side_has_its_condition(int width, int height, std::size_t room) {
+  return as_size(width) * as_size(height) <= room;
 }

@@ -11,10 +11,17 @@
 //    expected, and operator[] of unique_ptr<T[]> and shared_ptr<T[]>.
 //  * Members that trust a raw pointer: a constructor or member of an owner or view with a raw object-pointer
 //    parameter (string_view(p, n), string(p), span(p, n), unique_ptr(p), reset(p), shared_ptr's aliasing
-//    constructor, ...), unless the argument is a string literal or null. span's iterator-pair constructors too.
+//    constructor, ...), unless the argument is a string literal or null, with a length that is known to fit if one
+//    goes with it (string_view("abc", 9) reads past the end). span's iterator-pair constructors too.
 //  * Iterators: dereferencing, stepping and subtracting a standard iterator, and container members that take one
 //    (erase(pos), insert(pos, ...)). Range-for and the algorithms walk them for the code, and stay safe. An output
 //    iterator (an inserter, ostream_iterator) is not: its `*` gives itself and its `++` does nothing.
+//  * Algorithms that trust an iterator to have enough elements behind it: the target of copy, transform, merge, the
+//    second range of a three-iterator equal, the count of copy_n and fill_n. A target that grows (back_inserter) is
+//    safe. So is no algorithm whose range begins in one container and ends in another.
+//  * A null pointer as the text of a std::string.
+//
+// The same holds for reloco's own views: spec/library/S2_raw_views.cpp.
 //
 // Checked alternatives stay safe: at(), value(), find(), get(), comparisons, size(), empty(), range-for.
 //
@@ -26,6 +33,7 @@
 
 #include "rules.hpp"
 
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <iterator>
@@ -123,4 +131,53 @@ void good_range_for_and_algorithms(const std::vector<int> &v) {
   for (const int x : v)
     sum += x;
   sink(sum + static_cast<int>(v.begin() == v.end()));
+}
+
+// case: bad literal_with_a_length_past_its_end
+std::string bad_literal_with_a_length_past_its_end(std::size_t n) {
+  std::string s("x", 5);             // expect: reloco-unsafe
+  s += std::string_view("x", 5);     // expect: reloco-unsafe
+  s += std::string_view("abc", n);   // expect: reloco-unsafe
+  s.append("x", 9);                  // expect: reloco-unsafe
+  s += std::string_view(nullptr, 1); // expect: reloco-unsafe
+  return s;
+}
+
+// case: good literal_with_a_length_that_fits
+std::string good_literal_with_a_length_that_fits(std::size_t n) {
+  std::string s("a\0b", 3);
+  s += std::string_view("abc").substr(0, n);
+  s.append("ab", 3); // with its terminator
+  s += std::string_view(nullptr, 0);
+  return s.find("ab", 700) == n ? s : std::string("x"); // where to start, no length
+}
+
+// case: bad algorithms_that_trust_the_room
+void bad_algorithms_that_trust_the_room(const std::vector<int> &from, std::vector<int> &to) {
+  std::copy(from.begin(), from.end(), to.begin());                                    // expect: reloco-unsafe
+  std::transform(from.begin(), from.end(), to.begin(), [](int x) { return x + 1; });  // expect: reloco-unsafe
+  std::fill_n(to.begin(), 9, 0);                                                      // expect: reloco-unsafe
+  sink(static_cast<int>(std::equal(from.begin(), from.end(), to.begin())));           // expect: reloco-unsafe
+}
+
+// case: good algorithms_that_know_the_room
+void good_algorithms_that_know_the_room(const std::vector<int> &from, std::vector<int> &to) {
+  std::copy(from.begin(), from.end(), std::back_inserter(to));
+  std::fill(to.begin(), to.end(), 0);
+  sink(static_cast<int>(std::equal(from.begin(), from.end(), to.begin(), to.end())));
+}
+
+// case: bad range_of_two_containers
+void bad_range_of_two_containers(std::vector<int> &a, std::vector<int> &b) {
+  std::sort(a.begin(), b.end()); // expect: reloco-unsafe
+}
+
+// case: good range_of_one_container
+void good_range_of_one_container(std::vector<int> &a) { std::sort(a.begin(), a.end()); }
+
+// case: bad string_of_null
+std::string bad_string_of_null() {
+  std::string s(nullptr); // expect: reloco-unsafe
+  s = nullptr;            // expect: reloco-unsafe
+  return s;
 }

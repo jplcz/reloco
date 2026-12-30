@@ -899,6 +899,8 @@ private:
       else {
         out.push_back({Source::copy, p->root});
         selectFieldSlot(*p, out.back());
+        if (!p->path.empty() && llvm::isa_and_nonnull<DecompositionDecl>(body_.locals[p->root].decl))
+          out.back().part = p->path.front();
       }
       return;
     }
@@ -1392,6 +1394,7 @@ private:
         op.place.root = op.local;
         op.moveOut = out; // BorrowCheck reports it and checks nothing else for this op
         op.moved = what;
+        op.movedOptional = Facts::optionalMoved(e);
         op.loc = at;
         emit(std::move(op));
       }

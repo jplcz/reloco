@@ -11,7 +11,9 @@
 #include "Facts.h"
 #include "SendSync.h"
 #include "StaticString.h"
+#include "StaticValue.h"
 
+#include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Lex/Preprocessor.h"
 
@@ -585,6 +587,321 @@ bool safePointerArgument(const Expr *e, const ASTContext &ctx) {
          e->isNullPointerConstant(const_cast<ASTContext &>(ctx), Expr::NPC_ValueDependentIsNotNull);
 }
 
+// The length passed along with the pointer parameter @p i, if there is one: `string_view(p, n)`, `s.assign(p, n)`. The
+// position that a search starts at is none.
+const Expr *lengthWith(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args, unsigned i) {
+  unsigned at = i + 1;
+  const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+  if (md && !md->isStatic() && md->getDeclName().isIdentifier() &&
+      (md->getName().starts_with("find") || md->getName() == "rfind"))
+    ++at;
+  if (at >= fd->getNumParams() || at >= args.size() || llvm::isa<CXXDefaultArgExpr>(args[at]))
+    return nullptr;
+  const QualType t = fd->getParamDecl(at)->getType();
+  return t->isIntegerType() && !t->isBooleanType() && !t->isAnyCharacterType() ? args[at] : nullptr;
+}
+
+// A literal or null goes with a length that is known to fit; the terminator of a literal can be read, too.
+bool lengthFits(const Expr *pointer, const Expr *length, const ASTContext &ctx) {
+  if (!length || length->isValueDependent())
+    return true;
+  Expr::EvalResult n;
+  if (!length->EvaluateAsInt(n, ctx))
+    return false;
+  const auto *lit = llvm::dyn_cast<StringLiteral>(pointer->IgnoreParenImpCasts());
+  return n.Val.getInt().getLimitedValue() <= (lit ? std::uint64_t{lit->getLength()} + 1 : 0);
+}
+
+// `std::string(nullptr)`: the terminator is looked for at null.
+bool nullForText(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args, const ASTContext &ctx) {
+  const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+  if (!md || !md->getParent()->isInStdNamespace() || !md->getParent()->getDeclName().isIdentifier() ||
+      (md->getParent()->getName() != "basic_string" && md->getParent()->getName() != "basic_string_view"))
+    return false;
+  for (unsigned i = 0; i < fd->getNumParams() && i < args.size(); ++i) {
+    const QualType pt = fd->getParamDecl(i)->getType();
+    if (pt->isPointerType() && !lengthWith(fd, args, i) && !llvm::isa<CXXDefaultArgExpr>(args[i]) &&
+        args[i]->IgnoreParenImpCasts()->isNullPointerConstant(const_cast<ASTContext &>(ctx),
+                                                              Expr::NPC_ValueDependentIsNotNull))
+      return true;
+  }
+  return false;
+}
+
+// The name of a standard function's parameter without what a library puts around it: `__first2`, `_First2`.
+std::string parameterName(const ParmVarDecl *p) {
+  return p->getDeclName().isIdentifier() ? p->getName().ltrim('_').lower() : std::string();
+}
+
+// The container that `x.begin()` or `std::end(x)` is of, if it is named.
+const ValueDecl *rangeOf(const Expr *e, bool &end) {
+  e = e->IgnoreParenImpCasts();
+  while (const auto *k = llvm::dyn_cast<CXXConstructExpr>(e)) { // begin() made a const_iterator
+    if (k->getNumArgs() != 1)
+      return nullptr;
+    e = k->getArg(0)->IgnoreParenImpCasts();
+    if (const auto *m = llvm::dyn_cast<MaterializeTemporaryExpr>(e))
+      e = m->getSubExpr()->IgnoreParenImpCasts();
+  }
+  const auto *c = llvm::dyn_cast<CallExpr>(e);
+  const FunctionDecl *fd = c ? c->getDirectCallee() : nullptr;
+  if (!fd || !fd->getDeclName().isIdentifier())
+    return nullptr;
+  const llvm::StringRef name = fd->getName();
+  end = name == "end" || name == "cend" || name == "rend" || name == "crend";
+  if (!end && name != "begin" && name != "cbegin" && name != "rbegin" && name != "crbegin")
+    return nullptr;
+  const Expr *of = nullptr;
+  if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(c))
+    of = mc->getImplicitObjectArgument();
+  else if (c->getNumArgs() == 1)
+    of = c->getArg(0);
+  of = of ? of->IgnoreParenImpCasts() : nullptr;
+  if (const auto *d = llvm::dyn_cast_or_null<DeclRefExpr>(of))
+    return d->getDecl();
+  const auto *m = llvm::dyn_cast_or_null<MemberExpr>(of);
+  return m && llvm::isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts()) ? m->getMemberDecl() : nullptr;
+}
+
+// Two iterators that a function takes as one range, and that are of two containers: `sort(a.begin(), b.end())`.
+bool mixedRange(llvm::ArrayRef<const Expr *> args) {
+  for (std::size_t i = 0; i + 1 < args.size(); ++i) {
+    bool firstEnds = false;
+    bool lastEnds = false;
+    const ValueDecl *first = rangeOf(args[i], firstEnds);
+    const ValueDecl *last = first ? rangeOf(args[i + 1], lastEnds) : nullptr;
+    if (last && !firstEnds && lastEnds && first->getCanonicalDecl() != last->getCanonicalDecl() &&
+        args[i]->getType().getCanonicalType().getUnqualifiedType() ==
+            args[i + 1]->getType().getCanonicalType().getUnqualifiedType())
+      return true;
+  }
+  return false;
+}
+
+// An algorithm that takes only the start of a range that it writes, or of a second one that it reads, and trusts that
+// there is enough behind it: `copy(a.begin(), a.end(), b.begin())`. An inserter makes room by itself.
+bool trustsRoom(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args) {
+  if (!fd->isInStdNamespace() || llvm::isa<CXXMethodDecl>(fd) || !fd->getDeclName().isIdentifier() ||
+      fd->getNumParams() < 3)
+    return false;
+  const bool counted = fd->getName().ends_with("_n");
+  bool second = false;
+  for (const ParmVarDecl *p : fd->parameters())
+    second |= parameterName(p) == "last2";
+  for (unsigned i = 0; i < fd->getNumParams() && i < args.size(); ++i) {
+    const std::string name = parameterName(fd->getParamDecl(i));
+    const bool trusted = name == "result" || name == "dest" || name == "d_first" || (name == "first2" && !second) ||
+                         (counted && name == "first");
+    if (!trusted)
+      continue;
+    const QualType t = args[i]->getType().getNonReferenceType();
+    const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
+    const bool grows = rd && rd->getDeclName().isIdentifier() &&
+                       (rd->getName().contains("insert_iterator") || rd->getName().starts_with("ostream"));
+    if (!grows && (t->isPointerType() || FactDb::systemIterator(t)))
+      return true;
+  }
+  return false;
+}
+
+// A literal or null among the arguments with a length that may go past its end.
+bool literalTooShort(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args, const ASTContext &ctx) {
+  for (unsigned i = 0; i < fd->getNumParams() && i < args.size(); ++i)
+    if (fd->getParamDecl(i)->getType()->isPointerType() && safePointerArgument(args[i], ctx) &&
+        !lengthFits(args[i], lengthWith(fd, args, i), ctx))
+      return true;
+  return false;
+}
+
+// Whether the function trusts a pointer among its arguments: anything but a literal or null, or one of these with a
+// length that may go past its end.
+bool trustsPointer(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args, const ASTContext &ctx) {
+  for (unsigned i = 0; i < fd->getNumParams() && i < args.size(); ++i) {
+    const QualType pt = fd->getParamDecl(i)->getType();
+    if (pt->isPointerType() && !pt->isFunctionPointerType() && !safePointerArgument(args[i], ctx))
+      return true;
+  }
+  return literalTooShort(fd, args, ctx) || nullForText(fd, args, ctx);
+}
+
+// Makes one of reloco's own views from a pointer (Rust: slice::from_raw_parts, CStr::from_ptr).
+bool makesView(const FunctionDecl *fd) {
+  const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(fd);
+  if (!ctor || !ctor->getParent()->getDeclName().isIdentifier())
+    return false;
+  const auto *ns = llvm::dyn_cast<NamespaceDecl>(ctor->getParent()->getDeclContext()->getRedeclContext());
+  return ns && ns->getName() == "reloco" && ns->getParent()->getRedeclContext()->isTranslationUnit() &&
+         (ctor->getParent()->getName() == "basic_string_view" || ctor->getParent()->getName() == "span");
+}
+
+bool sameExpr(const Expr *a, const Expr *b, const ASTContext &ctx) {
+  llvm::FoldingSetNodeID x;
+  llvm::FoldingSetNodeID y;
+  a->IgnoreParenImpCasts()->Profile(x, ctx, true);
+  b->IgnoreParenImpCasts()->Profile(y, ctx, true);
+  return x == y;
+}
+
+// `x.data()`, `x.size()`: the object, for a call of that name without arguments.
+const Expr *objectOf(const Expr *e, llvm::ArrayRef<llvm::StringRef> names) {
+  const auto *c = llvm::dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+  const auto *m =
+      c && c->getNumArgs() == 0 ? llvm::dyn_cast<MemberExpr>(c->getCallee()->IgnoreParenImpCasts()) : nullptr;
+  const auto *md = m ? llvm::dyn_cast<CXXMethodDecl>(m->getMemberDecl()) : nullptr;
+  if (!md || !md->getDeclName().isIdentifier() || !llvm::is_contained(names, md->getName()))
+    return nullptr;
+  return m->getBase(); // not the implicit object, which a static size() has none of
+}
+
+// How many elements an array of this type has: `T[N]`, `array<T, N>`.
+std::optional<std::uint64_t> extentOf(QualType t, const ASTContext &ctx) {
+  t = t.getNonReferenceType();
+  if (const auto *at = ctx.getAsConstantArrayType(t))
+    return at->getZExtSize();
+  const auto *s = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+  if (!s || !s->getDeclName().isIdentifier() || s->getName() != "array" || s->getTemplateArgs().size() < 2 ||
+      s->getTemplateArgs()[1].getKind() != TemplateArgument::Integral)
+    return std::nullopt;
+  return s->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+}
+
+// The literal that a constant names: `const char *const a = "x"`, `constexpr char b[] = "x"`.
+bool literalConstant(const Expr *e) {
+  const auto *ref = llvm::dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+  const auto *vd = ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+  if (!vd)
+    return false;
+  const QualType t = vd->getType();
+  const bool constant = t->isArrayType() ? vd->getASTContext().getBaseElementType(t).isConstQualified()
+                                         : t.isConstQualified() || vd->isConstexpr();
+  if (!constant)
+    return false;
+  const Expr *init = vd->getAnyInitializer();
+  if (!init)
+    return false;
+  init = init->IgnoreParenImpCasts();
+  if (llvm::isa<StringLiteral>(init))
+    return true;
+  if (const auto *c = llvm::dyn_cast<ConditionalOperator>(init))
+    return llvm::isa<StringLiteral>(c->getTrueExpr()->IgnoreParenImpCasts()) &&
+           llvm::isa<StringLiteral>(c->getFalseExpr()->IgnoreParenImpCasts());
+  return false;
+}
+
+// A function that returns terminated text: one that returns nothing but literals (or null), or the standard library's.
+bool returnsText(const Expr *e) {
+  const auto *c = llvm::dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+  const FunctionDecl *fd = c ? c->getDirectCallee() : nullptr;
+  if (!fd)
+    return false;
+  if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+      md && md->getParent()->isInStdNamespace() && md->getDeclName().isIdentifier())
+    return llvm::is_contained({"what", "name", "file_name", "function_name"}, md->getName());
+  const FunctionDecl *def = nullptr;
+  if (!fd->hasBody(def) || (llvm::isa<CXXMethodDecl>(def) && llvm::cast<CXXMethodDecl>(def)->isVirtual()))
+    return false;
+  struct V : RecursiveASTVisitor<V> {
+    bool any = false;
+    bool only = true;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    static bool text(const Expr *x) {
+      x = x->IgnoreParenImpCasts();
+      if (const auto *c = llvm::dyn_cast<ConditionalOperator>(x))
+        return text(c->getTrueExpr()) && text(c->getFalseExpr());
+      return llvm::isa<StringLiteral>(x);
+    }
+    bool VisitReturnStmt(ReturnStmt *r) {
+      any = true;
+      only = only && r->getRetValue() && text(r->getRetValue());
+      return only;
+    }
+  } v;
+  v.TraverseStmt(def->getBody());
+  return v.any && v.only;
+}
+
+// A value of a type marked RELOCO_STATIC_STR, which reloco-static-string holds to text of the program. A static array
+// has the storage, but may have no terminator.
+bool staticText(const Expr *e) {
+  e = e->IgnoreParenImpCasts();
+  return !e->getType()->isArrayType() && !llvm::isa<UnaryOperator>(e) && isStaticValue(e);
+}
+
+// `for (const char *text : {"a", "b"})`: the braces that a loop variable goes through hold literals only.
+bool loopOverLiterals(const Expr *e, ASTContext &ctx) {
+  e = e->IgnoreParenImpCasts();
+  // The variable may be a view made of each, from what the loop dereferences for the code.
+  const auto *step = llvm::dyn_cast<UnaryOperator>(e);
+  const auto *ref = llvm::dyn_cast<DeclRefExpr>(step ? step->getSubExpr()->IgnoreParenImpCasts() : e);
+  const auto *vd = ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+  if (!vd || (step ? !vd->isImplicit() : !vd->isCXXForRangeDecl()))
+    return false;
+  for (DynTypedNodeList p = ctx.getParents(*vd); !p.empty(); p = ctx.getParents(p[0])) {
+    const auto *loop = p[0].get<CXXForRangeStmt>();
+    if (!loop) {
+      if (p[0].get<DeclStmt>())
+        continue;
+      return false;
+    }
+    const Expr *range = loop->getRangeInit() ? loop->getRangeInit()->IgnoreParenImpCasts() : nullptr;
+    while (range) {
+      if (const auto *w = llvm::dyn_cast<ExprWithCleanups>(range))
+        range = w->getSubExpr()->IgnoreParenImpCasts();
+      else if (const auto *m = llvm::dyn_cast<MaterializeTemporaryExpr>(range))
+        range = m->getSubExpr()->IgnoreParenImpCasts();
+      else if (const auto *i = llvm::dyn_cast<CXXStdInitializerListExpr>(range))
+        range = i->getSubExpr()->IgnoreParenImpCasts();
+      else
+        break;
+    }
+    const auto *il = llvm::dyn_cast_or_null<InitListExpr>(range);
+    return il &&
+           llvm::all_of(il->inits(), [](const Expr *x) { return llvm::isa<StringLiteral>(x->IgnoreParenImpCasts()); });
+  }
+  return false;
+}
+
+// Whether the code itself shows that @p pointer has @p length elements behind it: `x.data(), x.size()`, `&one, 1`, an
+// array of known size, a literal. Without a length: that it ends with a terminator.
+bool shownLength(const Expr *pointer, const Expr *length, const ASTContext &ctx) {
+  pointer = pointer->IgnoreParenImpCasts();
+  if (const auto *c = llvm::dyn_cast<ConditionalOperator>(pointer))
+    return shownLength(c->getTrueExpr(), length, ctx) && shownLength(c->getFalseExpr(), length, ctx);
+  if (safePointerArgument(pointer, ctx))
+    return !length || lengthFits(pointer, length, ctx);
+  if (!length)
+    return llvm::isa<PredefinedExpr>(pointer) || objectOf(pointer, {"c_str"}) != nullptr || literalConstant(pointer) ||
+           returnsText(pointer) || staticText(pointer) || loopOverLiterals(pointer, const_cast<ASTContext &>(ctx));
+  Expr::EvalResult r;
+  const bool constant = !length->isValueDependent() && length->EvaluateAsInt(r, ctx);
+  const std::uint64_t n = constant ? r.Val.getInt().getLimitedValue() : 0;
+  if (constant && n == 0)
+    return true;
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(pointer); u && u->getOpcode() == UO_AddrOf)
+    return constant && n == 1;
+  if (constant)
+    if (const auto have = extentOf(pointer->getType(), ctx))
+      return n <= *have;
+  const Expr *of = objectOf(pointer, {"data", "c_str"});
+  if (!of)
+    return false;
+  if (constant)
+    if (const auto have = extentOf(of->getType(), ctx))
+      return n <= *have;
+  const Expr *sized = objectOf(length, {"size", "length"});
+  return sized && sameExpr(of, sized, ctx);
+}
+
+// Iterators that do not go together, or go too far. A facts entry that calls the algorithm safe speaks of raw pointers
+// whose length is shown.
+llvm::StringRef uncheckedRange(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args) {
+  if (fd->isInStdNamespace() && mixedRange(args))
+    return "a range from the begin of one container to the end of another";
+  if (trustsRoom(fd, args))
+    return "an algorithm that trusts an iterator to have enough elements behind it";
+  return {};
+}
+
 // What an unchecked standard operation is (Rust's get_unchecked, unwrap_unchecked, from_raw_parts), or empty: an
 // iterator step or dereference, or what std.rfacts states unsafe (the headers carry no marks).
 llvm::StringRef stdUnchecked(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args, const ASTContext &ctx) {
@@ -617,6 +934,13 @@ llvm::StringRef stdUnchecked(const FunctionDecl *fd, llvm::ArrayRef<const Expr *
       break;
     }
   }
+  if (makesView(fd) && literalTooShort(fd, args, ctx))
+    return "a view of a literal, or of null, with a length that may go past its end";
+  if (makesView(fd) && fd->getNumParams() != 0 && !args.empty() && fd->getParamDecl(0)->getType()->isPointerType() &&
+      !shownLength(args[0], fd->getNumParams() > 1 && args.size() > 1 ? args[1] : nullptr, ctx))
+    return "a view made from a raw pointer, whose length is only a claim,";
+  if (llvm::StringRef u = uncheckedRange(fd, args); !u.empty())
+    return u;
   // What a facts file states unsafe: std.rfacts' unchecked element access and dereference and members trusting a raw
   // pointer or an iterator, a third-party library's own unsafe functions. `accepts(literal, null)` lets a raw pointer
   // parameter take a literal, null or its default safely.
@@ -626,15 +950,8 @@ llvm::StringRef stdUnchecked(const FunctionDecl *fd, llvm::ArrayRef<const Expr *
   const bool literalsOk = llvm::any_of(e->entry->modifiers, [](const facts::Modifier &m) {
     return m.name == "accepts" && llvm::any_of(m.args, [](const facts::Name &a) { return a.text == "literal"; });
   });
-  if (literalsOk) {
-    bool trusted = false;
-    for (unsigned i = 0; i < fd->getNumParams() && i < args.size() && !trusted; ++i) {
-      const QualType pt = fd->getParamDecl(i)->getType();
-      trusted = pt->isPointerType() && !pt->isFunctionPointerType() && !safePointerArgument(args[i], ctx);
-    }
-    if (!trusted)
-      return {};
-  }
+  if (literalsOk && !trustsPointer(fd, args, ctx))
+    return {};
   return e->entry->reason;
 }
 
@@ -663,6 +980,20 @@ bool allocationFunction(const FunctionDecl *fd) {
   case OO_Array_New:
   case OO_Delete:
   case OO_Array_Delete:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool stackAllocation(const FunctionDecl *fd) {
+  switch (fd->getBuiltinID()) {
+  case Builtin::BIalloca:
+  case Builtin::BI_alloca:
+  case Builtin::BI__builtin_alloca:
+  case Builtin::BI__builtin_alloca_uninitialized:
+  case Builtin::BI__builtin_alloca_with_align:
+  case Builtin::BI__builtin_alloca_with_align_uninitialized:
     return true;
   default:
     return false;
@@ -1410,12 +1741,14 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
       return;
     // A facts entry declares it safe over raw pointers: safe where the arguments show what it promises.
     const std::optional<std::string> bounded = boundedCall(c, fd, *result.Context);
-    if (bounded && bounded->empty())
+    if (bounded && bounded->empty() && uncheckedRange(fd, parameterArgs(c)).empty())
       return;
-    if (bounded)
+    if (bounded && !bounded->empty())
       what = reasons_.emplace_back(*bounded);
     else if (allocationFunction(fd))
       what = "a raw allocation function";
+    else if (stackAllocation(fd))
+      what = "alloca, whose size nothing checks against the room on the stack,";
     else if (llvm::StringRef ce = fd->isExternC() ? stdUnchecked(fd, parameterArgs(c), *result.Context) : "";
              !ce.empty())
       what = ce; // a C entry's own reason (std.rfacts: the allocator, the raw memory functions), not the generic one

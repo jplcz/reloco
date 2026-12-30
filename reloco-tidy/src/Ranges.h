@@ -42,7 +42,8 @@ private:
 class Ranges {
 public:
   // The ranges as they are at `use`.
-  Ranges(clang::ASTContext &ctx, Changes &changes, const clang::Expr *use);
+  // `calls`: how many functions deep it already is, looking at what they return.
+  Ranges(clang::ASTContext &ctx, Changes &changes, const clang::Expr *use, unsigned calls = 0);
 
   // Nothing for a type that is not an integer of up to 128 bits.
   std::optional<ValueRange> of(const clang::Expr *e) { return eval(e, 0, false); }
@@ -53,6 +54,10 @@ public:
   bool neverComparedBelow(const clang::Expr *e);
   // The variable or field is changed somewhere in the function (its initializer aside).
   bool changed(const clang::Expr *e);
+
+  // A sum, product or difference that is shown to stay within its type: by the ranges of both sides, or by a
+  // condition (`n <= size - at` for `at + n`, `at <= size` for `size - at`).
+  bool stays(const clang::BinaryOperator *b);
 
   static std::optional<ValueRange> ofType(clang::QualType t, const clang::ASTContext &ctx);
 
@@ -69,6 +74,9 @@ private:
   std::optional<ValueRange> eval(const clang::Expr *e, unsigned depth, bool stable);
   std::optional<ValueRange> plain(const clang::Expr *e, unsigned depth, bool stable);
   std::optional<ValueRange> binary(const clang::BinaryOperator *b, unsigned depth, bool stable);
+  std::optional<ValueRange> returned(const clang::FunctionDecl *fd, unsigned depth);
+  bool atMost(const clang::Expr *e, clang::BinaryOperatorKind op, const clang::Expr *by, unsigned depth);
+  bool counts(const clang::VarDecl *vd, const std::vector<const clang::Expr *> &changes, unsigned depth);
   std::optional<ValueRange> variable(const clang::VarDecl *vd, unsigned depth);
   bool holds(const Fact &f, const clang::Expr *e, bool stable);
   // Narrows `r`, the values of `e`, by a condition; `above` is set if it bounds e from above.
@@ -77,6 +85,7 @@ private:
   clang::ASTContext &ctx_;
   Changes &changes_;
   const clang::Expr *use_;
+  unsigned calls_;
   const clang::Stmt *body_ = nullptr; // of the outermost function
   std::vector<Fact> facts_;
   llvm::SmallVector<const clang::Stmt *, 4> loops_; // around the use, the innermost first
@@ -84,5 +93,10 @@ private:
 
 // Without parentheses, implicit casts, and casts that keep every value.
 const clang::Expr *withoutCasts(const clang::Expr *e, const clang::ASTContext &ctx);
+
+bool mentions(const clang::Stmt *s, const clang::ValueDecl *d);
+
+// Whether the function compares @p d somewhere before @p at, other than in @p at itself.
+bool comparedBefore(const clang::ValueDecl *d, const clang::Expr *at, clang::ASTContext &ctx);
 
 } // namespace reloco::tidy

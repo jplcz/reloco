@@ -30,6 +30,7 @@ GROUPS = {
         "B": "Borrow checking",
         "C": "Unsafe operations",
         "D": "Declarations and hints",
+        "P": "Surprises",
         "S": "Standard library",
         "T": "Threads and atomic context",
         "X": "Exemptions",
@@ -224,7 +225,9 @@ def render(sets: list[tuple[str, list[Rule]]], held: dict) -> str:
         "| `reloco-annotation` | lifetime hints that are missing or say something the code does not do |",
         "| `reloco-atomic-context` | calls that may sleep in atomic context, and atomic-only calls outside it |",
         "| `reloco-index` | indexes whose own check is wrong (signed and never compared with 0, a limit past the end), "
-        "and products widened to 64 bits after they may have wrapped |",
+        "products widened to 64 bits after they may have wrapped, and sizes that nothing shows to fit |",
+        "| `reloco-surprise` | code that compiles and does something else than it says: moves that copy, guards without "
+        "a name, conversions nobody asked for |",
         "| `reloco-send-sync` | values moved to another thread that are not Send, and values shared between threads "
         "that are not Sync |",
         "",

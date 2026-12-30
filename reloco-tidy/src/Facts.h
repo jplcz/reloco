@@ -116,6 +116,11 @@ public:
   // only what the argument carries (a splice moves another list's borrows; it does not borrow the list).
   bool paramFlows(const clang::FunctionDecl *fd, unsigned i, bool itself = false);
 
+  // std::optional or reloco::optional, if @p t is one; and the one whose value or whole self the operand @p e of a
+  // move names.
+  static const clang::CXXRecordDecl *optionalClass(clang::QualType t);
+  static const clang::CXXRecordDecl *optionalMoved(const clang::Expr *e);
+
   // With honorHints: whether @p fd's body hands on what its calls declare to borrow from parameter `i`, or from the
   // object, whatever @p fd itself declares. A call into unsafe code may show nothing in its body, and its signature
   // is what counts then.

@@ -21,7 +21,8 @@ other check off.
 | `reloco-static-string` | static strings (RELOCO_STATIC_STR) given storage that is not static |
 | `reloco-annotation` | lifetime hints that are missing or say something the code does not do |
 | `reloco-atomic-context` | calls that may sleep in atomic context, and atomic-only calls outside it |
-| `reloco-index` | indexes whose own check is wrong (signed and never compared with 0, a limit past the end), and products widened to 64 bits after they may have wrapped |
+| `reloco-index` | indexes whose own check is wrong (signed and never compared with 0, a limit past the end), products widened to 64 bits after they may have wrapped, and sizes that nothing shows to fit |
+| `reloco-surprise` | code that compiles and does something else than it says: moves that copy, guards without a name, conversions nobody asked for |
 | `reloco-send-sync` | values moved to another thread that are not Send, and values shared between threads that are not Sync |
 
 ## Core rules
@@ -41,7 +42,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [B7](#core-b7-closures) | A closure borrows what it captures by reference from its creation for as long as the closure (or anything holding it) lives, so the captures must outlive it. | borrow, send-sync, static-string, uninit, unsafe | 10 bad, 11 good |
 | [B12](#core-b12-struct-lifetimes) | A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 3 good |
 | [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 8 good |
-| [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good |
+| [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 10 bad, 5 good |
 | [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 5 good |
 | [C12](#core-c12-unsafe-blocks) | Unsafe code is marked RELOCO_UNSAFE("reason"), on a block or on a function, and nothing else marks it. | unsafe | 16 bad, 8 good |
 | [C13](#core-c13-unsafe-fields) | A field whose value outside code may not set freely is an unsafe field, as in Rust's unsafe-fields proposal: a public field of an unsafe field type. | unsafe | 8 bad, 7 good |
@@ -51,15 +52,18 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [C17](#core-c17-invalid-values) | A value is made only from what its type holds. | unsafe | 5 bad, 4 good |
 | [C18](#core-c18-promises-and-escapes) | A promise to the optimizer and a way out of the language's rules are unsafe code. | unsafe | 9 bad, 5 good |
 | [C19](#core-c19-interior-mutability) | A `mutable` field is unsafe code. | unsafe | 3 bad, 4 good |
-| [C20](#core-c20-wrong-index-checks) | A check of an index has to be right. | index | 16 bad, 14 good |
+| [C20](#core-c20-wrong-index-checks) | A check of an index has to be right. | index | 23 bad, 24 good |
 | [D1](#core-d1-hints) | The lifetime hints other tools read say what the code does. | annotation | 28 bad, 39 good |
 | [D2](#core-d2-shared-owner) | A class declared a shared owner (RELOCO_SHARED_OWNER) co-owns what it points to, as Rust's Rc does: its raw pointer carries no lifetime, and a shared owner built or assigned from another is another owner, not a borrow of it. | borrow, annotation | 2 bad, 3 good |
 | [D3](#core-d3-frees) | A function whose body the analyzer cannot see has the signature its declaration states, as an extern function's does in Rust. | borrow, annotation | 11 bad, 7 good |
 | [D4](#core-d4-named-lifetimes) | Named lifetimes say what a signature borrows where clang's lifetimebound cannot: a result that borrows what the object borrows (its input), not the object, as Rust's `fn next(&mut self) -> Event<'input>`. | annotation, borrow | 16 bad, 16 good |
 | [D5](#core-d5-phantom-borrow) | A class declared a phantom borrow (RELOCO_PHANTOM_BORROW) stores nothing, yet borrows what its constructor takes by reference, as Rust's PhantomData<&'a T> does. | borrow, annotation | 2 bad, 2 good |
 | [F1](#core-f1-facts) | Code reloco-tidy does not check (a third-party header) is held to what its facts entries say, or, where it has none, to what its visible bodies do, as Rust holds callers to an extern block's signatures. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 3 good |
+| [P1](#core-p1-surprises) | Code does what it says. | surprise | 13 bad, 13 good |
+| [P2](#core-p2-numbers) | A number keeps its value. | surprise | 11 bad, 8 good |
+| [P3](#core-p3-habits) | Known traps of the library and the language. | surprise | 15 bad, 10 good |
 | [S1](#core-s1-std-model) | The standard library follows the same rules as user code, from stated facts instead of derived ones: its headers cannot carry reloco's tags, and their bodies differ between implementations. | borrow, send-sync, static-string, uninit, unsafe | 33 bad, 16 good |
-| [S2](#core-s2-std-unchecked) | The standard library's unchecked operations are unsafe functions, stated in reloco-tidy's std model as Rust's standard library declares its own (get_unchecked, from_raw_parts, Box::from_raw). | unsafe | 6 bad, 5 good |
+| [S2](#core-s2-std-unchecked) | The standard library's unchecked operations are unsafe functions, stated in reloco-tidy's std model as Rust's standard library declares its own (get_unchecked, from_raw_parts, Box::from_raw). | unsafe | 10 bad, 8 good |
 | [S3](#core-s3-std-optional-ref) | C++26 `std::optional<T&>` is a view of its referent, not an owner: it borrows what it refers to, and what it hands out (`value()`, `*o`) borrows that referent, not the optional. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 2 good |
 | [T1](#core-t1-send-sync) | What moves to another thread is Send, and what threads share by reference is Sync. | borrow, send-sync, static-string, uninit, unsafe | 13 bad, 15 good |
 | [T2](#core-t2-thread-borrows) | A thread borrows only what outlives it. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 4 good |
@@ -72,7 +76,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 
 | Rule | Summary | Checks | Cases |
 |---|---|---|---|
-| [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe, annotation | 9 bad, 14 good |
+| [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe, annotation | 10 bad, 15 good |
 | [A2](#library-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object (or the next store that replaces it). | borrow, send-sync, static-string, uninit, unsafe, annotation | 27 bad, 23 good |
 | [A3](#library-a3-borrowing-type) | A class with a field that refers to memory it does not own (a pointer, reference, view, or a class with such a field) is a borrower: its objects may not outlive what the field refers to, and copying one copies the borrow. | borrow, send-sync, static-string, uninit, unsafe, annotation | 4 bad, 3 good |
 | [A4](#library-a4-interior-mutability) | A class may change through a shared borrow (a const member) only through state that cannot invalidate a borrow anyone holds: atomics, locks, and cells that hand out no references (reloco::cell). | borrow, send-sync, static-string, uninit, unsafe | 17 bad, 14 good |
@@ -89,7 +93,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [B9](#library-b9-member-order) | Within one object, a member that borrows another member must be declared after it (members are destroyed in reverse order, so it is destroyed first), and an object whose member borrows another of its members may not be moved or copied: the copy would still borrow the original's member. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 4 good |
 | [B10](#library-b10-lending-iterators) | An item that refers into the iterator producing it (its buffer, or the inner range it holds) is a borrow of the iterator: the next call to next() mutates the iterator, so the previous item may not be used after it. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 3 good |
 | [B11](#library-b11-ownership) | Every heap object has exactly one owner at a time, and an owner may not be destroyed or replaced while code it owns is running. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good |
-| [B14](#library-b14-structured-bindings) | A structured binding is a part of what it takes apart. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 6 good |
+| [B14](#library-b14-structured-bindings) | A structured binding is a part of what it takes apart. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 7 good |
 | [C1](#library-c1-initialization) | No value is read before it is initialised: locals, members, and objects filled through out-parameters. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 2 good |
 | [C2](#library-c2-bounds) | Every element access in safe code checks its index. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 3 good |
 | [C3](#library-c3-size-arithmetic) | A size, an index or an allocation length computed wrongly (wrapped, truncated) cannot reach memory it does not own: the accesses that use it check their bounds (C2), so the wrong size fails there. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 1 good |
@@ -109,6 +113,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [E4](#library-e4-allocators) | Memory is returned to the allocator that handed it out. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 3 good |
 | [F1](#library-f1-third-party) | A third-party library reloco-tidy does not check (a system header) is brought into the safe model by a facts file, without editing it. | borrow, send-sync, static-string, uninit, unsafe | 18 bad, 17 good |
 | [F2](#library-f2-bounded-calls) | A C function a facts entry declares safe over raw pointers is safe to call where each pointer argument shows what its parameter's form promises: a pointer and count from one bounded object (`&[T; n]`), a NUL-terminated string (`&CStr`), an object the code names (`&T`, `Out<T>`), or null (`Option<&T>`), and a handle the code holds (`Owned<T>`), which the call takes. | borrow, send-sync, static-string, uninit, unsafe | 13 bad, 9 good |
+| [S2](#library-s2-raw-views) |  | unsafe | 4 bad, 2 good |
 | [X1](#library-x1-exemptions) | The one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good |
 | [X2](#library-x2-raw-pointers) | Making a raw pointer is safe; using one is unsafe code. | borrow, send-sync, static-string, uninit, unsafe, annotation | 3 bad, 4 good |
 
@@ -553,7 +558,7 @@ All cases: bad: `element_copy_outlives_its_source`, `reference_into_the_table`, 
 
 ### C10: Raw allocation
 
-Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. They are trivial to misuse (a double free, the wrong form of delete, freeing what the code does not own, leaking on an early return) and nothing can check them, so they belong to owner types, written as unsafe code; safe code allocates through those owners.
+Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. They are trivial to misuse (a double free, the wrong form of delete, freeing what the code does not own, leaking on an early return) and nothing can check them, so they belong to owner types, written as unsafe code; safe code allocates through those owners. So is `alloca`: nothing compares its size with the room that the stack has.
 
 Not code:  a coroutine's frame allocation and release, which the compiler writes around the body, as it writes a Rust async fn's state machine.
 
@@ -584,7 +589,7 @@ void good_through_owner_types() {
 }
 ```
 
-All cases: bad: `naked_new_and_delete`, `array_new_and_delete`, `allocation_functions`, `c_allocator`, `placement_new`, `buffer_usage_region_is_not_unsafe_code`, `safe_code_calls_unsafe_tier`, `unsafe_block_is_still_borrow_checked`, `raw_new_in_coroutine_body`; good: `through_owner_types`, `inside_unsafe_block`, `unsafe_tier_function`, `raw_pointer_handed_back_keeps_nothing`, `coroutine_frame_is_not_code`.
+All cases: bad: `naked_new_and_delete`, `array_new_and_delete`, `allocation_functions`, `c_allocator`, `placement_new`, `buffer_usage_region_is_not_unsafe_code`, `safe_code_calls_unsafe_tier`, `unsafe_block_is_still_borrow_checked`, `raw_new_in_coroutine_body`, `stack_of_any_size`; good: `through_owner_types`, `inside_unsafe_block`, `unsafe_tier_function`, `raw_pointer_handed_back_keeps_nothing`, `coroutine_frame_is_not_code`.
 
 <a id="core-c11-static-string"></a>
 
@@ -945,7 +950,7 @@ All cases: bad: `mutable_cache`, `mutable_container`, `mutable_in_template`; goo
 
 ### C20: Wrong index checks
 
-A check of an index has to be right. Safe code needs no rule for that: `array` and `span` check every index when the program runs. In unsafe code nothing does. An index without any check is what the reason given there vouches for, but one whose own check is wrong is a mistake: a signed index compared with its upper limit and never with 0, or a limit past the end of the array. And everywhere, a product that is computed in 32 bits and then widened may have wrapped before: a check that uses it checks the wrong number.
+A check of an index has to be right. Safe code needs no rule for that: `array` and `span` check every index when the program runs. In unsafe code nothing does. An index without any check is what the reason given there vouches for, but one whose own check is wrong is a mistake: a signed index compared with its upper limit and never with 0, or a limit past the end of the array. And everywhere, a product that is computed in 32 bits and then widened may have wrapped before: a check that uses it checks the wrong number. So does a check of a value that is then read again from memory that others write, a size of an allocation that has wrapped, and a cast to a type that the limit just checked does not fit.
 
 - **Rust:** an index is a `usize`, and `u32` does not become one without `as`; clippy's `indexing_slicing`, rustc's `unconditional_panic` for a constant index, overflow checks of debug builds.
 - **Prevents:** reads and writes in front of an array or behind it, and sizes and offsets that have wrapped.
@@ -974,7 +979,7 @@ int both_checked(int i) {
 void good_both_checked() { sink = both_checked(from_outside); }
 ```
 
-All cases: bad: `half_checked`, `half_checked_early_return`, `half_checked_assertion`, `half_checked_cast`, `wide_mask`, `one_too_many`, `wide_shift`, `wide_limit_of_array`, `wide_limit_of_instantiation`, `starts_at_the_end`, `widened_product`, `widened_index`, `widened_check`, `widened_shorts`, `checked_too_little`, `changed_after_check`; good: `both_checked`, `both_checked_apart`, `checked_as_unsigned`, `never_negative`, `unchecked`, `right_limits`, `changed_since`, `widened_first`, `written_out`, `fits_by_type`, `fits_by_check`, `only_low_bits`, `constants`, `limits_of_instantiations`.
+All cases: bad: `half_checked`, `half_checked_early_return`, `half_checked_assertion`, `half_checked_cast`, `wide_mask`, `one_too_many`, `wide_shift`, `wide_limit_of_array`, `wide_limit_of_instantiation`, `starts_at_the_end`, `widened_product`, `widened_index`, `widened_check`, `widened_shorts`, `checked_too_little`, `changed_after_check`, `allocation_that_may_wrap`, `read_twice`, `cast_after_a_wider_limit`, `sum_in_a_check`, `sum_with_npos`, `as_many_of_another_size`, `sum_that_has_a_name`; good: `both_checked`, `both_checked_apart`, `checked_as_unsigned`, `never_negative`, `unchecked`, `right_limits`, `changed_since`, `widened_first`, `written_out`, `fits_by_type`, `fits_by_check`, `only_low_bits`, `constants`, `limits_of_instantiations`, `allocation_that_fits`, `read_once`, `cast_after_a_limit`, `taken_apart`, `sum_that_fits`, `sum_of_what_functions_return`, `checked_for_wrapping_by_hand`, `as_many_as_there_is_room_for`, `named_sum_checked_by_hand`, `each_side_has_its_condition`.
 
 ## Core rules: Declarations and hints
 
@@ -1212,6 +1217,137 @@ void good_stated_static_given_a_static() {
 
 All cases: bad: `stated_static_given_a_local`, `derived_static_given_a_local`, `derived_through_a_callee`, `raw_address_kept_in_a_static`; good: `stated_static_given_a_static`, `derived_static_given_a_static`, `read_only_given_a_local`.
 
+## Core rules: Surprises
+
+<a id="core-p1-surprises"></a>
+
+### P1: Surprises
+
+Code does what it says. C++ accepts a number of things that read like one thing and do another. None of them breaks memory safety by itself; each is reported where it is very likely a mistake, with what to write instead.
+
+- A move that is none: std::move of something const copies. An optional that was moved still says that it holds a value; a destructor that asks it does its work twice.
+- Dropped at once: a guard without a name, the future of std::async (its destructor waits), what std::remove returns, `v.empty();`. `unique_lock<mutex>(m);` declares a variable m.
+- A conversion nobody asked for: a number that becomes a character, braces that make two elements instead of n, a text passed as a bool, `if (o)` with an optional<bool>, a sum in the type of its start value, a base cut out of a derived object.
+- A reference that is a copy, and a copy that is a reference: `const pair<K, V> &` over a map, `auto` of a bit.
+- A std::thread that is neither joined nor detached ends the program.
+
+Optional:  `reloco-surprise.Strict: true` also reports `map[key]` that is only read, which inserts the key, and an optional ordered against a value, as an empty one is less than all.
+
+- **Rust:** moves are the language's, `Option::take` leaves None, results are `#[must_use]`, clippy's `let_underscore_lock`, no implicit conversions, no slicing, a dropped `JoinHandle` detaches.
+- **Prevents:** locks that lock nothing, resources released twice, silent copies, wrong numbers.
+- **Derived:** from the types and the functions named. Templates are checked as they are written, not for each type.
+- **Checks:** `reloco-surprise`
+- **Spec:** `reloco-tidy/spec/core/P1_surprises.cpp`
+
+Reported (`move_of_const`):
+
+```cpp
+void bad_move_of_const(const std::string &s) {
+  const std::string own = "a";
+  take(std::move(s));   // expect: reloco-surprise
+  take(std::move(own)); // expect: reloco-surprise
+}
+```
+
+Accepted (`move_of_what_can_change`):
+
+```cpp
+void good_move_of_what_can_change(std::string s, const int n) {
+  take(std::move(s));
+  (void)std::move(n); // a copy is all there is
+}
+```
+
+All cases: bad: `move_of_const`, `optional_member_moved_from_and_asked_by_the_destructor`, `guard_without_a_name`, `dropped_results`, `number_that_becomes_a_character`, `braces_with_a_size`, `text_as_bool`, `optional_bool_asked_for_its_value`, `sum_in_the_wrong_type`, `sliced`, `copy_for_each_element_of_a_map`, `auto_of_a_bit`, `thread_nobody_joins`; good: `move_of_what_can_change`, `optional_member_taken`, `guard_with_a_name`, `used_results`, `characters`, `braces_with_elements`, `optional_bool_asked_exactly`, `sum_in_the_right_type`, `passed_by_reference`, `reference_to_each_element_of_a_map`, `bool_of_a_bit`, `thread_joined_or_handed_on`, `only_strict_reports_these`.
+
+<a id="core-p2-numbers"></a>
+
+### P2: Numbers
+
+A number keeps its value. C++ converts between number types without a word, and an unsigned difference below 0 is a very large number. Lengths that were checked and then changed are behind many overflows.
+
+- A value that is cut to a smaller type: the range that the code shows does not fit. With it the position of `find`, the result of `memcmp`, and a character read as an int.
+- A result that is widened, but was worked out in the smaller type: `1 << n` in 32 bits, a division of integers that becomes a double.
+- A number asked for being true: `if (s.find(x))`, `bool same = a.compare(b)`, an error code of -1.
+- A check that passes when it should not: `len > limit - used` with a `used` that nobody has compared, and `v.size() - 1` where v may be empty. A loop up to `i <= v.size()`.
+
+Optional:  `reloco-surprise.Strict: true` reports every unsigned difference in a comparison that may wrap, and every shift widened afterwards. Mostly these are right, as a class or a loop keeps `at <= size`.
+
+- **Rust:** no implicit conversions (`as`, `try_from`), `Option<usize>` from find, overflow checks, `for x in v`.
+- **Prevents:** CWE-190, CWE-191, CWE-193, CWE-197 and the overflows that follow.
+- **Derived:** from the ranges that the types, conditions, masks and constants around the expression show.
+- **Checks:** `reloco-surprise`
+- **Spec:** `reloco-tidy/spec/core/P2_numbers.cpp`
+
+Reported (`cut_to_a_smaller_type`):
+
+```cpp
+void bad_cut_to_a_smaller_type(std::size_t n, std::uint8_t length) {
+  lots(n);                         // expect: reloco-surprise
+  std::uint8_t body = length - 8;  // expect: reloco-surprise
+  use(body);
+}
+```
+
+Accepted (`shown_to_fit`):
+
+```cpp
+void good_shown_to_fit(std::size_t n, std::uint8_t length) {
+  if (n < 1000)
+    lots(n);
+  if (length < 8)
+    return;
+  std::uint8_t body = length - 8;
+  std::uint8_t low = n & 0xFF;
+  use(body + low);
+  lots(static_cast<int>(n));
+}
+```
+
+All cases: bad: `cut_to_a_smaller_type`, `comparison_cut_to_a_char`, `comparison_kept_as_a_bool`, `error_as_true`, `position_as_a_question`, `end_of_input_as_a_character`, `widened_after_the_shift`, `whole_division`, `limit_less_something_unchecked`, `size_less_one`, `loop_past_the_end`; good: `shown_to_fit`, `comparison_with_zero`, `question_with_any_number`, `position_compared`, `widened_before_the_shift`, `division`, `differences`, `loop_with_a_step_at_the_end`.
+
+<a id="core-p3-habits"></a>
+
+### P3: Habits
+
+Known traps of the library and the language. Each of them compiles, and mostly works in a test.
+
+- Threads: `lock()` without a guard, a wait on a condition variable that is not repeated, `a = a + 1` on an atomic.
+- Asked too late: a pointer or optional that is used, and only then compared with null.
+- Calls: `isalpha` of a char, which may be negative; a sort by `<=`; `string('*', 50)`; `release()` that drops the object; `sizeof` a container; a stream that prints a std::uint8_t as a character; std::move of a forwarding reference.
+- Declarations: an exception caught by value, an override with another default argument, a signed field of one bit, `auto x = {1, 2}`.
+
+Optional:  `reloco-surprise.Strict: true` also reports `a.store(a.load() + 1)`, where the two steps are written out. exceptions
+
+- **Rust:** `Mutex<T>` hands out a guard, `wait_while`, `fetch_add`, `Option` has to be opened, `u8::is_ascii_*`, `sort_by` takes an Ordering and never reads outside the slice, `#[must_use]`.
+- **Prevents:** CWE-667, CWE-362, CWE-476, CWE-401, reads outside of tables and ranges.
+- **Derived:** from the functions and types named, and the statements before the one reported.
+- **Checks:** `reloco-surprise`
+- **Spec:** `reloco-tidy/spec/core/P3_habits.cpp`
+
+Reported (`lock_without_a_guard`):
+
+```cpp
+void bad_lock_without_a_guard(std::mutex &m, bool early) {
+  m.lock(); // expect: reloco-surprise
+  if (early)
+    return;
+  m.unlock();
+}
+```
+
+Accepted (`wait_until_it_is_so`):
+
+```cpp
+void good_wait_until_it_is_so(std::condition_variable &c, std::unique_lock<std::mutex> &lock, const bool &ready) {
+  while (!ready)
+    c.wait(lock);
+  c.wait(lock, [&] { return ready; });
+}
+```
+
+All cases: bad: `lock_without_a_guard`, `one_wait`, `two_steps_on_an_atomic`, `asked_too_late`, `character_functions`, `order_that_is_none`, `swapped`, `given_up`, `size_of_the_wrong_thing`, `number_printed_as_a_character`, `moved_from_the_caller`, `caught_by_value`, `other_default`, `signed_bit`, `braces_with_auto`; good: `wait_until_it_is_so`, `one_step_on_an_atomic`, `asked_first`, `character_functions`, `order`, `right_calls`, `forwarded`, `caught_by_reference`, `same_default`, `unsigned_bit`.
+
 ## Core rules: Standard library
 
 <a id="core-s1-std-model"></a>
@@ -1266,8 +1402,12 @@ The standard library's unchecked operations are unsafe functions, stated in relo
 
 - Element access without a bound or emptiness check: operator[] (except a map's, which inserts), front(), back(), top(), pop_front(), pop_back() and pop() of sequences, strings, views and adaptors.
 - Dereferencing what may be null or empty: operator* and operator-> of unique_ptr, shared_ptr, optional and expected, and operator[] of unique_ptr<T[]> and shared_ptr<T[]>.
-- Members that trust a raw pointer: a constructor or member of an owner or view with a raw object-pointer parameter (string_view(p, n), string(p), span(p, n), unique_ptr(p), reset(p), shared_ptr's aliasing constructor, ...), unless the argument is a string literal or null. span's iterator-pair constructors too.
+- Members that trust a raw pointer: a constructor or member of an owner or view with a raw object-pointer parameter (string_view(p, n), string(p), span(p, n), unique_ptr(p), reset(p), shared_ptr's aliasing constructor, ...), unless the argument is a string literal or null, with a length that is known to fit if one goes with it (string_view("abc", 9) reads past the end). span's iterator-pair constructors too.
 - Iterators: dereferencing, stepping and subtracting a standard iterator, and container members that take one (erase(pos), insert(pos, ...)). Range-for and the algorithms walk them for the code, and stay safe. An output iterator (an inserter, ostream_iterator) is not: its `*` gives itself and its `++` does nothing.
+- Algorithms that trust an iterator to have enough elements behind it: the target of copy, transform, merge, the second range of a three-iterator equal, the count of copy_n and fill_n. A target that grows (back_inserter) is safe. So is no algorithm whose range begins in one container and ends in another.
+- A null pointer as the text of a std::string.
+
+The same holds for reloco's own views: spec/library/S2_raw_views.cpp.
 
 Checked alternatives stay safe: at(), value(), find(), get(), comparisons, size(), empty(), range-for.
 
@@ -1296,7 +1436,7 @@ void good_checked_element_access(std::vector<int> &v, std::map<int, int> &m, con
 }
 ```
 
-All cases: bad: `unchecked_element_access`, `members_taking_an_iterator`, `nullable_dereference`, `constructors_that_trust_a_pointer`, `iterator_steps`, `input_stream_iterator_dereference`; good: `checked_element_access`, `checked_nullable_access`, `literals_and_containers_make_views`, `output_iterator_steps`, `range_for_and_algorithms`.
+All cases: bad: `unchecked_element_access`, `members_taking_an_iterator`, `nullable_dereference`, `constructors_that_trust_a_pointer`, `iterator_steps`, `input_stream_iterator_dereference`, `literal_with_a_length_past_its_end`, `algorithms_that_trust_the_room`, `range_of_two_containers`, `string_of_null`; good: `checked_element_access`, `checked_nullable_access`, `literals_and_containers_make_views`, `output_iterator_steps`, `range_for_and_algorithms`, `literal_with_a_length_that_fits`, `algorithms_that_know_the_room`, `range_of_one_container`.
 
 <a id="core-s3-std-optional-ref"></a>
 
@@ -1544,7 +1684,7 @@ void good_accessor_with_hint() {
 }
 ```
 
-All cases: bad: `accessor_without_hint`, `second_parameter_returned`, `hint_on_wrong_parameter`, `carrier_factory_without_hint`, `c_str_of_temporary`, `override_returns_what_its_trait_does_not_mark`, `view_result_into_its_own_buffer`, `override_projection_returns_part_of_its_argument`, `stored_through_an_accessor_without_hint`; good: `accessor_with_hint`, `both_parameters_hinted`, `returns_a_copy`, `carrier_factory_with_hint`, `c_str_of_local`, `trait_result_borrows_only_the_object`, `view_hands_on_its_reference_member`, `result_filled_through_an_out_parameter`, `view_copied_out_of_a_temporary_optional`, `override_projection_compares_its_argument`, `stored_through_an_accessor_of_the_result`, `promise_makes_the_handle_of_its_frame`, `recursion_reached_through_many_calls`, `rule_given_as_a_function_pointer`.
+All cases: bad: `accessor_without_hint`, `second_parameter_returned`, `hint_on_wrong_parameter`, `carrier_factory_without_hint`, `c_str_of_temporary`, `override_returns_what_its_trait_does_not_mark`, `view_result_into_its_own_buffer`, `override_projection_returns_part_of_its_argument`, `stored_through_an_accessor_without_hint`, `view_of_a_view_of_its_own_buffer`; good: `accessor_with_hint`, `both_parameters_hinted`, `returns_a_copy`, `carrier_factory_with_hint`, `c_str_of_local`, `trait_result_borrows_only_the_object`, `view_hands_on_its_reference_member`, `result_filled_through_an_out_parameter`, `view_copied_out_of_a_temporary_optional`, `override_projection_compares_its_argument`, `stored_through_an_accessor_of_the_result`, `promise_makes_the_handle_of_its_frame`, `recursion_reached_through_many_calls`, `rule_given_as_a_function_pointer`, `view_of_a_view_it_borrows`.
 
 <a id="library-a2-stored-borrow"></a>
 
@@ -2301,7 +2441,7 @@ void good_owner_changes_after_last_use() {
 }
 ```
 
-All cases: bad: `aggregate_parts_outlive_owner`, `tuple_parts_outlive_owner`, `owner_changes_under_part`, `part_returned`, `part_used_after_move`, `element_of_part_kept_while_it_grows`; good: `owner_changes_after_last_use`, `tuple_parts_are_apart`, `aggregate_parts_are_apart`, `array_parts_are_apart`, `loop_over_pairs`, `returned_part_of_parameter`.
+All cases: bad: `aggregate_parts_outlive_owner`, `tuple_parts_outlive_owner`, `owner_changes_under_part`, `part_returned`, `part_used_after_move`, `element_of_part_kept_while_it_grows`, `views_of_the_same_part`, `views_of_either_part`, `view_set_to_the_other_part`; good: `owner_changes_after_last_use`, `tuple_parts_are_apart`, `aggregate_parts_are_apart`, `array_parts_are_apart`, `loop_over_pairs`, `returned_part_of_parameter`, `views_of_two_parts`.
 
 ## Library rules: Memory and type safety
 
@@ -3172,6 +3312,35 @@ void good_bytes_of_one_vector() {
 ```
 
 All cases: bad: `count_of_another_vector`, `count_not_from_the_object`, `fill_more_than_the_object`, `elements_counted_as_bytes`, `unterminated_buffer`, `pointer_from_elsewhere`, `null_for_a_reference`, `handle_used_untested`, `handle_used_after_close`, `handle_closed_twice`, `handle_reassigned`, `lent_handle_used_untested`, `lent_handle_released`; good: `bytes_of_one_vector`, `bytes_of_a_subspan`, `bytes_of_a_c_array`, `fill_an_object_by_its_size`, `literal_and_c_str`, `address_of_a_local`, `out_initializes`, `handle_tested_used_closed`, `lent_handle_tested_and_used`.
+
+<a id="library-s2-raw-views"></a>
+
+### S2: Raw views
+
+- **Checks:** `reloco-unsafe`
+- **Spec:** `reloco-tidy/spec/library/S2_raw_views.cpp`
+
+Reported (`span_of_a_pointer_and_a_length`):
+
+```cpp
+std::size_t bad_span_of_a_pointer_and_a_length(const int *p, std::size_t n) {
+  const reloco::span<const int> s(p, n); // expect: reloco-unsafe
+  return s.size();
+}
+```
+
+Accepted (`literals_and_containers`):
+
+```cpp
+std::size_t good_literals_and_containers(const reloco::array<char, 8> &a) {
+  const reloco::string_view literal("text");
+  const reloco::string_view all(a.as_span());
+  const reloco::span<const char> some = a.as_span().first(3);
+  return literal.size() + all.size() + some.size() + length_of("literal");
+}
+```
+
+All cases: bad: `span_of_a_pointer_and_a_length`, `text_of_a_pointer`, `argument_that_becomes_a_text`, `length_of_another_container`; good: `literals_and_containers`, `claim_that_is_stated`.
 
 ## Library rules: Exemptions
 

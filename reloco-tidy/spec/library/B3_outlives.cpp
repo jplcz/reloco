@@ -17,6 +17,7 @@
 #include <reloco/optional.hpp>
 #include <reloco/span.hpp>
 #include <reloco/stack_allocator.hpp>
+#include <reloco/string_view.hpp>
 #include <reloco/unique_ptr.hpp>
 #include <reloco/vector.hpp>
 
@@ -53,7 +54,7 @@ void bad_pointer_to_inner_scope() {
 void bad_view_of_temporary() {
   reloco::span<const char> sp;
   {
-    sp = reloco::span<const char>(std::string(40, 'x').data(), 40); // expect: reloco-borrow @dies
+    RULES_UNSAFE("a string of 40 characters") { sp = reloco::span<const char>(std::string(40, 'x').data(), 40); } // expect: reloco-borrow @dies
   }
   sink(sp[0]); // expect: reloco-borrow @dies
 }
