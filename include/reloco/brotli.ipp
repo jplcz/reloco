@@ -231,7 +231,7 @@ private:
       if ((size > 1 && skip >> (8 * (size - 1)) == 0) || !in_.align()) {
         return bad();
       }
-      return size != 0 && in_.bytes(skip + 1).empty() ? result<void>(bad()) : result<void>();
+      return size != 0 && in_.bytes(std::size_t{skip} + 1).empty() ? result<void>(bad()) : result<void>();
     }
     const std::uint32_t size = in_.take(4 * nibbles);
     if (nibbles > 4 && size >> (4 * (nibbles - 1)) == 0) {
@@ -282,7 +282,7 @@ private:
       parts_[part].types = types;
       parts_[part].left = 0xFFFFFFFFU;
       if (types > 1) {
-        RELOCO_ASSIGN_OR_RETURN(parts_[part].type_code, read_code(types + 2));
+        RELOCO_ASSIGN_OR_RETURN(parts_[part].type_code, read_code(std::size_t{types} + 2));
         RELOCO_ASSIGN_OR_RETURN(parts_[part].length_code, read_code(block_lengths.size()));
         parts_[part].left = read_length(parts_[part].length_code);
       }
@@ -327,7 +327,7 @@ private:
     }
     const std::uint32_t runs = in_.take(1) != 0 ? in_.take(4) + 1 : 0;
     const std::size_t before = used_;
-    const auto code = read_code(codes + runs);
+    const auto code = read_code(std::size_t{codes} + runs);
     if (!code) {
       return reloco::unexpected(code.error());
     }
@@ -530,7 +530,7 @@ private:
       const std::uint32_t count = c[length];
       if (value < first + count) {
         in_.skip(length);
-        return c[index + value - first];
+        return c[std::size_t{index} + value - first];
       }
       index += count;
       first = (first + count) << 1U;

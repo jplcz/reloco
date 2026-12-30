@@ -233,7 +233,7 @@ TEST(RadixMapTest, ReadersNeverSeeFreedValues) {
       });
       threads.spawn([&, t]() noexcept {
         const auto handle = collector.try_register();
-        std::mt19937 random(t + 10U);
+        std::mt19937 random(std::mt19937::result_type{t} + 10U);
         while (handle && writers.load() != 0) {
           const auto guard = handle->pin();
           const std::size_t key = random() % keys;

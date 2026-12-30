@@ -406,7 +406,7 @@ public:
 
     // Shorten the codes that are too long, at the cost of others.
     std::uint32_t space = 0;
-    for (std::size_t l = longest + 1U; l < of_length.size(); ++l) {
+    for (std::size_t l = std::size_t{longest} + 1U; l < of_length.size(); ++l) {
       of_length[longest] = static_cast<std::uint16_t>(of_length[longest] + of_length[l]);
     }
     for (unsigned l = 1; l <= longest; ++l) {
@@ -414,7 +414,7 @@ public:
     }
     for (; space > 1U << longest; --space) {
       --of_length[longest];
-      unsigned l = longest - 1U;
+      std::size_t l = longest - 1U;
       while (of_length[l] == 0) {
         --l;
       }

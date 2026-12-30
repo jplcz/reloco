@@ -55,8 +55,10 @@ reloco::result<tracked> make_counting() noexcept {
 TEST(TlsSlotTest, AllZeroBytesIsTheEmptyState) {
   reloco::tls_slot<tracked> slot{};
   const reloco::span<const decltype(slot)> whole(&slot, 1);
-  const auto bytes = whole.as_bytes();
-  EXPECT_TRUE(std::all_of(bytes.begin(), bytes.end(), [](std::byte b) { return b == std::byte{0}; }));
+  RELOCO_UNSAFE("the memory of the whole object is looked at, with its padding, which is zero in static memory too") {
+    const auto bytes = whole.as_bytes();
+    EXPECT_TRUE(std::all_of(bytes.begin(), bytes.end(), [](std::byte b) { return b == std::byte{0}; }));
+  }
   EXPECT_FALSE(slot.is_ready());
   EXPECT_FALSE(slot.with_ready([](const tracked &t) { return t.value; }).has_value());
 }

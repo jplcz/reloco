@@ -283,9 +283,9 @@ private:
       return in.tree(m.low[position].as_span(), 3);
     }
     if (in.bit(m.choice[1]) == 0) {
-      return 8 + in.tree(m.middle[position].as_span(), 3);
+      return std::size_t{8} + in.tree(m.middle[position].as_span(), 3);
     }
-    return 16 + in.tree(m.high.as_span(), 8);
+    return std::size_t{16} + in.tree(m.high.as_span(), 8);
   }
   [[nodiscard]] std::uint32_t read_distance(range_decoder &in, std::size_t length) noexcept {
     const unsigned slot = in.tree(work_.slots_[length < 6 ? length - 2 : 3].as_span(), 6);

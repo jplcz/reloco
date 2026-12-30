@@ -90,7 +90,7 @@ struct RELOCO_POINTER merkle_shape {
   }
   /** @brief The memory for a reader that keeps @p kept blocks of the tree, 1 at least. */
   [[nodiscard]] constexpr std::size_t reader_memory(std::size_t kept) const noexcept {
-    return block_size + kept * (block_size + 16);
+    return block_size + kept * (std::size_t{block_size} + 16);
   }
 
   /** @brief Hashes in a block: each takes a power of two of bytes. */
@@ -236,7 +236,7 @@ private:
       return;
     }
     const std::size_t i = static_cast<std::size_t>(count_[level] % shape_.template in_block<Hash>());
-    const span<std::byte> to = block(level + 1U);
+    const span<std::byte> to = block(std::size_t{level} + 1U);
     if (i == 0) {
       to.fill(std::byte{0});
     }
@@ -246,9 +246,9 @@ private:
   /** @brief Writes the block of @p level that has hashes, and adds its hash to the next level. */
   void write_block(unsigned level) noexcept {
     const std::uint64_t i = (count_[level] - 1) / shape_.template in_block<Hash>();
-    status_ = tree_->write(shape_.template place<Hash>(level) + i * shape_.block_size, block(level + 1U));
+    status_ = tree_->write(shape_.template place<Hash>(level) + i * shape_.block_size, block(std::size_t{level} + 1U));
     if (status_) {
-      const auto hash = detail::merkle_hash<Hash>(hash_, shape_, block(level + 1U));
+      const auto hash = detail::merkle_hash<Hash>(hash_, shape_, block(std::size_t{level} + 1U));
       put_hash(level + 1U, hash);
     }
   }

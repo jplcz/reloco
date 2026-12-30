@@ -563,7 +563,7 @@ private:
     committed_sum_ = generation_;
     bool found = false;
     for (std::uint32_t i = 0; i < shape_.log_pages; ++i) {
-      if (auto r = device_.read(offset(log_at + i), scratch_); !r) {
+      if (auto r = device_.read(offset(std::uint64_t{log_at} + i), scratch_); !r) {
         return r;
       }
       const page p(scratch_);

@@ -115,7 +115,7 @@ TEST(Heatshrink, RoundTrips) {
     }
     const bytes packed = pack(data, f);
     EXPECT_LE(packed.size(), reloco::heatshrink_bound(data.size()));
-    EXPECT_EQ(unpack(packed, f, 1 + random(40), 1 + random(40)).value(), data);
+    EXPECT_EQ(unpack(packed, f, std::size_t{1} + random(40), std::size_t{1} + random(40)).value(), data);
   }
 }
 TEST(Heatshrink, WhatIsWrong) {

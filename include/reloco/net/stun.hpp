@@ -200,7 +200,7 @@ private:
       if (type == attribute::message_integrity && a != attribute::fingerprint) {
         break;
       }
-      at += 4 + (detail::load(bytes_, at + 2, 2) + 3) / 4 * 4;
+      at += std::size_t{4} + (detail::load(bytes_, at + 2, 2) + 3) / 4 * 4;
     }
     return nullopt;
   }

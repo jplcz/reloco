@@ -423,7 +423,7 @@ RELOCO_API result<std::size_t> zstd_decoder::read_weights(span<const std::byte> 
     const detail::zstd::fse_entry e = weight_codes_.entries[now];
     weights_[count] = e.symbol;
     ++count;
-    now = e.base + bits->read(e.bits);
+    now = std::size_t{e.base} + bits->read(e.bits);
     if (bits->missing()) { // the other state has one more
       weights_[count] = weight_codes_.entries[after].symbol;
       return count + 1U;
@@ -706,9 +706,9 @@ RELOCO_API result<void> zstd_decoder::run_sequences(span<const std::byte> in, st
     const length_code l = literal_length_of(ll.symbol);
     const std::size_t literals = std::size_t{l.base} + bits->read(l.bits);
     if (i + 1U != count) {
-      literal_state = ll.base + bits->read(ll.bits);
-      match_state = ml.base + bits->read(ml.bits);
-      offset_state = of.base + bits->read(of.bits);
+      literal_state = std::size_t{ll.base} + bits->read(ll.bits);
+      match_state = std::size_t{ml.base} + bits->read(ml.bits);
+      offset_state = std::size_t{of.base} + bits->read(of.bits);
     }
     if (bits->missing()) {
       return damaged();

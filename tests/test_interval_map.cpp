@@ -161,7 +161,7 @@ template <typename Key> void compare_with_a_table() {
       const auto key = static_cast<std::uint8_t>(low + static_cast<int>(i));
       bool is_free = key % alignment == 0;
       for (std::uint32_t k = 0; k < count; ++k) {
-        is_free = is_free && table[i + k] == 0;
+        is_free = is_free && table[std::size_t{i} + k] == 0;
       }
       expected = is_free ? static_cast<int>(i) : -1;
     }

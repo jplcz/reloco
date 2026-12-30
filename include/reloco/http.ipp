@@ -612,8 +612,8 @@ RELOCO_API chunk_header::chunk_header(std::uint64_t size) noexcept {
     text_[i] = static_cast<char>(digit < 10 ? '0' + static_cast<int>(digit) : 'a' + static_cast<int>(digit) - 10);
   }
   text_[digits] = '\r';
-  text_[digits + 1U] = '\n';
-  size_ = digits + 2U;
+  text_[std::size_t{digits} + 1U] = '\n';
+  size_ = std::size_t{digits} + 2U;
 }
 
 } // namespace http
