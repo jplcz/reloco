@@ -165,6 +165,7 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "io/uring_files.hpp"
 #include "io/uring_platform.hpp"
 #include "io/uring_stream.hpp"
+#include "jpeg.hpp"
 #include "json.hpp"
 #include "json_pointer.hpp"
 #include "json_stream.hpp"

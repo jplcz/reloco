@@ -181,6 +181,7 @@
 #include <reloco/isotp.hpp>
 #include <reloco/iterator.hpp>
 #include <reloco/j1939.hpp>
+#include <reloco/jpeg.hpp>
 #include <reloco/json.hpp>
 #include <reloco/json_serialize.hpp>
 #include <reloco/json_stream.hpp>

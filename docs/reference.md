@@ -229,6 +229,7 @@ where, not a tutorial.
 | `galois.hpp` | `gf256<Poly, Generator, Mode>`, `gf_mode` | Arithmetic in GF(2^8), with tables or without |
 | `reed_solomon.hpp` | `reed_solomon<Parity, Field, FirstRoot>` | Corrects damaged bytes, twice as many if it is known where they are |
 | `png.hpp` | `png_reader`, `write_png`, `picture` | Reads every kind of PNG and writes them, in the caller's memory |
+| `jpeg.hpp` | `jpeg_reader`, `write_jpeg` | Reads baseline and progressive JPEG and writes baseline, in the caller's memory |
 | `qoi.hpp` | `read_qoi`, `write_qoi` | The same for QOI files: larger, and many times faster |
 | `pixel_convert.hpp` | `convert_picture`, `conversion`, `blend` | Pictures from one of 18 pixel formats to another, with dithering |
 | `indexed_picture.hpp` | `index_picture`, `make_palette`, `gray_palette`, `indexed_picture` | Pictures with a palette, in 1, 2, 4 or 8 bits |
@@ -5053,6 +5054,32 @@ auto size = reloco::write_png(screen, out, scratch, pack, reloco::deflate_level:
 - `write_png` needs `png_scratch(picture)` bytes besides the output, about as much as the pixels.
 - `read_indexed` leaves a picture with a palette, or with few grays, as it is: 1 to 8 bits for a pixel.
 - QOI needs only a `qoi_workspace` of 256 bytes, and is several times faster.
+
+## `jpeg.hpp`
+
+`include/reloco/jpeg.hpp`
+
+Photos, in and out, in the formats of `picture.hpp`:
+
+```cpp
+static reloco::jpeg_read_workspace work;                                       // 8 KiB
+auto photo = reloco::jpeg_reader::open(file);
+if (photo && photo->room(reloco::picture_format::rgb565) <= memory.size()) {
+  auto p = photo->read(reloco::picture_format::rgb565, memory, work);          // result<picture>
+}
+
+static reloco::jpeg_write_workspace pack;                                      // 1.5 KiB
+auto size = reloco::write_jpeg(frame, out, pack, {80, reloco::jpeg_colors::quarter});
+```
+
+- Baseline and progressive files, gray, YCbCr, RGB and CMYK, with any subsampling. Not: arithmetic coding, 12 bits, and
+  files without loss.
+- Compare `room` with what you have before you get memory: a tiny file may declare a picture of any size. A progressive
+  file needs two more bytes for each value of the whole picture, a baseline one only 8 or 16 rows.
+- `orientation()` says how to turn a photo; `read` leaves that to you.
+- Colours that several pixels share are given to all of them as they are. Other programs smooth them, which shows at
+  hard edges between strong colours.
+- `write_jpeg` begins from the top: if the output is too small, that is `capacity_exceeded`, and a lower quality helps.
 
 ## `pixel_convert.hpp` / `indexed_picture.hpp` / `yuv.hpp` / `color_math.hpp`
 
