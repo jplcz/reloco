@@ -15,6 +15,7 @@
 #include <reloco/as_ref.hpp>
 #include <reloco/atomic_context.hpp>
 #include <reloco/atomic_ops.hpp>
+#include <reloco/audio.hpp>
 #include <reloco/backoff.hpp>
 #include <reloco/barrier.hpp>
 #include <reloco/base64.hpp>
@@ -316,6 +317,7 @@
 #include <reloco/wait_group.hpp>
 #include <reloco/waker.hpp>
 #include <reloco/watch.hpp>
+#include <reloco/wav.hpp>
 #include <reloco/windows/error.hpp>
 #include <reloco/windows/serial_port.hpp>
 #include <reloco/windows/socket.hpp>
@@ -377,6 +379,7 @@
 #include <reloco/error_errno.hpp>
 #include <reloco/fallible_singleton.hpp>
 #include <reloco/flag_set.hpp>
+#include <reloco/flac.hpp>
 #include <reloco/fmt.hpp>
 #include <reloco/from.hpp>
 #include <reloco/from_str.hpp>

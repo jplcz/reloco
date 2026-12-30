@@ -21,6 +21,7 @@
 - `mail.hpp`, `smtp.hpp` and `io/smtp.hpp`: write mail with attachments, and send it through a mail server, with STARTTLS and login.
 - `bpf.hpp`: checks and runs small programs that nobody has to trust (BPF, as clang compiles it), such as packet filters.
 - `jpeg.hpp`: reads baseline and progressive JPEG and writes baseline, in the caller's memory.
+- `audio.hpp`, `wav.hpp` and `flac.hpp`: sample formats, mixing and other sample rates; WAV files, IMA ADPCM and reading FLAC. In integers.
 - `png.hpp` and `qoi.hpp`: read and write pictures, in the caller's memory.
 - `zstd_compress.hpp`: compresses with Zstandard, in the caller's memory, for small machines too.
 - `pixel_convert.hpp`, `indexed_picture.hpp`, `yuv.hpp` and `color_math.hpp`: 18 pixel formats, palettes, dithering, pictures of cameras and videos, and colour maths.

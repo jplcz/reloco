@@ -231,6 +231,9 @@ where, not a tutorial.
 | `reed_solomon.hpp` | `reed_solomon<Parity, Field, FirstRoot>` | Corrects damaged bytes, twice as many if it is known where they are |
 | `png.hpp` | `png_reader`, `write_png`, `picture` | Reads every kind of PNG and writes them, in the caller's memory |
 | `jpeg.hpp` | `jpeg_reader`, `write_jpeg` | Reads baseline and progressive JPEG and writes baseline, in the caller's memory |
+| `audio.hpp` | `load_samples`, `store_samples`, `mix_into`, `finish_mix`, `resampler`, `make_resample_filter` | Sound: sample formats, mixing, other sample rates, in integers |
+| `wav.hpp` | `read_wav_info`, `write_wav_header`, `ima_adpcm_state` | WAV files, and IMA ADPCM: four bits for a sample |
+| `flac.hpp` | `read_flac_info`, `flac_info::read_block`, `find_flac_block` | Reads FLAC, in the caller's memory |
 | `qoi.hpp` | `read_qoi`, `write_qoi` | The same for QOI files: larger, and many times faster |
 | `pixel_convert.hpp` | `convert_picture`, `conversion`, `blend` | Pictures from one of 18 pixel formats to another, with dithering |
 | `indexed_picture.hpp` | `index_picture`, `make_palette`, `gray_palette`, `indexed_picture` | Pictures with a palette, in 1, 2, 4 or 8 bits |
@@ -5113,6 +5116,40 @@ auto size = reloco::write_jpeg(frame, out, pack, {80, reloco::jpeg_colors::quart
 - Colours that several pixels share are given to all of them as they are. Other programs smooth them, which shows at
   hard edges between strong colours.
 - `write_jpeg` begins from the top: if the output is too small, that is `capacity_exceeded`, and a lower quality helps.
+
+## `audio.hpp` / `wav.hpp` / `flac.hpp`
+
+`include/reloco/audio.hpp`, `include/reloco/wav.hpp`, `include/reloco/flac.hpp`
+
+Sound from files to a device, without floating point and without allocating:
+
+```cpp
+// A file.
+auto info = reloco::read_flac_info(file);
+if (!info || info->room() > memory.size()) { return; }                 // memory: span<std::int32_t>
+auto block = info->read_block(file.subspan(info->data_at), memory);    // result<flac_block>
+auto n = block->copy_to(samples);                                      // 16 bits: left, right, left, right
+
+// To the rate of the device.
+static constexpr auto filter = reloco::make_resample_filter(44100, 48000);
+static reloco::resampler<2> convert(filter);                           // two channels
+auto [used, made] = convert.run(samples, voice);                       // in frames
+
+// Mixed with others.
+array<std::int32_t, 960> sum{};
+reloco::mix_into(sum, voice, 2, {reloco::unity_gain, 0});              // fades out
+reloco::mix_mono_into(sum, effect, reloco::unity_gain, reloco::unity_gain / 2);
+reloco::finish_mix(sum, out);                                          // what is too loud is clipped
+```
+
+- `load_samples` and `store_samples` know unsigned 8 bits, 16, 24 and 32 bits, floating point (its bits only: no
+  register is used for it), A-law and mu-law.
+- `make_resample_filter<Taps, Phases>` can run in the compiler. With 32 taps, tones up to 0.7 of what the lower rate
+  can have stay as they are, with an error 80 dB below them, and what it cannot have is 70 dB lower. More taps reach further.
+- WAV files: `wav_info::load` reads all these formats, and IMA ADPCM. To write one: `write_wav_header`, then the
+  samples from `store_samples` or blocks from `write_ima_adpcm_block`.
+- FLAC files with up to 8 channels and 4 to 32 bits. `out_of_bounds` means that more of the file is needed;
+  `find_flac_block` finds the next block after damage, or the way in anywhere in a file.
 
 ## `pixel_convert.hpp` / `indexed_picture.hpp` / `yuv.hpp` / `color_math.hpp`
 

@@ -72,6 +72,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_archives` | `tar.hpp`, `cpio.hpp`, `zip.hpp` | Reading ends and stays in the archive; what is written is read back the same |
 | `fuzz_bpf` | `bpf.hpp` | Any program is refused or ends, writes only what it may, and gives the same twice |
 | `fuzz_jpeg` | `jpeg.hpp` | A file gives a picture of the size that it declares, or an error, whatever is in the workspace; what is written is read back |
+| `fuzz_audio` | `audio.hpp`, `wav.hpp`, `flac.hpp` | A file gives sound or an error; formats and ADPCM come back as they were; the size of the parts makes no difference to a resampler |
 | `fuzz_pictures` | `png.hpp`, `qoi.hpp`, `pixel_convert.hpp`, `indexed_picture.hpp`, `yuv.hpp` | A file gives a picture of the size that it declares, or an error; all formats agree; what is written is read back; a palette search with memory finds the same as one without |
 | `fuzz_smtp` | `mail.hpp`, `smtp.hpp` | Whatever a server says, each command is one line; a message arrives as it was; no text adds a line to a message |
 | `fuzz_stun` | `net/stun.hpp` | What is parsed can be read without leaving it; what is written is read back, and only its own password signs it |

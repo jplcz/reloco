@@ -139,6 +139,9 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 // duplicated inline into every consumer TU. error_std.hpp is deliberately
 // NOT included here -- see this file's doc comment.
 #include "arena_allocator.hpp"
+#include "audio.hpp"
+#include "flac.hpp"
+#include "wav.hpp"
 #include "base64.hpp"
 #include "bpf.hpp"
 #include "brotli.hpp"

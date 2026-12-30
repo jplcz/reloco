@@ -444,6 +444,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
 
     add_executable(jplcz_reloco_tests
         tests/test_atomic_ops.cpp
+        tests/test_audio.cpp
         tests/test_array.cpp
         tests/test_span.cpp
         tests/test_span_slice_ops.cpp
@@ -554,6 +555,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_as_ref.cpp
         tests/test_hash.cpp
         tests/test_flag_set.cpp
+        tests/test_flac.cpp
         tests/test_from_str.cpp
         tests/test_error_context.cpp
         tests/test_range.cpp
