@@ -234,7 +234,7 @@ cost_of(span<const std::uint32_t> count, span<const std::int16_t> normal, unsign
       return nullopt;
     }
     sum += std::uint64_t{count[s]} *
-           (log * 256U - (normal[s] < 0 ? 0U : log2_of_256(static_cast<std::uint32_t>(normal[s]))));
+           (std::uint64_t{log} * 256U - (normal[s] < 0 ? 0U : log2_of_256(static_cast<std::uint32_t>(normal[s]))));
   }
   return sum;
 }

@@ -39,7 +39,7 @@ struct deflate_symbol {
     return {257U + v, 0, 0};
   }
   const unsigned extra = deflate_log2(v) - 2U; // four symbols for each power of two
-  return {257U + 4U * extra + (v >> extra), extra, v & ((1U << extra) - 1U)};
+  return {257U + std::size_t{4} * extra + (v >> extra), extra, v & ((1U << extra) - 1U)};
 }
 [[nodiscard]] constexpr deflate_symbol deflate_distance(std::size_t distance) noexcept {
   const auto v = static_cast<unsigned>(distance - 1U);
@@ -47,7 +47,7 @@ struct deflate_symbol {
     return {deflate_distances + v, 0, 0};
   }
   const unsigned extra = deflate_log2(v) - 1U; // two for each
-  return {deflate_distances + 2U * extra + (v >> extra), extra, v & ((1U << extra) - 1U)};
+  return {deflate_distances + std::size_t{2} * extra + (v >> extra), extra, v & ((1U << extra) - 1U)};
 }
 
 /** @brief The output, bit by bit. What does not fit is dropped, and noted. */

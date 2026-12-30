@@ -596,7 +596,7 @@ struct reader {
     const std::uint32_t rows = 8U * f.v;
     const std::size_t size = f.width * bytes_per_pixel(to);
     for (std::uint32_t y = 0; y < rows && group * rows + y < f.height; ++y) {
-      put_row(t, f, all, y, to, out.subspan(size * (group * rows + y), size));
+      put_row(t, f, all, y, to, out.subspan(size * (std::size_t{group} * rows + y), size));
     }
   }
 

@@ -257,7 +257,9 @@ public:
   void clear() noexcept { memory_.fill(std::byte{0xFF}); }
   [[nodiscard]] std::uint32_t size() const noexcept { return size_; }
 
-  [[nodiscard]] std::uint32_t page_at(std::uint32_t place) const noexcept { return load(size_ + 2 * place); }
+  [[nodiscard]] std::uint32_t page_at(std::uint32_t place) const noexcept {
+    return load(size_ + std::size_t{2} * place);
+  }
   /** @brief Its newest place, or none. */
   [[nodiscard]] std::uint32_t find(std::uint32_t page) const noexcept {
     std::uint32_t place = load(page % size_);
@@ -267,22 +269,24 @@ public:
     return place;
   }
   void add(std::uint32_t place, std::uint32_t page) noexcept {
-    store(size_ + 2 * place, page);
-    store(size_ + 2 * place + 1, load(page % size_));
+    store(size_ + std::size_t{2} * place, page);
+    store(size_ + std::size_t{2} * place + 1, load(page % size_));
     store(page % size_, place);
   }
   void remove(std::uint32_t place) noexcept {
-    std::uint32_t word = page_at(place) % size_;
+    std::size_t word = page_at(place) % size_;
     while (load(word) != place) {
-      word = size_ + 2 * load(word) + 1;
+      word = size_ + std::size_t{2} * load(word) + 1;
     }
     store(word, next(place));
-    store(size_ + 2 * place, none);
+    store(size_ + std::size_t{2} * place, none);
   }
 
 private:
   // First the newest place of the pages that have the same remainder; then for each place its page, and the next place.
-  [[nodiscard]] std::uint32_t next(std::uint32_t place) const noexcept { return load(size_ + 2 * place + 1); }
+  [[nodiscard]] std::uint32_t next(std::uint32_t place) const noexcept {
+    return load(size_ + std::size_t{2} * place + 1);
+  }
   [[nodiscard]] std::uint32_t load(std::size_t word) const noexcept { return db_load_u32(memory_.subspan(4 * word)); }
   void store(std::size_t word, std::uint32_t value) noexcept { db_store_u32(memory_.subspan(4 * word), value); }
 

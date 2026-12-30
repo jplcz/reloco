@@ -43,7 +43,7 @@ public:
     const array<std::byte, 1> empty{};
     const span<const std::byte> key = password.empty() ? empty.as_span().first(0) : password;
     // It wants to know how much memory it may take: what these parameters need, and a little for itself.
-    const std::uint64_t memory = 128 * p.r * (p.n + p.p + 2) + 4096;
+    const std::uint64_t memory = std::uint64_t{128} * p.r * (p.n + p.p + 2) + 4096;
     RELOCO_UNSAFE("each buffer goes with its size") {
       return ::EVP_PBE_scrypt(reinterpret_cast<const char *>(key.data()), key.size(),
                               reinterpret_cast<const unsigned char *>(salt.data()), salt.size(), p.n, p.r, p.p, memory,

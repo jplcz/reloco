@@ -190,7 +190,7 @@ private:
     for (std::size_t i = 0; i < 5; ++i) {
       std::uint64_t sum = c;
       for (std::size_t k = 0; k < 5; ++k) {
-        sum += std::uint64_t{h_[k]} * (k <= i ? r_[i - k] : r_[5U + i - k] * 5U);
+        sum += std::uint64_t{h_[k]} * (k <= i ? r_[i - k] : std::uint64_t{r_[5U + i - k]} * 5U);
       }
       next[i] = static_cast<std::uint32_t>(sum) & 0x3FFFFFFU;
       c = sum >> 26U;
