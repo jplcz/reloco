@@ -171,8 +171,7 @@ void SurpriseCheck::addedUp(const BinaryOperator *b) {
         << fd;
 }
 
-// Bytes of @p t that belong to no member.
-static bool hasPadding(QualType t, const ASTContext &ctx) {
+bool hasPadding(QualType t, const ASTContext &ctx) {
   t = ctx.getBaseElementType(t);
   const RecordDecl *rd = t->getAsRecordDecl();
   if (!rd || !rd->getDefinition() || rd->isUnion() || rd->isInvalidDecl() || t->isDependentType())
@@ -231,6 +230,10 @@ void SurpriseCheck::habit(const CallExpr *c, ASTContext &ctx) {
     if (t->isAnyCharacterType() && isText(t) && once(at))
       diag(at, "a char may be negative, and %0 is only defined from 0 to 255: convert it to unsigned char first") << fd;
   }
+  if (name.contains("sort"))
+    for (const Expr *a : c->arguments())
+      if (const auto *l = llvm::dyn_cast<LambdaExpr>(plain(a)); l && l->getCallOperator())
+        order(l->getCallOperator());
   for (const Expr *a : c->arguments())
     if (const BinaryOperator *b = notStrict(a);
         b && (name.contains("sort") || name.contains("heap") || name.contains("bound") || name.contains("element")) &&

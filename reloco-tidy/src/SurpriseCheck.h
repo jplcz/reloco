@@ -56,6 +56,27 @@ private:
   void signedCharacter(const clang::CastExpr *cast, clang::ASTContext &ctx);
   Changes &changes(clang::ASTContext &ctx);
 
+  // SurpriseCalls.cpp
+  void errorNumber(const clang::Expr *whole, clang::ASTContext &ctx);
+  void errorAsLength(const clang::CastExpr *cast, clang::ASTContext &ctx);
+  void lastByte(const clang::ArraySubscriptExpr *a, clang::ASTContext &ctx);
+  void cFunction(const clang::CallExpr *c, clang::ASTContext &ctx);
+  void askedByName(const clang::IfStmt *s, clang::ASTContext &ctx);
+
+  // SurpriseLogic.cpp
+  void condition(const clang::BinaryOperator *b, clang::ASTContext &ctx);
+  void askedWithOr(const clang::CastExpr *cast, clang::ASTContext &ctx);
+  void arithmetic(const clang::BinaryOperator *b, clang::ASTContext &ctx);
+  void negated(const clang::CastExpr *cast, clang::ASTContext &ctx);
+  void smallCounter(const clang::Stmt *loop, clang::ASTContext &ctx);
+  void chain(const clang::IfStmt *s, clang::ASTContext &ctx);
+  void atomics(const clang::CallExpr *c, clang::ASTContext &ctx);
+  void twice(const clang::VarDecl *v, clang::ASTContext &ctx);
+  void onlyReserved(const clang::CXXOperatorCallExpr *c, clang::ASTContext &ctx);
+  void owner(const clang::CXXConstructExpr *c, clang::ASTContext &ctx);
+  void order(const clang::FunctionDecl *fn);
+  void standardCall(const clang::CallExpr *c, clang::ASTContext &ctx);
+
   // SurpriseHabits.cpp
   void addedUp(const clang::BinaryOperator *b);
   void padding(const clang::CallExpr *c, clang::ASTContext &ctx);

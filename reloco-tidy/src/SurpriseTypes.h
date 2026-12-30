@@ -22,6 +22,9 @@ const clang::Expr *plain(const clang::Expr *e);
 // A type for text; `std::uint8_t` is an unsigned char, and a number.
 bool isText(clang::QualType t);
 
+// Bytes of @p t that belong to no member.
+bool hasPadding(clang::QualType t, const clang::ASTContext &ctx);
+
 // Whether @p body has `of[index]`.
 bool subscripts(const clang::Stmt *body, const clang::ValueDecl *of, const clang::ValueDecl *index);
 

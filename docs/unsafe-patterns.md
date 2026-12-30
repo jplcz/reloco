@@ -46,6 +46,15 @@ How to read the tables:
 | `reloco::span(p, n)`, `string_view(p, n)` from any pointer | The length is only a claim | 125, 787 | | unsafe (S2), as for the `std` ones |
 | `strcpy`, `sprintf`, C arrays | No length at all | 120, 121, 122 | [CVE-2020-8597][] (pppd) | unsafe (C14) |
 | `at += snprintf(p + at, n - at, ..)` | It returns the length that the text would have had, and the next write is past the end | 787, 252 | [CVE-2018-1000140][] (librelp) | surprise (P3) where it is added at once, also in unsafe code; unsafe (C14) |
+| `size_t n = read(..)`, `at += recv(..)`, `b[n] = 0` | -1 for an error becomes the greatest length, or the byte before the buffer | 253, 195, 787 | | surprise (P4), also in unsafe code |
+| `n = read(fd, b, sizeof(b)); b[n] = 0;`, `malloc(strlen(s))` | One byte past the end if it is full | 193, 131 | | surprise (P4), also in unsafe code |
+| `strncat(b, s, sizeof(b))`, `strncpy(b, s, sizeof(b))` | Counts what is added; no 0 at the end | 787, 170 | | surprise (P4), also in unsafe code |
+| `line[strlen(line) - 1]` of an empty line | The byte before the text | 125, 787 | | surprise (P4), also in unsafe code |
+| `a + b < a` with signed numbers, `p + n < p` | The compiler may leave the question out | 190, 758 | | surprise (P5), also in unsafe code; `checked_add` |
+| `-x`, `abs(x)` of the least number | There is no such positive number | 190 | | surprise (P5), where it becomes unsigned |
+| `x >> (32 - n)` with an `n` of 0 | A shift by all bits is undefined | 758 | | surprise (P5) in rotations and masks; `rotate_left`, `low_bits` |
+| `for (uint8_t i = 0; i < n; ++i)` | Starts again at 0, and never ends | 835, 197 | | surprise (P5) for 8 and 16 bits |
+| `v.reserve(n); v[i] = x;` | There is room, but no element | 787 | | surprise (P5), also in unsafe code |
 | `string_view::data()` for a function that reads up to a 0 | Reads on to the next 0 in memory | 170, 125 | | unsafe (C14). In unsafe code: nothing yet |
 | `p + n * sizeof(T)` | Scaled twice | 468 | | unsafe (C14); in unsafe code, `bugprone-sizeof-expression` of clang-tidy |
 | Off by some bytes in a parser with raw pointers | Writes past a table | 787, 122 | [CVE-2023-4863][] (libwebp), [CVE-2022-3602][] (OpenSSL), [CVE-2021-22555][] (Linux) | unsafe (C14); run time with `span` |
@@ -62,6 +71,7 @@ How to read the tables:
 | Use after a move | An empty or half-empty object | 416, 664 | | borrow (B5), with `.take()` as advice |
 | A moved optional that a destructor still finds full | The resource is released twice | 415 | | surprise (P1) |
 | `p.release();` | A leak | 401 | | surprise (P3) |
+| `unique_ptr<T>(new T[n])`, `shared_ptr<T>(this)`, two owners of one `p` | The wrong delete, or two of them | 762, 415 | | surprise (P5), also in unsafe code |
 | `p = realloc(p, n)` | The old block is lost if there is no memory | 401 | | unsafe (C10); in unsafe code, `bugprone-suspicious-realloc-usage` of clang-tidy |
 | An object that is freed, and still in a table | Use after free | 416 | [CVE-2022-2588][] (Linux route4) | borrow (B1) for a table of borrows; unsafe (C10) for one of raw pointers, to be checked by a person |
 | Memory that user space still maps is freed | Use after free across a boundary | 416 | [CVE-2024-0582][] (io_uring) | nothing: no analyzer of one program sees the other side |
@@ -78,11 +88,18 @@ How to read the tables:
 | `char r = memcmp(a, b, n);` | A difference becomes 0, which means equal | 197, 697 | [CVE-2012-2122][] (MySQL login) | surprise (P2) |
 | `bool ok = verify(...)` that returns -1 on an error | An error counts as success | 253, 697 | [CVE-2008-5077][] (OpenSSL) | surprise (P2) where a bool is kept or returned; not in `if (verify(...))` |
 | `if (s.find(x))`, `bool same = a.compare(b)` | True means the opposite | 253, 697 | | surprise (P2) |
+| `strncmp(answer, secret, strlen(answer))` | An empty answer is right | 187, 287 | [CVE-2017-5689][] (Intel AMT) | surprise (P4), also in unsafe code; `==` of spans compares the lengths |
+| `mmap(..) == NULL`, `if (!fd)`, `pthread_..() < 0` | The error has another number, and is not seen | 253 | | surprise (P4), also in unsafe code |
+| `setuid(user);` | It fails, and the program goes on as root | 252, 273 | [CVE-2010-3316][] (PAM), [CVE-2014-0470][] (Super) | surprise (P4), also in unsafe code |
+| `x != 1 \|\| x != 2`, `x == 1 \|\| 2`, `if (f \| 4)`, `(f & 3) == 4` | The check always passes, or never | 570, 571 | | surprise (P5), also in unsafe code |
+| `x % 2 == 1` with a negative `x` | The rest is -1 | 682 | | surprise (P5) |
+| `memcmp(&a, &b, sizeof(a))` of structs with padding | Equal objects differ | 697 | | surprise (P4), also in unsafe code |
 | A result that nobody looks at | The failure goes on | 252 | | `result` is `[[nodiscard]]`; surprise (P1) for some of the standard library |
 | `isalpha(c)` with a plain `char` | Reads before a table | 125 | | surprise (P3) |
 | `static_cast<uint32_t>(c) << 8` with a plain `char` | From 0x80 on it is 0xFFFFFF.. | 194 | [CVE-2003-0161][] (Sendmail) | surprise (P2), also in unsafe code |
 | `char c = getchar()`, then `c == EOF` | The end is missed, or found in the middle | 197 | | surprise (P2) for the conversion that nobody wrote |
 | `sort` with `<=` | The algorithm runs off the end | 125, 787 | | surprise (P3) |
+| `a.x < b.x \|\| a.y < b.y` as an order | The same | 125, 787 | | surprise (P5) |
 
 ## Threads
 
@@ -93,6 +110,9 @@ How to read the tables:
 | `lock()` with a return before `unlock()` | Locked for ever | 667 | | surprise (P3); reloco's locks hand out a guard |
 | `lock_guard<mutex>{m};` | Unlocked at once | 667 | | surprise (P1) |
 | `a = a + 1` on an atomic | A lost update | 362 | | surprise (P3) |
+| `if (!ready) { lock; if (!ready) ..` with a plain `ready` | Another thread sees it before the object | 609 | | surprise (P5); an atomic, or `once_flag` |
+| `fetch_sub(1, relaxed) == 1`, then `delete` | Destroyed before the writes of others arrive | 416, 362 | | surprise (P5) |
+| `while (!a.compare_exchange_strong(expected, 1));` | The second try expects what it has found, and two threads get the lock | 667 | | surprise (P5) |
 | Work in a signal handler or interrupt that may not be done there | A half-changed heap | 364, 479 | [CVE-2024-6387][] (OpenSSH) | atomic-context (T3) for what may sleep; `bugprone-signal-handler` of clang-tidy for signal handlers |
 | A thread that uses a local of its creator | Use after return | 416, 562 | | borrow (T2) |
 
@@ -104,6 +124,8 @@ How to read the tables:
 | `char b[n];` and `alloca(n)` | The stack pointer jumps over the guard page | 770, 789 | [CVE-2018-16864][] (journald) | unsafe (C10, C12). In unsafe code: `-Wvla` of the compiler, for the array |
 | `printf(text)` with a text from outside | Reads and writes through `%n` | 134 | [CVE-2012-0809][] (sudo) | unsafe (C14); microfmt has no `%n`, and checks its format strings |
 | `system(command)` | Runs what the input says | 78 | | unsafe (C14); a command line is not checked |
+| `if (access(name) == 0) open(name)`, `tmpnam` | The name means another file by then | 367, 377 | | surprise (P4), also in unsafe code |
+| `memset(key, 0, sizeof(key)); }` | The compiler leaves it out | 14 | | surprise (P5), also in unsafe code; `secure_wipe` |
 | A size from the message, passed to `reserve` | All memory is taken by a few bytes | 789 | | nothing: compare it with what is left of the input; an allocator with a limit stops it |
 | A loop that moves on by a length from the message, which is 0 | It never ends | 835 | | nothing: ask for progress in each step, and [fuzz](fuzzing.md) the reader |
 
@@ -143,6 +165,7 @@ range.
 
 ## What is missing
 
+- A division by a number that may be 0 is reported only with `reloco-surprise.Strict: true`: mostly it is known not to be.
 - The other side of a boundary: memory that another program, a device or a guest still uses.
 - A length read twice from shared memory that is not `volatile`.
 - Recursion without a limit is not an error by itself. `clang-tidy --checks=misc-no-recursion` finds where to look.
@@ -153,16 +176,19 @@ range.
 [CVE-2008-0166]: https://www.cve.org/CVERecord?id=CVE-2008-0166
 [CVE-2008-5077]: https://www.cve.org/CVERecord?id=CVE-2008-5077
 [CVE-2009-1897]: https://www.cve.org/CVERecord?id=CVE-2009-1897
+[CVE-2010-3316]: https://www.cve.org/CVERecord?id=CVE-2010-3316
 [CVE-2012-0809]: https://www.cve.org/CVERecord?id=CVE-2012-0809
 [CVE-2012-2122]: https://www.cve.org/CVERecord?id=CVE-2012-2122
 [CVE-2013-2094]: https://www.cve.org/CVERecord?id=CVE-2013-2094
 [CVE-2014-0160]: https://www.cve.org/CVERecord?id=CVE-2014-0160
+[CVE-2014-0470]: https://www.cve.org/CVERecord?id=CVE-2014-0470
 [CVE-2014-1266]: https://www.cve.org/CVERecord?id=CVE-2014-1266
 [CVE-2015-1538]: https://www.cve.org/CVERecord?id=CVE-2015-1538
 [CVE-2016-0728]: https://www.cve.org/CVERecord?id=CVE-2016-0728
 [CVE-2016-4569]: https://www.cve.org/CVERecord?id=CVE-2016-4569
 [CVE-2016-5195]: https://www.cve.org/CVERecord?id=CVE-2016-5195
 [CVE-2016-6516]: https://www.cve.org/CVERecord?id=CVE-2016-6516
+[CVE-2017-5689]: https://www.cve.org/CVERecord?id=CVE-2017-5689
 [CVE-2017-5753]: https://www.cve.org/CVERecord?id=CVE-2017-5753
 [CVE-2018-1000140]: https://www.cve.org/CVERecord?id=CVE-2018-1000140
 [CVE-2018-14634]: https://www.cve.org/CVERecord?id=CVE-2018-14634

@@ -189,6 +189,11 @@ void SurpriseCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(fieldDecl(isBitField(), unless(isExpansionInSystemHeader())).bind("bits"), this);
   finder->addMatcher(unaryExprOrTypeTraitExpr(here).bind("sizeof"), this);
   finder->addMatcher(ifStmt(here).bind("if"), this);
+  finder->addMatcher(arraySubscriptExpr(here).bind("element"), this);
+  finder->addMatcher(binaryOperator(here).bind("binary"), this);
+  finder->addMatcher(
+      functionDecl(hasOverloadedOperatorName("<"), isDefinition(), unless(isExpansionInSystemHeader())).bind("less"),
+      this);
 }
 
 void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
@@ -199,30 +204,44 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
     call(c, ctx);
     habit(c, ctx);
     padding(c, ctx);
+    cFunction(c, ctx);
+    standardCall(c, ctx);
+    atomics(c, ctx);
     forwarding(c, ctx);
-  } else if (const auto *k = result.Nodes.getNodeAs<CXXConstructExpr>("construct"))
+  } else if (const auto *k = result.Nodes.getNodeAs<CXXConstructExpr>("construct")) {
     construct(k);
-  else if (const auto *v = result.Nodes.getNodeAs<VarDecl>("variable"))
+    owner(k, ctx);
+  } else if (const auto *v = result.Nodes.getNodeAs<VarDecl>("variable")) {
     variable(v);
-  else if (const auto *d = result.Nodes.getNodeAs<CXXDestructorDecl>("dtor"))
+    twice(v, ctx);
+  } else if (const auto *d = result.Nodes.getNodeAs<CXXDestructorDecl>("dtor"))
     destructor(d);
   else if (const auto *l = result.Nodes.getNodeAs<CXXForRangeStmt>("loop"))
     overMap(l);
-  else if (const auto *n = result.Nodes.getNodeAs<ImplicitCastExpr>("cast"))
+  else if (const auto *n = result.Nodes.getNodeAs<ImplicitCastExpr>("cast")) {
     number(n, ctx);
-  else if (const auto *b = result.Nodes.getNodeAs<BinaryOperator>("compare"))
+    if (n->getCastKind() == CK_IntegralToBoolean || n->getCastKind() == CK_PointerToBoolean)
+      errorNumber(n, ctx);
+    if (n->getCastKind() == CK_IntegralToBoolean)
+      askedWithOr(n, ctx);
+  } else if (const auto *b = result.Nodes.getNodeAs<BinaryOperator>("compare")) {
     compare(b, ctx);
-  else if (const auto *w = result.Nodes.getNodeAs<BinaryOperator>("both"))
+    errorNumber(b, ctx);
+  } else if (const auto *w = result.Nodes.getNodeAs<BinaryOperator>("both"))
     askedLate(w, ctx);
-  else if (const auto *u = result.Nodes.getNodeAs<Stmt>("until"))
+  else if (const auto *u = result.Nodes.getNodeAs<Stmt>("until")) {
     steppedOver(u, ctx);
-  else if (const auto *p = result.Nodes.getNodeAs<BinaryOperator>("added"))
+    smallCounter(u, ctx);
+  } else if (const auto *p = result.Nodes.getNodeAs<BinaryOperator>("added"))
     addedUp(p);
-  else if (const auto *x = result.Nodes.getNodeAs<CastExpr>("character"))
+  else if (const auto *x = result.Nodes.getNodeAs<CastExpr>("character")) {
     signedCharacter(x, ctx);
-  else if (const auto *o = result.Nodes.getNodeAs<CXXOperatorCallExpr>("operator"))
+    errorAsLength(x, ctx);
+    negated(x, ctx);
+  } else if (const auto *o = result.Nodes.getNodeAs<CXXOperatorCallExpr>("operator")) {
     operatorNames(o);
-  else if (const auto *s = result.Nodes.getNodeAs<CXXCatchStmt>("catch"))
+    onlyReserved(o, ctx);
+  } else if (const auto *s = result.Nodes.getNodeAs<CXXCatchStmt>("catch"))
     caught(s);
   else if (const auto *m = result.Nodes.getNodeAs<CXXMethodDecl>("override"))
     overrides(m);
@@ -230,8 +249,17 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
     bitField(f);
   else if (const auto *u = result.Nodes.getNodeAs<UnaryExprOrTypeTraitExpr>("sizeof"))
     sizeOf(u);
-  else if (const auto *i = result.Nodes.getNodeAs<IfStmt>("if"))
+  else if (const auto *i = result.Nodes.getNodeAs<IfStmt>("if")) {
     lateQuestion(i, ctx);
+    askedByName(i, ctx);
+    chain(i, ctx);
+  } else if (const auto *a = result.Nodes.getNodeAs<ArraySubscriptExpr>("element"))
+    lastByte(a, ctx);
+  else if (const auto *b = result.Nodes.getNodeAs<BinaryOperator>("binary")) {
+    condition(b, ctx);
+    arithmetic(b, ctx);
+  } else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("less"))
+    order(f);
 }
 
 Changes &SurpriseCheck::changes(ASTContext &ctx) {
