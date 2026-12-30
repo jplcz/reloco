@@ -32,6 +32,7 @@
 #include "default_allocator.hpp"
 #include "detail/assert.hpp"
 #include "error.hpp"
+#include "int_ops.hpp"
 #include "iterator.hpp"
 #include "lifetime.hpp"
 #include "relocatable.hpp"
@@ -92,7 +93,10 @@ public:
       if (count == 0)
         return boxed_slice();
 
-      auto block = alloc.allocate(count * sizeof(T), alignof(T));
+      const auto bytes = checked_mul(count, sizeof(T));
+      if (!bytes)
+        return reloco::unexpected(bytes.error());
+      auto block = alloc.allocate(*bytes, alignof(T));
       if (!block)
         return reloco::unexpected(block.error());
       auto *ptr = static_cast<T *>(block->ptr);
@@ -135,7 +139,10 @@ public:
       if (count == 0)
         return boxed_slice();
 
-      auto block = alloc.allocate(count * sizeof(T), alignment);
+      const auto bytes = checked_mul(count, sizeof(T));
+      if (!bytes)
+        return reloco::unexpected(bytes.error());
+      auto block = alloc.allocate(*bytes, alignment);
       if (!block)
         return reloco::unexpected(block.error());
       auto *ptr = static_cast<T *>(block->ptr);
@@ -215,7 +222,10 @@ public:
         return boxed_slice();
 
       allocator_ref alloc = v.get_allocator();
-      auto block = alloc.allocate(count * sizeof(T), alignof(T));
+      const auto bytes = checked_mul(count, sizeof(T));
+      if (!bytes)
+        return reloco::unexpected(bytes.error());
+      auto block = alloc.allocate(*bytes, alignof(T));
       if (!block)
         return reloco::unexpected(block.error());
       auto *ptr = static_cast<T *>(block->ptr);
@@ -231,7 +241,9 @@ public:
 
   /// Copies the elements into a new container of type @p Other (e.g. `vector<T>`) via `Other::try_create_from`.
   template <typename Other> [[nodiscard]] result<Other> try_convert_to() const noexcept {
-    return Other::try_create_from(span<const T>(ptr_, size_));
+    RELOCO_UNSAFE("ptr_ points to this slice's size_ elements") {
+      return Other::try_create_from(span<const T>(ptr_, size_));
+    }
   }
   [[nodiscard]] constexpr bool empty() const noexcept { return size_ == 0; }
   // The allocator is externally owned, not part of this object; the handle may outlive it.

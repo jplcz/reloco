@@ -127,7 +127,7 @@ struct RELOCO_POINTER merkle_shape {
   /** @brief Where @p level begins: the last one is first. */
   template <typename Hash> [[nodiscard]] constexpr std::uint64_t place(unsigned level) const noexcept {
     std::uint64_t at = 0;
-    for (unsigned i = levels<Hash>(); i > level + 1; --i) {
+    for (unsigned i = levels<Hash>(); i - 1 > level; --i) {
       at += level_size<Hash>(i - 1);
     }
     return at;
@@ -214,9 +214,7 @@ public:
 
 private:
   /** @brief 0 is for the image; those behind it for the levels. */
-  [[nodiscard]] span<std::byte> block(std::size_t i) const noexcept {
-    return memory_.subspan(i * shape_.block_size, shape_.block_size);
-  }
+  [[nodiscard]] span<std::byte> block(std::size_t i) const noexcept { return memory_.nth_chunk(i, shape_.block_size); }
   /** @brief The hash of a whole block goes into the level above it. */
   void add(span<const std::byte> bytes) noexcept {
     const auto hash = detail::merkle_hash<Hash>(hash_, shape_, bytes);
@@ -383,13 +381,13 @@ private:
   }
 
   [[nodiscard]] span<std::byte> slot_bytes(std::size_t slot) const noexcept {
-    return blocks_.subspan(slot * shape_.block_size, shape_.block_size);
+    return blocks_.nth_chunk(slot, shape_.block_size);
   }
   [[nodiscard]] std::uint64_t note(std::size_t i) const noexcept {
-    return try_load<std::uint64_t, byte_order::little>(notes_.subspan(8 * i)).value();
+    return try_load<std::uint64_t, byte_order::little>(notes_.skip_chunks(i, 8)).value();
   }
   void set_note(std::size_t i, std::uint64_t value) noexcept {
-    try_store<byte_order::little>(notes_.subspan(8 * i), value).value();
+    try_store<byte_order::little>(notes_.skip_chunks(i, 8), value).value();
   }
   /** @brief Where a block of the tree is in memory. */
   [[nodiscard]] optional<std::size_t> find(std::uint64_t place) noexcept {

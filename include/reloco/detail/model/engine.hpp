@@ -46,6 +46,7 @@
 #endif
 
 #include "../../array.hpp"
+#include "../../int_ops.hpp"
 #include "../../lifetime.hpp"
 
 namespace reloco::model {
@@ -494,7 +495,7 @@ public:
     tick();
     const clock before = threads_[current_].knows.before;
     for (const auto &[where, l] : atomics_) {
-      for (std::size_t t = 0; where >= at && where < at + size && t < max_threads; ++t) {
+      for (std::size_t t = 0; where >= at && where - at < size && t < max_threads; ++t) {
         if (t != current_ && l.used[t] > before[t]) {
           fail(failure::data_race, "thread " + std::to_string(current_) + " frees the memory of a" +
                                        std::to_string(l.name) + ", with no order after its use by thread " +
@@ -917,11 +918,12 @@ private:
   }
 
   void revive(std::uintptr_t at, std::size_t size) {
-    std::erase_if(freed_,
-                  [&](const auto &block) { return block.first < at + size && at < block.first + block.second; });
+    std::erase_if(freed_, [&](const auto &block) {
+      return block.first < saturating_sum(at, size) && at < saturating_sum(block.first, block.second);
+    });
   }
   template <typename Map> static void forget(Map &m, std::uintptr_t at, std::size_t size) {
-    std::erase_if(m, [&](const auto &entry) { return entry.first >= at && entry.first < at + size; });
+    std::erase_if(m, [&](const auto &entry) { return entry.first >= at && entry.first - at < size; });
   }
 
   // --- locks

@@ -343,7 +343,7 @@ private:
         }
         n += 8;
       }
-      while (at + n < end && in_.unchecked_at(at + n) == in_.unchecked_at(at + n - distance)) {
+      while (n < end - at && in_.unchecked_at(at + n) == in_.unchecked_at(at + n - distance)) {
         ++n;
       }
     }
@@ -384,7 +384,7 @@ private:
         break;
       }
       RELOCO_UNSAFE("distance is at most at, longest is at most end - at, and the mask is that of previous_") {
-        if (at + longest < end && in_.unchecked_at(at + longest) == in_.unchecked_at(at + longest - distance) &&
+        if (longest < end - at && in_.unchecked_at(at + longest) == in_.unchecked_at(at + longest - distance) &&
             four(at - distance) == here) {
           const std::size_t n = same(at, distance, end);
           if (n > longest) {
@@ -447,7 +447,7 @@ private:
     used_ = 0;
     weigh_literals(in_.subspan(begin, size));
     literals_used_ = 0;
-    const std::size_t end = begin + size;
+    const std::size_t end = saturating_sum(begin, size);
     std::size_t from = begin; // the literals that no sequence has yet
     std::size_t at = begin;
     while (at < end) {
@@ -456,7 +456,7 @@ private:
         at += 1U + ((at - from) >> hurry_); // faster through what does not repeat
         continue;
       }
-      for (unsigned i = 1; i <= ahead_ && at + i < end && held.length < 256; ++i) { // is a later one better?
+      for (unsigned i = 1; i <= ahead_ && i < end - at && held.length < 256; ++i) { // is a later one better?
         const match other = find(at + i, from, end);
         if (other.gain > held.gain + 3 + static_cast<std::int32_t>(i)) {
           held = other;
@@ -566,12 +566,12 @@ private:
     const std::size_t tree_size = put_weights(tree);
     const optional<std::uint64_t> fresh = tree_size != 0 ? bits_with(t_.huffman_length) : nullopt;
     const optional<std::uint64_t> old = has_old_ ? bits_with(t_.old_length) : nullopt;
-    const bool again = old && (!fresh || *old <= *fresh + 8U * tree_size);
+    const bool again = old && (!fresh || *old <= saturating_sum(*fresh, saturating_product(8U, tree_size)));
     if (!again && !fresh) {
       return put_plain(out, 0, data);
     }
     const std::uint64_t expected = again ? *old / 8U : *fresh / 8U + tree_size;
-    if (expected + data.size() / 64U + 8U >= data.size()) {
+    if (saturating_sum(expected, data.size() / 64U, 8U) >= data.size()) {
       return put_plain(out, 0, data);
     }
     const bool four = data.size() >= 256;

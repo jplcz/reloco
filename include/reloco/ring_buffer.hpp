@@ -37,6 +37,7 @@
 #include "default_allocator.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "iterator.hpp"
 #include "optional.hpp"
 #include "packed_header.hpp"
@@ -714,7 +715,7 @@ public:
                                           })
                                           .sum();
 
-    const std::size_t total_elems = header_elems + payload_elems;
+    const std::size_t total_elems = saturating_sum(header_elems, payload_elems);
 
     // A frame physically cannot fit if it's larger than the entire ring buffer capacity
     if (total_elems > this->cap_) {
@@ -924,7 +925,7 @@ public:
                                               return (chunk.size() * sizeof(element_t)) / sizeof(T);
                                             })
                                             .sum();
-      const std::size_t total_elems = header_bytes + payload_elems;
+      const std::size_t total_elems = saturating_sum(header_bytes, payload_elems);
 
       if (Codec::frame_size(header, header_bytes) != total_elems)
         return reloco::unexpected(error::invalid_argument);
@@ -1037,11 +1038,11 @@ public:
     auto [s1, s2] = this->read_slices();
 
     std::size_t s1_move = std::min(s1.size(), elements_to_move);
-    std::ignore = dest.try_write(span<const T>(s1.data(), s1_move));
+    std::ignore = dest.try_write(span<const T>(s1).first(s1_move));
 
     std::size_t remaining = elements_to_move - s1_move;
     if (remaining > 0) {
-      std::ignore = dest.try_write(span<const T>(s2.data(), remaining));
+      std::ignore = dest.try_write(span<const T>(s2).first(remaining));
     }
 
     this->consume(elements_to_move);
@@ -1187,7 +1188,7 @@ public:
         return; // Already aligned
 
       std::size_t padding_needed = alignment - remainder;
-      if (physical_tail + padding_needed >= this->cap_) {
+      if (saturating_sum(physical_tail, padding_needed) >= this->cap_) {
         // The aligned spot is past the end of the storage: the write position wraps to its start, which need not be
         // aligned. Pad through the wrap to the first aligned index there.
 

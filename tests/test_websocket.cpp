@@ -270,7 +270,7 @@ std::string packed(const std::string &text) {
   const auto work = std::make_unique<reloco::deflate_workspace>();
   const auto n = reloco::deflate_message(sv(text).as_bytes(), span<std::byte>(out.data(), out.size()), made_of(work));
   EXPECT_TRUE(n);
-  return str(span<const std::byte>(out.data(), n.value_or(0)));
+  return str(span<const std::byte>(out).first(n.value_or(0)));
 }
 std::string compressed_frame(opcode op, const std::string &data, bool final = true) {
   std::string out = frame(op, data, final);

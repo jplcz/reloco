@@ -28,6 +28,7 @@
 #include "cordic.hpp"
 #include "detail/assert.hpp"
 #include "fixed_point.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "span.hpp"
 
@@ -157,7 +158,8 @@ template <std::size_t Taps = 32, std::size_t Phases = 64>
   // wide.
   const std::uint64_t limit = (std::uint64_t{1} << 31U) * std::min(out.to, out.from) / out.from;
   constexpr std::uint64_t half_width = (std::uint64_t{22} << 32U) / (10 * Taps);
-  RELOCO_ASSERT(limit * 3 > half_width * 4, "make_resample_filter: more taps are needed for so low a rate");
+  RELOCO_ASSERT(saturating_product(limit, 3U) > half_width * 4,
+                "make_resample_filter: more taps are needed for so low a rate");
   const auto edge = static_cast<std::int64_t>(limit - half_width);
   constexpr std::int64_t whole = detail::audio::bessel(detail::audio::shape);
   constexpr auto phases = static_cast<std::int64_t>(Phases);

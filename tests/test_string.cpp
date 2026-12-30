@@ -428,3 +428,14 @@ TEST(StringTest, Truncate) {
     EXPECT_TRUE(s->empty());
   }
 }
+
+// The room for the NUL made this wrap to a block of no bytes, of which the string then believed it held all.
+TEST(StringTest, ReserveOfAnImpossibleCapacityFails) {
+  auto s = reloco::string::try_create("abc");
+  ASSERT_TRUE(s);
+  const std::size_t before = s->capacity();
+  EXPECT_FALSE(s->try_reserve(SIZE_MAX));
+  EXPECT_FALSE(s->try_reserve(SIZE_MAX - 1));
+  EXPECT_EQ(s->capacity(), before);
+  EXPECT_EQ(s->view(), "abc");
+}

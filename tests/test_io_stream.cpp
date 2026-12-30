@@ -106,7 +106,7 @@ TEST_F(IoStreamTest, ReadsAndWrites) {
     *e = error_of(g);
     *n = g ? *g : 999;
   };
-  io::async_read_some(some, b, span<std::byte>(got->data(), 4), on_end); // still at the end
+  io::async_read_some(some, b, span<std::byte>(*got).first(4), on_end); // still at the end
   ASSERT_TRUE(r.run());
   EXPECT_EQ(*n, 0U);
   io::async_write(write, a, view(sent), on_end); // after its own end

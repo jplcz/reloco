@@ -79,7 +79,7 @@ public:
 
   /** @brief View of the bytes already consumed. */
   [[nodiscard]] span<const std::byte> consumed_bytes() const noexcept {
-    return span<const std::byte>(data_.data(), pos_);
+    return span<const std::byte>(data_).first(pos_);
   }
 
   /** @brief Moves to the absolute offset `offset` (`offset == size()` is allowed). */
@@ -295,7 +295,7 @@ public:
   [[nodiscard]] constexpr std::size_t remaining() const noexcept { return data_.size() - pos_; }
 
   /** @brief The bytes written so far. */
-  [[nodiscard]] span<const std::byte> written() const noexcept { return span<const std::byte>(data_.data(), pos_); }
+  [[nodiscard]] span<const std::byte> written() const noexcept { return span<const std::byte>(data_).first(pos_); }
 
   /** @brief Forgets everything written (the buffer contents are not cleared). */
   constexpr void reset() noexcept { pos_ = 0; }
@@ -399,7 +399,7 @@ public:
         chunk |= 0x80U;
       encoded[length++] = static_cast<std::byte>(chunk & 0xFFU);
     } while (value != 0);
-    return try_write_bytes(span<const std::byte>(encoded.data(), length));
+    return try_write_bytes(span<const std::byte>(encoded).first(length));
   }
 
   /** @brief Appends `value` as a signed LEB128. */
@@ -417,7 +417,7 @@ public:
         chunk |= 0x80U;
       encoded[length++] = static_cast<std::byte>(chunk & 0xFFU);
     }
-    return try_write_bytes(span<const std::byte>(encoded.data(), length));
+    return try_write_bytes(span<const std::byte>(encoded).first(length));
   }
 
 private:

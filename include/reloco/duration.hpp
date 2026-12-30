@@ -51,6 +51,7 @@
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
 #include "error.hpp"
+#include "int_ops.hpp"
 
 #include <cstdint>
 #include <limits>
@@ -302,10 +303,10 @@ private:
     // nanos_ < 1e9 and rhs < 2^32, so the product fits in 64 bits.
     const std::uint64_t total_nanos = static_cast<std::uint64_t>(nanos_) * rhs;
     const std::uint64_t carry_secs = total_nanos / nanos_per_sec;
-    if (rhs != 0 && secs_ > MAX / rhs) {
+    if (detail::mul_overflows(secs_, std::uint64_t{rhs})) {
       return false;
     }
-    const std::uint64_t whole_secs = secs_ * rhs;
+    const std::uint64_t whole_secs = secs_ * std::uint64_t{rhs};
     if (whole_secs > MAX - carry_secs) {
       return false;
     }

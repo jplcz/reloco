@@ -7,6 +7,7 @@
 #include <reloco/cell.hpp>
 #include <reloco/default_allocator.hpp>
 #include <reloco/heap_allocator.hpp>
+#include <reloco/int_ops.hpp>
 
 #include <cstddef>
 #include <memory>
@@ -60,7 +61,7 @@ template <> struct reloco::allocator_traits<arena_allocator_tag> {
 
       if (is_last_allocation) {
         std::size_t added = new_size - old_size;
-        if (ctx->offset.get() + added <= ctx->capacity) {
+        if (reloco::saturating_sum(ctx->offset.get(), added) <= ctx->capacity) {
           ctx->offset.set(ctx->offset.get() + added);
           return new_size;
         }

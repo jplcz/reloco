@@ -119,7 +119,7 @@ TEST_F(NoReallocateTest, RingBufferGrowsAcrossTheWrap) {
     ASSERT_TRUE(rb.try_pop_front());
   }
   // try_write does not grow: 4 more bytes fit in the 5 free ones, wrapping around the end.
-  ASSERT_TRUE(rb.try_write(reloco::span<const char>(chunk.data(), 4)));
+  ASSERT_TRUE(rb.try_write(reloco::span<const char>(chunk).first(4)));
   ASSERT_TRUE(rb.try_reserve(64)); // grows with the contents wrapped
   std::string rest;
   while (auto c = rb.try_pop_front()) {

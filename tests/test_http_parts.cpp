@@ -8,6 +8,7 @@
 #include <reloco/http_auth.hpp>
 #include <reloco/http_cookies.hpp>
 #include <reloco/http_multipart.hpp>
+#include <reloco/int_ops.hpp>
 
 #include <algorithm>
 #include <string>
@@ -113,7 +114,7 @@ TEST(Multipart, Read) {
     EXPECT_EQ(read_form(body, step), wanted) << step;
     EXPECT_EQ(read_form("some text\r\n" + body, step), wanted) << step;
   }
-  for (std::size_t size = 0; size < body.find("--XX--") + 6; ++size) {
+  for (std::size_t size = 0; size < reloco::saturating_sum(body.find("--XX--"), 6U); ++size) {
     const std::string part = read_form(body.substr(0, size), 7);
     EXPECT_EQ(part.substr(part.size() - 1), "?") << size;
   }

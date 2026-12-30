@@ -251,6 +251,14 @@ TEST_F(SpscRingBufferTest, ClosuresAndAlgorithms) {
 // MULTI-THREADED STRESS TEST (Proves Atomics & Padding Work)
 // =========================================================================
 
+TEST(AtomicRingBufferTest, CapacityThatDoesNotFitIsAnError) {
+  heap_spsc_ring_buffer<std::uint32_t> queue;
+  // 2^62 elements of 4 bytes are 2^64 bytes: 0, if nothing checks the product.
+  EXPECT_EQ(queue.try_initialize(SIZE_MAX / 4 + 1).error(), reloco::error::integer_overflow);
+  EXPECT_EQ(queue.try_initialize(SIZE_MAX).error(), reloco::error::integer_overflow);
+  EXPECT_TRUE(queue.try_initialize(4).has_value());
+}
+
 TEST(SpscConcurrencyTest, ProducerConsumerPingPong) {
   heap_spsc_ring_buffer<int> queue;
 

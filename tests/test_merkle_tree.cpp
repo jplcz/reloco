@@ -10,6 +10,7 @@
 
 #include <reloco/crc.hpp>
 #include <reloco/hex.hpp>
+#include <reloco/int_ops.hpp>
 #include <reloco/merkle_tree.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/value_ref.hpp>
@@ -60,8 +61,8 @@ public:
     if (d.broken) {
       return reloco::unexpected(error::io_error);
     }
-    if (at + data.size() > d.bytes.size()) {
-      d.bytes.resize(at + data.size());
+    if (reloco::saturating_sum(at, data.size()) > d.bytes.size()) {
+      d.bytes.resize(reloco::checked_add(at, data.size()).value());
     }
     room(d.bytes).subspan(at, data.size()).copy_from(data);
     return {};
@@ -99,7 +100,7 @@ reloco::result<typename Hash::digest_type> make(const merkle_shape &shape, const
 }
 
 template <typename Hash>
-void check(std::size_t blocks, std::uint32_t block_size, span<const std::byte> salt, const char *root,
+void check(std::size_t blocks, std::uint32_t block_size, span<const std::byte> salt, reloco::string_view root,
            std::size_t tree_size, std::uint32_t tree_crc) {
   const disk image;
   image->bytes = image_of(blocks * block_size);
@@ -113,7 +114,7 @@ void check(std::size_t blocks, std::uint32_t block_size, span<const std::byte> s
     const auto digest = make<Hash>(shape, image, tree, piece);
     ASSERT_TRUE(digest);
     typename Hash::digest_type expected{};
-    ASSERT_TRUE(reloco::hex_decode(reloco::string_view(root), expected.as_span()));
+    ASSERT_TRUE(reloco::hex_decode(root, expected.as_span()));
     EXPECT_EQ(*digest, expected);
     EXPECT_EQ(tree->bytes.size(), tree_size);
     EXPECT_EQ(shape.tree_size<Hash>(), tree_size);

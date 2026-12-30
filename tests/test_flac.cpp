@@ -194,7 +194,7 @@ TEST(Flac, PartsAndDamage) {
       ASSERT_EQ(info.read_block(part, memory).error(), error::out_of_bounds) << i << " " << n;
     }
     // Any wrong bit is noticed.
-    for (std::size_t bit = 0; bit < size * 8; ++bit) {
+    for (std::size_t bit = 0; bit / 8 < size; ++bit) {
       bytes wrong;
       append(wrong, blocks);
       wrong.at(bit / 8) ^= static_cast<std::byte>(1U << (bit % 8));
@@ -216,7 +216,7 @@ TEST(Flac, FindsBlocks) {
     if (!place) {
       break;
     }
-    ASSERT_TRUE(info.read_block(all.subspan(at + place->at), memory));
+    ASSERT_TRUE(info.read_block(all.subspan(at).subspan(place->at), memory));
     seen.push_back(place->first);
     at += place->at + 1;
   }

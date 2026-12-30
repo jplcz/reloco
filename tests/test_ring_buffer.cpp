@@ -263,7 +263,8 @@ TEST_F(RingBufferCodecTest, RejectsOversizedFrames) {
   TestHeader giant_pkt{0x1337BEEF, sizeof(TestHeader) + 40};
 
   // 48 bytes cannot fit into a 32-byte capacity ring buffer.
-  auto res = stream.try_write_frame_evicting(giant_pkt, span<const char>("...40 bytes...", 40), get_validator());
+  const reloco::array<char, 40> payload{};
+  auto res = stream.try_write_frame_evicting(giant_pkt, span<const char>(payload), get_validator());
   ASSERT_FALSE(res.has_value());
   EXPECT_EQ(res.error(), error::capacity_exceeded);
   EXPECT_EQ(stream.size(), 0);

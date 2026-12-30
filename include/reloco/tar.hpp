@@ -39,6 +39,7 @@
 #include "detail/text_out.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -171,10 +172,10 @@ struct RELOCO_POINTER extension {
     while (!rest.empty() && rest[0] != '\0') {
       const std::size_t space = rest.find(' ');
       const auto length = rest.substr(0, std::min(space, rest.size())).try_parse<std::uint32_t>();
-      if (!length || *length > rest.size() || *length < space + 2 || rest[*length - 1] != '\n') {
+      if (!length || *length > rest.size() || *length < saturating_sum(space, 2U) || rest[*length - 1] != '\n') {
         return reloco::unexpected(error::bad_message);
       }
-      const string_view record = rest.substr(space + 1, *length - space - 2);
+      const string_view record = rest.substr(space).substr(1, *length - space - 2);
       const std::size_t equals = record.find('=');
       if (equals == string_view::npos) {
         return reloco::unexpected(error::bad_message);

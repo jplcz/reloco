@@ -62,6 +62,7 @@
 #include "detail/database_page.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -359,9 +360,7 @@ private:
     }
 
     [[nodiscard]] std::size_t size() const noexcept { return index_.size(); }
-    [[nodiscard]] span<std::byte> page(std::size_t i) const noexcept {
-      return pages_.subspan(i * page_size_, page_size_);
-    }
+    [[nodiscard]] span<std::byte> page(std::size_t i) const noexcept { return pages_.nth_chunk(i, page_size_); }
     [[nodiscard]] std::uint32_t number(std::size_t i) const noexcept {
       return index_.page_at(static_cast<std::uint32_t>(i));
     }
@@ -388,13 +387,13 @@ private:
     }
     void take(std::size_t i, std::uint32_t number) noexcept {
       index_.add(static_cast<std::uint32_t>(i), number);
-      detail::db_store_u64(notes_.subspan(note_size * i), ++clock_);
+      detail::db_store_u64(notes_.skip_chunks(i, note_size), ++clock_);
     }
     void drop(std::size_t i) noexcept {
       if (number(i) != detail::db_page_index::none) {
         index_.remove(static_cast<std::uint32_t>(i));
       }
-      notes_.subspan(note_size * i, note_size).fill(std::byte{0});
+      notes_.nth_chunk(i, note_size).fill(std::byte{0});
     }
     void clear() noexcept {
       index_.clear();
@@ -486,7 +485,8 @@ private:
       return reloco::unexpected(error::no_space);
     }
     scratch_.fill(std::byte{0});
-    for (std::uint32_t i = 0; i < log_at + shape_.log_pages; ++i) { // also what was in the log of another one
+    for (std::uint32_t i = 0; i < saturating_sum(log_at, shape_.log_pages);
+         ++i) { // also what was in the log of another one
       if (auto r = device_.write(offset(i), scratch_); !r) {
         return r;
       }
@@ -789,7 +789,8 @@ private:
     ++depth_;
   }
   [[nodiscard]] step step_at(std::size_t depth) const noexcept {
-    return {detail::db_load_u32(path_.subspan(8 * depth)), detail::db_load_u32(path_.subspan(8 * depth + 4))};
+    const span<const std::byte> at = path_.nth_chunk(depth, 8);
+    return {detail::db_load_u32(at), detail::db_load_u32(at.subspan(4))};
   }
 
   /** @brief The leaf where @p key is or would be; path_ says how to get there. */
@@ -955,7 +956,7 @@ private:
 
   [[nodiscard]] bool has_room(std::size_t i, std::size_t cell) const noexcept {
     const page p(cache_.page(i));
-    return p.room() >= 2 + (p.is(kind::branch) ? page::max_cell(shape_.page_size) : cell);
+    return p.room() >= saturating_sum(p.is(kind::branch) ? page::max_cell(shape_.page_size) : cell, 2U);
   }
   /** @brief The leaf for @p key, with room for @p cell bytes. Full pages on the way are divided first, so there is
    * always room for the key that this puts into the page above. */
@@ -1147,7 +1148,7 @@ private:
     if (left == p.child(i + 1) || r.is(kind::leaf) != leaf || (!leaf && !(l.is(kind::branch) && r.is(kind::branch)))) {
       return reloco::unexpected(error::bad_message);
     }
-    if (l.room() < r.used() + (leaf ? 0 : 2 + page::cell_head + p.key(i).size())) {
+    if (l.room() < saturating_sum(r.used(), leaf ? 0 : 2 + page::cell_head + p.key(i).size())) {
       return false;
     }
     if (!leaf) { // the key between them comes down

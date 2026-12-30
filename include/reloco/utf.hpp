@@ -33,6 +33,7 @@
 #include "array.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
@@ -67,7 +68,7 @@ struct utf8_encoded {
   array<char, 4> units{};
   std::size_t length = 0;
   [[nodiscard]] constexpr string_view view() const & noexcept RELOCO_LIFETIMEBOUND {
-    return string_view(units.data(), length);
+    return string_view(span<const char>(units).first(length));
   }
   string_view view() const && = delete;
 };
@@ -96,7 +97,7 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
   const auto hi = static_cast<std::uint32_t>(static_cast<std::uint16_t>(text[pos]));
   if (hi < 0xD800u || hi > 0xDFFFu)
     return utf_decoded{static_cast<char32_t>(hi), 1, true};
-  if (hi <= 0xDBFFu && pos + 1 < text.size()) {
+  if (hi <= 0xDBFFu && text.size() - pos > 1) {
 
     const auto lo = static_cast<std::uint32_t>(static_cast<std::uint16_t>(text[pos + 1]));
     if (lo >= 0xDC00u && lo <= 0xDFFFu)

@@ -131,7 +131,7 @@ TEST(Fft, NothingOverflows) {
   constexpr std::size_t n = 1024;
   for (const int sign : {1, -1}) {
     std::vector<complex<q15>> v(n, complex<q15>{make<q15>(sign), make<q15>(0)});
-    reloco::fft<q15, n>::forward(span<complex<q15>>(v.data(), n));
+    reloco::fft<q15, n>::forward(span<complex<q15>>(v).first(n));
     EXPECT_NEAR(as_double(v.at(0).re), sign, 1e-3);
     for (std::size_t i = 1; i < n; ++i) {
       EXPECT_NEAR(as_double(v.at(i).re), 0, 1e-3);
@@ -151,7 +151,7 @@ TEST(Fft, NothingOverflows) {
     for (const q15 v : in) {
       exact.emplace_back(as_double(v));
     }
-    reloco::real_fft<q15, n>::forward(span<const q15>(in.data(), n), span<complex<q15>>(out.data(), out.size()));
+    reloco::real_fft<q15, n>::forward(span<const q15>(in).first(n), span<complex<q15>>(out.data(), out.size()));
     const auto want = slow(exact);
     EXPECT_NEAR(as_double(out.at(0).re), least, 1e-3);
     for (std::size_t k = 0; k < out.size(); ++k) {

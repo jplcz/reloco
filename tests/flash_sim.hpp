@@ -12,6 +12,7 @@
 #include "test_cell.hpp"
 
 #include <reloco/flash_store.hpp>
+#include <reloco/int_ops.hpp>
 #include <reloco/lifetime.hpp>
 #include <reloco/value_ref.hpp>
 
@@ -76,7 +77,8 @@ public:
     RELOCO_UNSAFE("the bounds were checked, or are those of the memory itself") {
       flash_sim &m = **memory_;
       const std::size_t unit = m.shape.program_size;
-      if (at % unit != 0 || data.empty() || data.size() % unit != 0 || at + data.size() > m.bytes.size()) {
+      if (at % unit != 0 || data.empty() || data.size() % unit != 0 ||
+          reloco::saturating_sum(at, data.size()) > m.bytes.size()) {
         ++m.mistakes;
         return reloco::unexpected(reloco::error::invalid_argument);
       }
@@ -118,8 +120,8 @@ public:
       ++m.erases[sector];
       const bool cut = step();
       const unsigned part = cut ? static_cast<unsigned>(m.random() % 4U) : 0U; // of the bytes, how many are left
-      const std::size_t begin = sector * m.shape.sector_size;
-      for (std::size_t i = begin; i < begin + m.shape.sector_size; ++i) {
+      const std::size_t begin = reloco::saturating_product(sector, m.shape.sector_size);
+      for (std::size_t i = begin; i - begin < m.shape.sector_size; ++i) {
         if (!cut || m.random() % 4U >= part) {
           m.bytes[i] = m.shape.erased;
         }

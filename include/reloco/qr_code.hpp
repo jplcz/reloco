@@ -32,6 +32,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "galois.hpp"
+#include "int_ops.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
 
@@ -269,9 +270,10 @@ private:
   }
   [[nodiscard]] static constexpr bool fits(detail::qr::mode m, std::size_t size, unsigned version,
                                            qr_protection p) noexcept {
-    const std::size_t room = detail::qr::layout_of(version, p).all_data * 8;
+    const std::size_t room = saturating_product(detail::qr::layout_of(version, p).all_data, 8U);
     const unsigned count = detail::qr::count_bits(m, version);
-    return size <= room && size < std::size_t{1} << count && 4U + count + detail::qr::text_bits(m, size) <= room;
+    return size <= room && size < std::size_t{1} << count &&
+           saturating_sum(4U, count, detail::qr::text_bits(m, size)) <= room;
   }
 
   constexpr void put(std::size_t &at, unsigned value, unsigned bits) noexcept {
@@ -315,10 +317,10 @@ private:
     }
     const auto [data, all_parity] = words_.as_span().split_at(l.all_data);
     for (std::size_t block = 0; block < l.blocks; ++block) {
-      const span<std::byte> parity = all_parity.subspan(block * l.parity, l.parity);
+      const span<std::byte> parity = all_parity.nth_chunk(block, l.parity);
       const std::size_t start = l.start_of(block);
-      for (std::size_t i = start; i < start + l.size_of(block); ++i) {
-        const std::byte factor = data[i] ^ parity[0];
+      for (const std::byte b : data.subspan(start, l.size_of(block))) {
+        const std::byte factor = b ^ parity[0];
         for (std::size_t k = 0; k + 1 < l.parity; ++k) {
           parity[k] = parity[k + 1];
         }

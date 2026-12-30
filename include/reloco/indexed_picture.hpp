@@ -34,6 +34,7 @@
 #include "detail/compat.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "optional_ref.hpp"
@@ -73,7 +74,7 @@ struct RELOCO_POINTER indexed_picture {
   }
   /** @brief The bytes of the row @p y, for a valid picture that has it. */
   [[nodiscard]] constexpr span<const std::byte> row(std::uint32_t y) const noexcept {
-    return pixels.subspan((stride == 0 ? row_bytes() : stride) * y, row_bytes());
+    return pixels.skip_chunks(y, stride == 0 ? row_bytes() : stride).first(row_bytes());
   }
 };
 
@@ -522,7 +523,7 @@ RELOCO_NOINLINE inline void shrink(color_counts count, color_box &box) noexcept 
       for (std::size_t axis = 0; axis < 3; ++axis) {
         wide = std::max<std::uint64_t>(wide, static_cast<std::uint64_t>(b.high[axis] - b.low[axis]));
       }
-      if (wide * b.pixels > most) {
+      if (saturating_product(wide, b.pixels) > most) {
         most = wide * b.pixels;
         largest = i;
       }

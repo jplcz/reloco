@@ -209,7 +209,7 @@ private:
       }
       const auto end = std::find(have.begin(), have.end(), delimiter);
       const bool found = end != have.end();
-      const std::size_t wanted = static_cast<std::size_t>(end - have.begin()) + (found ? 1 : 0);
+      const std::size_t wanted = std::min(static_cast<std::size_t>(end - have.begin()), have.size()) + (found ? 1 : 0);
       const std::size_t part = std::min(wanted, max - count);
       if (const auto r = append(have.first(part)); !r) {
         return reloco::unexpected(r.error());

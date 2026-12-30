@@ -218,7 +218,7 @@ private:
     if (name.empty()) {
       return reloco::unexpected(error::bad_message);
     }
-    value = pair.substr(equals + 1).trim_ascii();
+    value = pair.substr(equals).substr(1).trim_ascii();
     while (end != string_view::npos) {
       header = header.substr(end + 1);
       end = header.find(';');

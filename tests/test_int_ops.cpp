@@ -266,3 +266,16 @@ TEST(IntOpsTest, CheckedCastSameTypeAlwaysSucceeds) {
 // actually be *evaluated* as a constant expression in C++17 mode -- see
 // `wrapping.hpp`/`saturating.hpp` and `docs/reference.md` for the same
 // caveat.
+
+TEST(IntOpsTest, SaturatingSumsAndProductsStopAtTheGreatestNumber) {
+  constexpr std::size_t most = std::numeric_limits<std::size_t>::max();
+  static_assert(reloco::saturating_sum(2U, 3U) == 5U);
+  static_assert(reloco::saturating_sum(most, std::size_t{1}) == most);
+  EXPECT_EQ(reloco::saturating_sum(std::uint32_t{0xFFFFFFFF}, std::uint32_t{1}),
+            std::size_t{0xFFFFFFFF} + (most > 0xFFFFFFFF));
+  EXPECT_EQ(reloco::saturating_sum(std::size_t{1}, most - 2, std::size_t{1}), most);
+  EXPECT_EQ(reloco::saturating_sum(std::size_t{1}, most - 2, std::size_t{9}, std::size_t{9}), most);
+  EXPECT_EQ(reloco::saturating_product(std::size_t{6}, std::size_t{7}), 42U);
+  EXPECT_EQ(reloco::saturating_product(most, std::size_t{0}), 0U);
+  EXPECT_EQ(reloco::saturating_product(most / 2 + 1, std::size_t{2}), most);
+}

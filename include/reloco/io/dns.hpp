@@ -32,6 +32,7 @@
  */
 
 #include "../detail/compat.hpp"
+#include "../int_ops.hpp"
 #include "../net/dns.hpp"
 #include "sockets.hpp"
 
@@ -335,7 +336,7 @@ private:
   /** @brief Sends the open questions to the next server. */
   void next_server() noexcept {
     const auto &servers = names().servers;
-    while (attempt_ < servers.size() * names().attempts) {
+    while (attempt_ < saturating_product(servers.size(), names().attempts)) {
       server_ = servers[attempt_ % servers.size()];
       ++attempt_;
       auto s = udp_bind(server_->is_ipv4() ? reloco::net::socket_address(reloco::net::ipv4_address::any(), 0)
@@ -471,11 +472,12 @@ private:
     RELOCO_UNSAFE("as in the constructor; the stream and the question stay while the operation runs") {
       const self_pointer self(this);
       const question &q = questions_[asked_];
-      async_write(write_, *stream_, q.bytes.as_span().first(2 + q.size), [self](result<std::size_t> n) noexcept {
-        if (self->proceed()) {
-          self->read_stream(!self->due_ && n, true);
-        }
-      });
+      async_write(write_, *stream_, q.bytes.as_span().first(std::min(q.size, q.bytes.size() - 2) + 2),
+                  [self](result<std::size_t> n) noexcept {
+                    if (self->proceed()) {
+                      self->read_stream(!self->due_ && n, true);
+                    }
+                  });
     }
   }
   /** @brief Reads the size of the answer, or then the answer. */

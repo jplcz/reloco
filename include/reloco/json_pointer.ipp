@@ -118,7 +118,7 @@ struct RELOCO_POINTER place {
   if (!at) {
     return reloco::unexpected(at.error());
   }
-  return place{*at, pointer.substr(last + 1)};
+  return place{*at, pointer.substr(last).substr(1)};
 }
 [[nodiscard]] RELOCO_NOINLINE inline result<void> add(json &document, string_view pointer,
                                                       json value RELOCO_LIFETIME_CAPTURE_BY(document)) noexcept {

@@ -39,6 +39,7 @@
 #include "array.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -71,7 +72,8 @@ struct zstd_frame_info {
 [[nodiscard]] constexpr std::uint64_t zstd_window_size(const zstd_frame_info &f) noexcept {
   constexpr std::uint64_t block = std::uint64_t{128} * 1024;
   const std::uint64_t piece = f.window < block ? f.window : block;
-  return f.content_size.has_value() && *f.content_size < f.window + piece ? *f.content_size : f.window + piece;
+  const std::uint64_t whole = saturating_sum(f.window, piece);
+  return f.content_size.has_value() && *f.content_size < whole ? *f.content_size : whole;
 }
 
 /** @brief What a step of `zstd_decoder` has done. */

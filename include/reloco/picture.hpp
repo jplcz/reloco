@@ -272,7 +272,7 @@ struct RELOCO_POINTER picture {
   }
   /** @brief The pixels of the row @p y, for a valid picture that has it. */
   [[nodiscard]] constexpr span<const std::byte> row(std::uint32_t y) const noexcept {
-    return pixels.subspan((stride == 0 ? row_bytes() : stride) * y, row_bytes());
+    return pixels.skip_chunks(y, stride == 0 ? row_bytes() : stride).first(row_bytes());
   }
 };
 

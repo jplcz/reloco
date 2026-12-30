@@ -117,7 +117,7 @@ template <typename Code> void check_reed_solomon(unsigned seed) {
       (p < size ? got.at(p) : sent[p - size]) ^= flip;
       wrong += flip != std::byte{0} ? 1U : 0U;
     }
-    const auto fixed = Code::decode(room(got), sent.as_span(), span<const std::size_t>(at.data(), lost));
+    const auto fixed = Code::decode(room(got), sent.as_span(), span<const std::size_t>(at).first(lost));
     ASSERT_TRUE(fixed) << size << ' ' << lost << ' ' << errors;
     EXPECT_EQ(*fixed, wrong);
     ASSERT_EQ(got, data);
@@ -191,7 +191,7 @@ TEST(ErasureCodeTest, RebuildsAnyLoss) {
         ASSERT_EQ(static_cast<bool>(r), lost.size() <= parity);
         for (std::size_t i = 0; i < count; ++i) {
           if (r) {
-            ASSERT_TRUE(std::equal(all[i].begin(), all[i].end(), good.at(i).begin())) << mask;
+            ASSERT_TRUE(std::equal(all[i].begin(), all[i].end(), good.at(i).begin(), good.at(i).end())) << mask;
           }
           blocks.at(i).copy_from(room(good.at(i)));
         }
@@ -226,7 +226,7 @@ TEST(ErasureCodeTest, AllBlocksThereCanBe) {
   reloco::erasure_workspace<16> work;
   ASSERT_TRUE(reloco::erasure_rebuild(all, 240, which, work));
   for (std::size_t i = 0; i < 256; ++i) {
-    EXPECT_TRUE(std::equal(blocks.at(i).begin(), blocks.at(i).end(), good.at(i).begin()));
+    EXPECT_TRUE(std::equal(blocks.at(i).begin(), blocks.at(i).end(), good.at(i).begin(), good.at(i).end()));
   }
 
   bytes change = noise(random, 8); // of block 7
@@ -238,7 +238,7 @@ TEST(ErasureCodeTest, AllBlocksThereCanBe) {
   }
   const bytes updated(all[255].begin(), all[255].end());
   reloco::erasure_encode(all, 240);
-  EXPECT_TRUE(std::equal(all[255].begin(), all[255].end(), updated.begin()));
+  EXPECT_TRUE(std::equal(all[255].begin(), all[255].end(), updated.begin(), updated.end()));
 }
 
 template <typename Word> void check_secded() {

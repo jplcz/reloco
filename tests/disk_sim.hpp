@@ -47,7 +47,7 @@ struct disk_sim {
     steps_left = ~std::size_t{0};
   }
   static void copy_sector(std::size_t at, const std::vector<std::byte> &from, std::vector<std::byte> &to) {
-    for (std::size_t i = at; i < at + sector; ++i) {
+    for (std::size_t i = at; i - at < sector; ++i) {
       to.at(i) = from.at(i);
     }
   }

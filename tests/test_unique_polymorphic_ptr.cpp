@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/heap_allocator.hpp>
+#include <reloco/int_ops.hpp>
 #include <reloco/unique_polymorphic_ptr.hpp>
 
 #include <cstddef>
@@ -57,7 +58,8 @@ template <> struct reloco::allocator_traits<padded_tag> {
   using context_type = void;
   static result<mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
     RELOCO_UNSAFE("test code: pointer fields are set to live objects the test made") {
-      auto blk = allocator_traits<heap_allocator_tag>::allocate(bytes + 16, alignment);
+      auto blk = allocator_traits<heap_allocator_tag>::allocate(reloco::checked_add<std::size_t>(bytes, 16).value(),
+                                                                alignment);
       if (!blk)
         return blk;
       return mem_block{blk->ptr, blk->size};

@@ -58,6 +58,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "function_ref.hpp"
+#include "int_ops.hpp"
 #include "key_exchange.hpp"
 #include "lifetime.hpp"
 #include "ml_kem.hpp"
@@ -385,7 +386,7 @@ public:
   }
   /** @brief That text and the first @p size bytes of the packet. */
   [[nodiscard]] span<const std::byte> with_text(std::size_t size) const noexcept RELOCO_LIFETIMEBOUND {
-    return in_.subspan(packet_at_ - before_packet, before_packet + size);
+    return in_.subspan(packet_at_ - before_packet).first(saturating_sum(before_packet, size));
   }
   void wipe() noexcept {
     secure_wipe(in_.subspan(packet_at_, packet_size_));
@@ -538,24 +539,24 @@ public:
     if (out_.size() - end_ < around) {
       return reloco::unexpected(error::busy);
     }
-    const std::size_t size = *written;
+    const std::size_t size = std::min(*written, out_.size());
     const std::size_t tag = seals_.has_value() ? tag_size : 0;
     const std::size_t block = tag != 0 ? 16 : 8;
     const std::size_t used = 2 + size + (tag != 0 ? 0 : length_size); // that has to fill blocks
     std::size_t padding = block - used % block;
     padding += padding < 4 ? block : 0;
-    const std::size_t length = 2 + size + padding;
-    const span<std::byte> all = out_.subspan(end_, length_size + length + tag);
+    const std::size_t length = 2 + size + std::min(padding, 2 * block);
+    const span<std::byte> all = out_.subspan(end_).first(length_size + length + tag);
     writer w(all);
     w.number(static_cast<std::uint32_t>(length));
     w.byte(static_cast<std::uint8_t>(padding));
-    all.subspan(length_size + 2 + size, padding).fill(std::byte{0});
+    all.subspan(length_size).subspan(2).subspan(size, padding).fill(std::byte{0});
     if (tag != 0) {
       const auto made = seals_->seal(all.subspan(length_size, length), all.first(length_size));
       if (!made) {
         return reloco::unexpected(made.error());
       }
-      all.subspan(length_size + length).copy_from(made->as_span());
+      all.subspan(length_size).subspan(length).copy_from(made->as_span());
     }
     end_ += all.size();
     return {};
@@ -1359,7 +1360,7 @@ private:
     const std::size_t head = errors ? 12 : 8;
     const std::size_t room = output_.free_room();
     blocked_ = !data.empty();
-    if (exchange_ != exchange::none || room <= output_.around + head) {
+    if (exchange_ != exchange::none || room <= saturating_sum(output_.around, head)) {
       return std::size_t{0};
     }
     const std::size_t n = std::min({data.size(), room - output_.around - head, static_cast<std::size_t>(window_out_),

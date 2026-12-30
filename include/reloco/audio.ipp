@@ -242,9 +242,9 @@ RELOCO_API resample_progress resample(const resample_rows &filter, resample_plac
     const std::uint64_t where = (place.at * scale >> 16U) * filter.phases; // in 2^-32 of a phase
     const auto row = std::min(static_cast<std::size_t>(where >> 32U), filter.phases - 1);
     const auto part = static_cast<std::int64_t>(where >> 17U & 0x7FFFU);
-    const span<const std::int16_t> before = filter.all.subspan(row * taps, taps);
-    const span<const std::int16_t> after = filter.all.subspan((row + 1) * taps, taps);
-    const span<const std::int16_t> window = past.subspan(place.next * channels, taps * channels);
+    const span<const std::int16_t> before = filter.all.nth_chunk(row, taps);
+    const span<const std::int16_t> after = filter.all.nth_chunk(row + 1, taps);
+    const span<const std::int16_t> window = past.skip_chunks(place.next, channels);
     for (std::size_t c = 0; c < channels; ++c) {
       std::int64_t a = 0;
       std::int64_t b = 0;
@@ -287,7 +287,8 @@ RELOCO_API void mix_into(span<std::int32_t> sum, span<const std::int16_t> in, st
   detail::audio::ramp gains(gain, in.size() / channels);
   for (std::size_t i = 0; i < in.size(); i += channels) {
     const std::int64_t now = gains.next();
-    for (std::size_t c = i; c < i + channels; ++c) {
+    for (std::size_t n = 0; n < channels; ++n) {
+      const std::size_t c = i + n;
       RELOCO_UNSAFE("in has whole frames, and sum is as long") {
         std::int32_t &s = sum.unchecked_at(c);
         s = detail::audio::added(s, in.unchecked_at(c), now);

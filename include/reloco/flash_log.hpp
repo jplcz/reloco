@@ -46,6 +46,7 @@
 #include "detail/flash_access.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -82,7 +83,8 @@ public:
   /** @brief Looks for the newest record. Reads only; `invalid_argument` if the geometry cannot be used. */
   [[nodiscard]] static result<flash_log> open(Flash flash) noexcept {
     flash_log out(std::move(flash));
-    if (!out.is_possible() || out.shape_.sector_size < out.body_offset() + out.padded(record_header + 1)) {
+    if (!out.is_possible() ||
+        out.shape_.sector_size < saturating_sum(out.body_offset(), out.padded(record_header + 1))) {
       return reloco::unexpected(error::invalid_argument);
     }
     if (auto r = out.find_head(); !r) {

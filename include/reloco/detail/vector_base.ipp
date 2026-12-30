@@ -74,7 +74,10 @@ RELOCO_API result<void> unowned_vector_base::try_reserve_base(const vector_opera
     return reloco::unexpected(error::capacity_exceeded);
 
   const std::size_t elem_size = type.element_size;
-  const std::size_t required_bytes = new_cap * elem_size;
+  const auto fitting_bytes = checked_mul(new_cap, elem_size);
+  if (!fitting_bytes)
+    return reloco::unexpected(fitting_bytes.error());
+  const std::size_t required_bytes = *fitting_bytes;
 
   RELOCO_DEBUG_ASSERT(max_inline <= max_cap, "Inline capacity larger than heap capacity");
 
@@ -221,7 +224,10 @@ RELOCO_API result<void> unowned_vector_base::shrink_to_base(const vector_operati
     return {};
   }
 
-  const std::size_t target_bytes = target * elem_size;
+  const auto fitting_bytes = checked_mul(target, elem_size);
+  if (!fitting_bytes)
+    return reloco::unexpected(fitting_bytes.error());
+  const std::size_t target_bytes = *fitting_bytes;
 
   if (type.is_trivially_relocatable() && alloc.can_reallocate()) {
     auto res = alloc.reallocate(data_, cap_ * elem_size, target_bytes, type.element_alignment);
@@ -643,7 +649,10 @@ RELOCO_API result<void> unowned_deque_base::try_reserve_base(const vector_operat
     return reloco::unexpected(error::capacity_exceeded);
 
   const std::size_t elem_size = type.element_size;
-  const std::size_t required_bytes = new_cap * elem_size;
+  const auto fitting_bytes = checked_mul(new_cap, elem_size);
+  if (!fitting_bytes)
+    return reloco::unexpected(fitting_bytes.error());
+  const std::size_t required_bytes = *fitting_bytes;
 
   RELOCO_DEBUG_ASSERT(max_inline <= max_cap, "Inline capacity larger than heap capacity");
 
@@ -910,7 +919,9 @@ RELOCO_API result<void> unowned_deque_base::try_make_contiguous_base(const vecto
   }
 
   // Hard Case (F < L1 && F < L2): Very little free space (or completely full).
-  auto temp_res = alloc.allocate(L2 * elem_size, type.element_alignment);
+  const auto temp_size = checked_mul(L2, elem_size);
+  auto temp_res = temp_size ? alloc.allocate(*temp_size, type.element_alignment)
+                            : result<mem_block>(reloco::unexpected(temp_size.error()));
 
   if (!temp_res) {
     // Fallback: forcefully expand capacity by 1, which inherently calls
@@ -1030,7 +1041,7 @@ RELOCO_API result<void> unowned_deque_base::try_erase_at_base(const vector_opera
     // Shift logical [0, index) RIGHT by 1
     if (index > 0) {
       const std::size_t src_start = head_;
-      const std::size_t src_end = head_ + index;
+      const std::size_t src_end = saturating_sum(head_, index);
 
       if (src_end <= cap_) {
         if (src_end < cap_) {
@@ -1078,7 +1089,7 @@ RELOCO_API result<void> unowned_deque_base::try_erase_at_base(const vector_opera
       std::size_t src_start = physical_idx + 1;
       if (src_start >= cap_)
         src_start -= cap_;
-      const std::size_t src_end = src_start + to_move;
+      const std::size_t src_end = saturating_sum(src_start, to_move);
 
       if (src_end <= cap_) {
         if (src_start > 0) {

@@ -55,6 +55,7 @@
 #include "detail/assert.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "iterator.hpp"
 #include "lifetime.hpp"
 #include "rc.hpp"
@@ -149,7 +150,7 @@ public:
   [[nodiscard]] constexpr const std::byte *data() const noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
 
   [[nodiscard]] constexpr span<const std::byte> as_span() const noexcept RELOCO_LIFETIMEBOUND {
-    return span<const std::byte>(ptr_, len_);
+    RELOCO_UNSAFE("the pointer and the length are this buffer's own") { return span<const std::byte>(ptr_, len_); }
   }
 
   [[nodiscard]] std::byte operator[](std::size_t index) const noexcept {
@@ -422,11 +423,11 @@ public:
   [[nodiscard]] constexpr const std::byte *data() const && = delete;
 
   [[nodiscard]] constexpr span<std::byte> as_span() & noexcept RELOCO_LIFETIMEBOUND {
-    return span<std::byte>(data_, len_);
+    RELOCO_UNSAFE("the pointer and the length are this buffer's own") { return span<std::byte>(data_, len_); }
   }
 
   [[nodiscard]] constexpr span<const std::byte> as_span() const & noexcept RELOCO_LIFETIMEBOUND {
-    return span<const std::byte>(data_, len_);
+    RELOCO_UNSAFE("the pointer and the length are this buffer's own") { return span<const std::byte>(data_, len_); }
   }
 
   [[nodiscard]] constexpr span<const std::byte> as_span() const && = delete;

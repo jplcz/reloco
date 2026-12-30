@@ -28,6 +28,7 @@
 #include "crc.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "span.hpp"
 
 #include <algorithm>

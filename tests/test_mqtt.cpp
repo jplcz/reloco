@@ -82,7 +82,7 @@ struct talk {
   template <typename F> static error write(std::string &last, F f) {
     std::vector<std::byte> out(400);
     const result<std::size_t> n = f(span<std::byte>(out.data(), out.size()));
-    last = n ? text(span<const std::byte>(out.data(), *n)) : "";
+    last = n ? text(span<const std::byte>(out).first(*n)) : "";
     return error_of(n);
   }
   error connect(const mqtt::connect_options &o = {}) {
@@ -619,7 +619,7 @@ protected:
       EXPECT_TRUE(run_ready(r, reloco::duration::from_millis(1)));
       std::vector<std::byte> room(size - got.size());
       if (const auto n = s.read({room.data(), room.size()}); n) {
-        got += text(span<const std::byte>(room.data(), *n));
+        got += text(span<const std::byte>(room).first(*n));
       }
     }
     return got;

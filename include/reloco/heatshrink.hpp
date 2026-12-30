@@ -31,6 +31,7 @@
 #include "detail/assert.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "span.hpp"
 
@@ -104,7 +105,7 @@ public:
   [[nodiscard]] bool can_end() const noexcept {
     return !failed_ && copy_ == 0 && bits_ == 0 &&
            (part_ == part::tag || (part_ == part::distance && count_ + 1U < 8U) ||
-            (part_ == part::length && distance_ == 1 && count_ + 1U + format_.window_bits < 8U));
+            (part_ == part::length && distance_ == 1 && saturating_sum(count_, 1U, format_.window_bits) < 8U));
   }
   /** @brief Begins with other data. */
   void reset() noexcept {
@@ -249,7 +250,7 @@ struct heatshrink_copy {
   const std::size_t copy_cost = std::size_t{1} + format.window_bits + format.lookahead_bits;
   for (std::size_t at = 0; at < in.size();) {
     const detail::heatshrink_copy c = detail::heatshrink_find(in, at, format);
-    if (c.size * 9 > copy_cost) {
+    if (saturating_product(c.size, 9U) > copy_cost) {
       bits.put(0, 1);
       bits.put(static_cast<std::uint32_t>(c.distance - 1), format.window_bits);
       bits.put(static_cast<std::uint32_t>(c.size - 1), format.lookahead_bits);

@@ -339,7 +339,7 @@ private:
       need_dictionary = false;
     }
     if (control < 0x80) {
-      const std::size_t size = two(0) + 1;
+      const std::size_t size = (std::size_t{two(0)} & 0xFFFFU) + 1;
       at += head;
       if (size > in.size() - at) {
         return reloco::unexpected(error::bad_message);
@@ -349,8 +349,8 @@ private:
       at += size;
       continue;
     }
-    const std::size_t size = ((control & 0x1FU) << 16U | two(0)) + 1;
-    const std::size_t packed = two(2) + 1;
+    const std::size_t size = (std::size_t{(control & 0x1FU) << 16U | two(0)} & 0x1F'FFFFU) + 1;
+    const std::size_t packed = (std::size_t{two(2)} & 0xFFFFU) + 1;
     if (control >= 0xC0) {
       const auto ok = to.set_properties(in[at + 4]);
       if (!ok) {
@@ -406,7 +406,7 @@ inline void undo_x86(span<std::byte> b, std::uint32_t start) noexcept {
       ++i;
       continue;
     }
-    const std::uint32_t here = start + static_cast<std::uint32_t>(i);
+    const std::uint32_t here = wrapping_add(start, static_cast<std::uint32_t>(i)); // an address of the program
     const std::uint32_t offset = here - last;
     last = here;
     mask = offset > 5 ? 0U : mask;
@@ -451,7 +451,7 @@ inline void undo_thumb(span<std::byte> b, std::uint32_t start) noexcept {
 }
 inline void undo_riscv(span<std::byte> b, std::uint32_t start) noexcept {
   for (std::size_t i = 0; i + 8 <= b.size(); i += 2) {
-    const std::uint32_t here = start + static_cast<std::uint32_t>(i);
+    const std::uint32_t here = wrapping_add(start, static_cast<std::uint32_t>(i)); // an address of the program
     const std::uint32_t first = load32(b, i);
     if ((first & 0xFFU) == 0xEFU) { // jal, to ra or t0
       if ((first >> 8U & 0x0DU) != 0) {
@@ -809,7 +809,8 @@ RELOCO_API result<xz_result> xz_decompress(span<const std::byte> in, span<std::b
     r.produced += b->produced;
   }
   const auto x = detail::lzma::read_index(in.subspan(r.consumed));
-  if (!x || !(x->all == seen) || !detail::lzma::is_footer(in.subspan(r.consumed + x->length), flags, x->length)) {
+  if (!x || !(x->all == seen) ||
+      !detail::lzma::is_footer(in.subspan(r.consumed).subspan(x->length), flags, x->length)) {
     return reloco::unexpected(error::bad_message);
   }
   r.consumed += x->length + 12;

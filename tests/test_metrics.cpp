@@ -77,8 +77,9 @@ TEST(Metrics, Histogram) {
             std::string::npos)
       << got;
   EXPECT_NE(got.find("s_count{m=\"get\"} 4\n"), std::string::npos);
-  const std::size_t sum = got.find("s_sum{m=\"get\"} ") + 15;
-  EXPECT_NEAR(std::stod(got.substr(sum)), 3.043, 3.043 / 32);
+  const std::size_t sum = got.find("s_sum{m=\"get\"} ");
+  ASSERT_NE(sum, std::string::npos);
+  EXPECT_NEAR(std::stod(got.substr(sum).substr(15)), 3.043, 3.043 / 32);
 }
 
 TEST(Metrics, Mistakes) {

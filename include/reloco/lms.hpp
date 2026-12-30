@@ -79,7 +79,7 @@ struct RELOCO_POINTER public_key {
   RELOCO_ASSIGN_OR_RETURN(const parameters p, find_parameters(k.tree, k.ots));
   RELOCO_ASSIGN_OR_RETURN(k.id, in.try_read_bytes(16));
   RELOCO_ASSIGN_OR_RETURN(k.root, in.try_read_bytes(p.size));
-  k.whole = all.first(24 + p.size);
+  k.whole = all.first(all.size() - in.remaining_bytes().size());
   return k;
 }
 
@@ -157,7 +157,7 @@ inline constexpr std::uint16_t for_node = 0x8383;
   begin(key, id, s.leaf, for_key);
   for (std::size_t i = 0; i < p.digits; ++i) {
     sha256_digest value{};
-    value.as_span().first(p.size).copy_from(s.chains.subspan(i * p.size, p.size));
+    value.as_span().first(p.size).copy_from(s.chains.nth_chunk(i, p.size));
     const unsigned from =
         i < of_digest ? digit(digest.as_span(), i, p.width) : digit(checksum.as_span(), i - of_digest, p.width);
     RELOCO_RETURN_IF_ERROR(run_chain(id, s.leaf, i, from, end, p.size, value));
@@ -175,7 +175,7 @@ inline constexpr std::uint16_t for_node = 0x8383;
     RELOCO_ASSIGN_OR_RETURN(value, h.update(value.as_span().first(p.size)).finish());
   }
   for (std::size_t i = 0; i < p.height; ++i) {
-    const span<const std::byte> other = s.path.subspan(i * p.size, p.size);
+    const span<const std::byte> other = s.path.nth_chunk(i, p.size);
     sha256_hasher h;
     begin(h, key.id, node / 2, for_node);
     if (node % 2 != 0) {

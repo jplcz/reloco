@@ -36,6 +36,7 @@
 #include "detail/assert.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "secure_wipe.hpp"
@@ -433,19 +434,20 @@ private:
   [[nodiscard]] bool encode_rest(std::size_t from) noexcept {
     const std::size_t n = out_ - from;
     const std::size_t encoded = base64_encoded_size(n);
-    if (from + encoded + 2 > memory_.size()) {
+    if (saturating_sum(from, encoded, 2U) > memory_.size()) {
       return false;
     }
     // From the back: 3 bytes are read before the 4 characters that take their place, and more, are written.
     for (std::size_t group = (n + 2) / 3; group-- > 0;) {
       array<std::byte, 3> in{};
       const std::size_t size = std::min<std::size_t>(3, n - group * 3);
-      in.as_span().first(size).copy_from(span<const std::byte>(memory_).subspan(from + group * 3, size));
+      in.as_span().first(size).copy_from(
+          span<const std::byte>(memory_).subspan(from).skip_chunks(group, 3).first(size));
       array<char, 4> text{};
       if (!base64_encode(span<const std::byte>(in).first(size), text.as_span())) {
         return false;
       }
-      memory_.subspan(from + group * 4, 4).copy_from(string_view(span<const char>(text)).as_bytes());
+      memory_.subspan(from).nth_chunk(group, 4).copy_from(string_view(span<const char>(text)).as_bytes());
       secure_wipe(in);
       secure_wipe(text);
     }
@@ -455,7 +457,7 @@ private:
   // A command and what follows it in base64: begin_encoded, put(), end_encoded.
 
   [[nodiscard]] bool begin_encoded(string_view command, std::size_t size) noexcept {
-    if (command.size() + base64_encoded_size(size) + 2 > memory_.size()) {
+    if (saturating_sum(command.size(), base64_encoded_size(size), 2U) > memory_.size()) {
       return false;
     }
     begin_line();
@@ -575,7 +577,7 @@ private:
   /** @brief Adds a line to the text of the reply, unless that would leave no room for the longest line. */
   void keep(std::size_t from, std::size_t to) noexcept {
     const std::size_t size = to - from + (kept_ == 0 ? 0 : 1);
-    if (kept_ + size > memory_.size() / 2) {
+    if (saturating_sum(kept_, size) > memory_.size() / 2) {
       return;
     }
     if (kept_ != 0) {

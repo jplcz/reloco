@@ -826,7 +826,7 @@ template <typename T> result<T> json::get() const & noexcept {
     if (type_ != json_type::binary) {
       return reloco::unexpected(error::invalid_argument);
     }
-    return span<const std::byte>(data_, size_);
+    RELOCO_UNSAFE("a binary value refers to size_ bytes") { return span<const std::byte>(data_, size_); }
 #ifdef RELOCO_ENABLE_FLOAT
   } else if constexpr (std::is_same_v<T, double>) {
     switch (type_) {

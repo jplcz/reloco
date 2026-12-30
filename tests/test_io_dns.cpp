@@ -132,9 +132,9 @@ std::string name_in(const bytes &query) {
   return s.substr(0, s.size() - 1);
 }
 
-socket_address address(const char *text) {
+socket_address address(reloco::string_view text) {
   const auto a = socket_address::parse(text);
-  EXPECT_TRUE(a) << text;
+  EXPECT_TRUE(a) << text.to_std();
   return a ? *a : socket_address(net::ipv4_address::any(), 0);
 }
 
@@ -179,7 +179,7 @@ TEST(DnsTest, Queries) {
                                  std::string(300, 'a'), "a\0b"s}) {
     EXPECT_EQ(refused(bad), error::invalid_argument) << bad;
   }
-  const auto n = dns::write_query({room.data(), 20}, 1, "example.org", dns::record_type::a);
+  const auto n = dns::write_query(reloco::span<std::byte>(room).first(20), 1, "example.org", dns::record_type::a);
   EXPECT_FALSE(n);
 }
 
@@ -402,7 +402,7 @@ protected:
     config.timeout = reloco::duration::from_secs(5); // or a busy computer makes it ask again
   }
   void use(const socket_address &a) { ASSERT_TRUE(config.servers.try_push_back(a)); }
-  static void start(io::dns_lookup<reactor> &op, const char *host,
+  static void start(io::dns_lookup<reactor> &op, reloco::string_view host,
                     const test_cell<outcome> &to RELOCO_LIFETIME_CAPTURE_BY(op)) {
     auto name = reloco::string::try_create(host);
     ASSERT_TRUE(name);
@@ -425,7 +425,7 @@ TEST_F(IoDnsTest, WithoutAServer) {
   ASSERT_TRUE(config.hosts.try_append("10.1.2.3 printer\n"));
   const test_cell<outcome> got{};
   io::dns_lookup<reactor> op(r, config);
-  auto lookup = [&](const char *host) {
+  auto lookup = [&](reloco::string_view host) {
     start(op, host, got);
     EXPECT_EQ(got->calls, 0); // never from inside start
     EXPECT_TRUE(r.run());

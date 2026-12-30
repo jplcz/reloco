@@ -35,9 +35,10 @@ RELOCO_API result<bytes> bytes::try_copy_from(span<const std::byte> data, alloca
 }
 
 RELOCO_API result<void> bytes_mut::try_reserve(std::size_t additional) noexcept {
-  const std::size_t required = len_ + additional;
-  if (required < len_) // overflow
-    return reloco::unexpected(error::integer_overflow);
+  const auto sum = checked_add(len_, additional);
+  if (!sum)
+    return reloco::unexpected(sum.error());
+  const std::size_t required = *sum;
   if (required <= capacity_)
     return {};
 

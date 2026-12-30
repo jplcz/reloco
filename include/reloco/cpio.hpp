@@ -77,7 +77,7 @@ inline constexpr string_view trailer = "TRAILER!!!";
 /** @brief Number @p i of those in a header, 8 hexadecimal digits each. */
 [[nodiscard]] constexpr optional<std::uint32_t> field(span<const std::byte> header, std::size_t i) noexcept {
   std::uint32_t v = 0;
-  for (const std::byte b : header.subspan(6 + 8 * i, 8)) {
+  for (const std::byte b : header.subspan(6).nth_chunk(i, 8)) {
     const auto c = std::to_integer<unsigned>(b);
     const unsigned little = c | 0x20U;
     if ((c < '0' || c > '9') && (little < 'a' || little > 'f')) {

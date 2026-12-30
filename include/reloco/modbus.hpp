@@ -41,6 +41,7 @@
 #include "crc.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -492,7 +493,7 @@ struct rtu {
     if (!size) {
       return reloco::unexpected(size.error());
     }
-    if (*size == 0 || in.size() < *size + 3) {
+    if (*size == 0 || in.size() < 3 || *size > in.size() - 3) {
       return optional<frame>();
     }
     const std::uint16_t sum = crc16_modbus::compute(in.first(*size + 1));

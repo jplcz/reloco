@@ -30,6 +30,7 @@
 #include "detail/compat.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "picture.hpp"
 #include "span.hpp"
@@ -170,7 +171,7 @@ struct RELOCO_POINTER row_values {
 [[nodiscard]] RELOCO_NOINLINE inline row_values row_of(const yuv_picture &from, std::uint32_t y) noexcept {
   const std::size_t stride = from.row_stride();
   const std::size_t half = stride / 2 + stride % 2;
-  const span<const std::byte> row = from.bytes.subspan(stride * y);
+  const span<const std::byte> row = from.bytes.skip_chunks(y, stride);
   values luma{row, 1};
   values u;
   values v;
@@ -180,15 +181,16 @@ struct RELOCO_POINTER row_values {
     u = {row.subspan(1 - first), 4};
     v = {row.subspan(3 - first), 4};
   } else {
-    const span<const std::byte> chroma = from.bytes.subspan(stride * from.height);
+    const span<const std::byte> chroma = from.bytes.skip_chunks(from.height, stride);
     const std::size_t line = y / 2;
     if (from.layout == yuv_layout::i420) {
-      u = {chroma.subspan(half * line), 1};
-      v = {chroma.subspan(half * (std::size_t{from.height} / 2 + from.height % 2 + line)), 1};
+      u = {chroma.skip_chunks(line, half), 1};
+      v = {chroma.skip_chunks(std::size_t{from.height} / 2 + from.height % 2 + line, half), 1};
     } else {
       const std::size_t first = from.layout == yuv_layout::nv12 ? 0 : 1;
-      u = {chroma.subspan(half * 2 * line + first), 2};
-      v = {chroma.subspan(half * 2 * line + 1 - first), 2};
+      const span<const std::byte> both = chroma.skip_chunks(line * 2, half);
+      u = {both.subspan(first), 2};
+      v = {both.subspan(1 - first), 2};
     }
   }
   return {luma, u, v};
@@ -200,8 +202,9 @@ RELOCO_NOINLINE inline void load(const factors &f, const row_values &row, std::s
   const values u = row.u;
   const values v = row.v;
   const std::size_t last = x + to.size() - 1;
-  RELOCO_ASSERT(!to.empty() && last * y.step < y.from.size() && last / 2 * u.step < u.from.size() &&
-                    last / 2 * v.step < v.from.size(),
+  RELOCO_ASSERT(!to.empty() && saturating_product(last, y.step) < y.from.size() &&
+                    saturating_product(last / 2, u.step) < u.from.size() &&
+                    saturating_product(last / 2, v.step) < v.from.size(),
                 "yuv: fewer pixels than asked for");
   for (color &c : to) {
     RELOCO_UNSAFE("x is at most the last pixel, whose values are there: asserted above") {
@@ -244,7 +247,7 @@ RELOCO_NOINLINE inline void take_row(const factors &f, const row_values &row, st
   const detail::yuv::factors f = detail::yuv::factors_of(from.matrix, from.range);
   const std::size_t row = from.width * bytes_per_pixel(to);
   for (std::uint32_t y = 0; y < from.height; ++y) {
-    detail::yuv::take_row(f, detail::yuv::row_of(from, y), from.width, to, out.subspan(row * y, row));
+    detail::yuv::take_row(f, detail::yuv::row_of(from, y), from.width, to, out.nth_chunk(y, row));
   }
   picture p;
   p.pixels = out.first(size);
@@ -279,7 +282,8 @@ inline constexpr std::size_t block = 16;
 /** @brief Writes the Y of some pixels, every @p step bytes, and adds them up in pairs. */
 RELOCO_NOINLINE inline void put_luma(const factors &f, span<const color> from, span<std::byte> to, std::size_t step,
                                      span<sums> pairs) noexcept {
-  RELOCO_ASSERT(from.empty() || ((from.size() - 1) * step < to.size() && (from.size() - 1) / 2 < pairs.size()),
+  RELOCO_ASSERT(from.empty() ||
+                    (saturating_product(from.size() - 1, step) < to.size() && (from.size() - 1) / 2 < pairs.size()),
                 "yuv: no room for the pixels");
   for (std::size_t i = 0; i < from.size(); ++i) {
     RELOCO_UNSAFE("the last pixel has room in both: asserted above") {
@@ -332,7 +336,7 @@ RELOCO_NOINLINE inline void put_row(const factors &f, const picture &from, std::
                                     span<std::byte> to, std::size_t step, span<sums> pairs) noexcept {
   array<color, block> some{};
   const span<color> n = some.as_span().first(std::min<std::size_t>(block, from.width - x));
-  load_pixels(from.row(y).subspan(x * bytes_per_pixel(from.format)), from.format, n);
+  load_pixels(from.row(y).skip_chunks(x, bytes_per_pixel(from.format)), from.format, n);
   put_luma(f, n, to, step, pairs);
 }
 /** @brief One row, or two that share U and V. */
@@ -340,9 +344,9 @@ RELOCO_NOINLINE inline void put_rows(const factors &f, const picture &from, std:
                                      span<std::byte> out) noexcept {
   for (std::size_t x = 0; x < from.width; x += block) {
     array<sums, block / 2> pairs{};
-    put_row(f, from, y, x, out.subspan(to.y + x * to.y_step), to.y_step, pairs);
+    put_row(f, from, y, x, out.subspan(to.y).skip_chunks(x, to.y_step), to.y_step, pairs);
     if (two) {
-      put_row(f, from, y + 1, x, out.subspan(to.y + from.width + x), 1, pairs);
+      put_row(f, from, y + 1, x, out.subspan(to.y).subspan(from.width).subspan(x), 1, pairs);
     }
     std::size_t at = x / 2 * to.step;
     for (const sums &s : pairs) {

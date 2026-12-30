@@ -135,8 +135,8 @@ RELOCO_API result<std::size_t> read_ima_adpcm_block(span<const std::byte> block,
     out[c] = state.sample;
     // Four bytes of each channel after another, with the first sample in the lowest bits.
     for (std::size_t i = 1; i < frames; i += 8) {
-      const std::size_t at = 4 * channels * (1 + i / 8) + c * 4;
-      const std::uint32_t codes = detail::audio::little<4>(block.subspan(at, 4), 0);
+      const std::uint32_t codes =
+          detail::audio::little<4>(block.skip_chunks(1 + i / 8, saturating_product(channels, 4U)).nth_chunk(c, 4), 0);
       for (std::size_t k = 0; k < 8; ++k) {
         out[(i + k) * channels + c] = state.decode(codes >> (4U * k) & 15U);
       }
@@ -242,7 +242,7 @@ RELOCO_API result<wav_info> read_wav_info(span<const std::byte> begin) noexcept 
         return fail(r.error());
       }
     } else if (name_at(begin, at, "fact")) {
-      claimed = load_at<std::uint32_t>(begin.first(inside + *size), inside).value_or(0);
+      claimed = load_at<std::uint32_t>(begin.subspan(inside, *size), 0).value_or(0);
     }
     at = inside + *size;
     if (*size % 2 != 0 && at < begin.size()) {
@@ -262,7 +262,7 @@ RELOCO_API result<std::size_t> write_wav_header(const wav_format &format, std::u
   }
   const bool pcm = !adpcm && format.format <= sample_format::s32;
   const std::size_t size = adpcm ? 60 : pcm ? 44 : 58;
-  const std::uint64_t blocks = frames / in_block + (frames % in_block != 0 ? 1 : 0);
+  const std::uint64_t blocks = saturating_sum(frames / in_block, frames % in_block != 0 ? 1U : 0U);
   if (blocks > (0xFFFFFFFFU - size) / block || frames > 0xFFFFFFFFU) {
     return reloco::unexpected(error::message_too_large);
   }

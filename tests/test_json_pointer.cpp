@@ -34,7 +34,7 @@ std::string text(const json &j) {
   EXPECT_TRUE(t);
   return t ? str(t->view()) : std::string();
 }
-std::string at(const json &j, const char *pointer) {
+std::string at(const json &j, reloco::string_view pointer) {
   const auto v = reloco::json_at(j, pointer);
   return v ? text(*v) : name(v.error());
 }

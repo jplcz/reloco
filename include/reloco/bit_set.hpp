@@ -31,6 +31,7 @@
 #include "detail/assert.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -219,7 +220,7 @@ private:
       }
       left = w[at] ^ flip;
     }
-    const std::size_t found = at * bit_set_word_bits + trailing_zeros(left);
+    const std::size_t found = saturating_sum(saturating_product(at, bit_set_word_bits), trailing_zeros(left));
     return found < self().size() ? optional<std::size_t>(found) : nullopt;
   }
   template <typename Join> constexpr bool join(const Set &other, Join joined) noexcept {

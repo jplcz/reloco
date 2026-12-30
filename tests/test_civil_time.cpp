@@ -69,7 +69,7 @@ TEST(CivilTimeTest, NoSuchTime) {
                civil_time::from_parts(-1, 1, 1) || civil_time::from_parts(2026, 1, 1, 0, 0, 0, 1'000'000'000));
 }
 
-std::string through(const char *text) {
+std::string through(reloco::string_view text) {
   const auto t = civil_time::parse_rfc3339(text);
   return t ? str(t->to_rfc3339().view()) : "failed";
 }
@@ -97,11 +97,11 @@ TEST(CivilTimeTest, HttpDate) { // the examples of RFC 9110
   const auto want = civil_time::from_parts(1994, 11, 6, 8, 49, 37);
   ASSERT_TRUE(want);
   EXPECT_EQ(str(want->to_http_date().view()), "Sun, 06 Nov 1994 08:49:37 GMT");
-  for (const char *text :
+  for (reloco::string_view text :
        {"Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994"}) {
     const auto t = civil_time::parse_http_date(text);
-    ASSERT_TRUE(t) << text;
-    EXPECT_EQ(*t, *want) << text;
+    ASSERT_TRUE(t) << text.to_std();
+    EXPECT_EQ(*t, *want) << text.to_std();
   }
   EXPECT_EQ(get(civil_time::parse_http_date("Wed Nov 16 08:49:37 1994")).day(), 16U);
   EXPECT_EQ(get(civil_time::parse_http_date("Saturday, 26-Dec-26 08:49:37 GMT")).year(), 2026);

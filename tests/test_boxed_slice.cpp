@@ -202,3 +202,12 @@ TEST(BoxedSliceTest, IsTriviallyRelocatable) {
   static_assert(reloco::is_trivially_relocatable<boxed_slice<int>>::value,
                 "boxed_slice<int> should be trivially relocatable");
 }
+
+// A count whose size in bytes does not fit asks for no memory at all: the product used to wrap to a small block.
+TEST(BoxedSliceTest, CountsWhoseBytesDoNotFitAreRefused) {
+  const std::size_t wraps = SIZE_MAX / sizeof(std::uint64_t) + 2; // 8 bytes once wrapped
+  const auto alloc = reloco::default_allocator();
+  EXPECT_EQ(boxed_slice<std::uint64_t>::try_create(wraps).error(), error::integer_overflow);
+  EXPECT_EQ(boxed_slice<std::uint64_t>::try_create(wraps, 7U).error(), error::integer_overflow);
+  EXPECT_FALSE(boxed_slice<std::uint64_t>::try_allocate_aligned(alloc, wraps, 7U, 64));
+}

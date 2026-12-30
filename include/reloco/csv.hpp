@@ -83,7 +83,7 @@ public:
       const std::size_t end = end_of_field(rest_, separator_);
       const string_view all = rest_.substr(0, end);
       done_ = end == rest_.size();
-      rest_ = done_ ? string_view() : rest_.substr(end + 1);
+      rest_ = done_ ? string_view() : rest_.substr(end).substr(1);
       const bool quoted = all.starts_with('"');
       return csv_field(quoted ? all.substr(1, all.size() - 2) : all, quoted);
     }

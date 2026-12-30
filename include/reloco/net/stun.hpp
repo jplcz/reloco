@@ -150,7 +150,8 @@ public:
   /** @brief What the first attribute @p a says. Those after the signature do not count, as anybody could add them. */
   [[nodiscard]] optional<span<const std::byte>> find(attribute a) const noexcept {
     const auto at = place(a);
-    return at ? optional<span<const std::byte>>(bytes_.subspan(*at + 4, detail::load(bytes_, *at + 2, 2))) : nullopt;
+    return at ? optional<span<const std::byte>>(bytes_.subspan(*at).subspan(4, detail::load(bytes_, *at + 2, 2)))
+              : nullopt;
   }
   /** @brief The address in @p a, which is `xor_mapped_address`, `mapped_address` or another of these two forms. */
   [[nodiscard]] result<socket_address> address(attribute a) const noexcept {
@@ -185,7 +186,7 @@ public:
       return false;
     }
     const auto wanted = detail::signature(bytes_, *at, password);
-    return wanted && ct_eq(bytes_.subspan(*at + 4, 20), span<const std::byte>(wanted->as_span())).declassify();
+    return wanted && ct_eq(bytes_.subspan(*at).subspan(4, 20), span<const std::byte>(wanted->as_span())).declassify();
   }
 
 private:

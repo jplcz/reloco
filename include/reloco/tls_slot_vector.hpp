@@ -597,7 +597,8 @@ private:
       const std::size_t needed = (std::max)(detail::tls_slot_table::slot_count(), index + 1);
       std::size_t unused_capacity = growth_.next_bucket_count(old_capacity, needed, /*elements_per_bucket=*/1,
                                                               /*min_buckets=*/1, /*max_buckets=*/RELOCO_TLS_MAX_SLOTS);
-      RELOCO_ASSERT(unused_capacity > index, "reloco::tls_slot_vector: more slots than RELOCO_TLS_MAX_SLOTS");
+      RELOCO_ASSERT(unused_capacity > index && unused_capacity <= RELOCO_TLS_MAX_SLOTS,
+                    "reloco::tls_slot_vector: more slots than RELOCO_TLS_MAX_SLOTS");
       RELOCO_UNSAFE("the new block holds unused_capacity pointers; under lock_ it takes over the old slots, the rest "
                     "nulled, unless the array became as large meanwhile; the block left over is freed with its size") {
         auto block = alloc_.allocate(unused_capacity * sizeof(void *), alignof(void *));

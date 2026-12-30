@@ -57,6 +57,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "flash_store.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "span.hpp"
 
@@ -442,7 +443,7 @@ private:
   [[nodiscard]] std::size_t data_sectors() const noexcept {
     for (std::size_t marks = 1; marks < layout_.sectors; ++marks) {
       const std::size_t data = layout_.sectors - marks;
-      if (marks * (shape_.sector_size / mark_step()) >= sector_mark + data) {
+      if (saturating_product(marks, shape_.sector_size / mark_step()) >= saturating_sum(sector_mark, data)) {
         return data;
       }
     }
@@ -672,7 +673,7 @@ private:
     }
     // The end of the image may be padded; missing() counts what was asked for.
     at_ = std::min(at_ + size, layout_.image_offset + size_);
-    if (begin + size == shape_.sector_size && sector + 1U < data_sectors()) {
+    if (begin + size == shape_.sector_size && saturating_sum(sector, 1U) < data_sectors()) {
       const auto m = mark_of(slot_, sector_mark + sector, tag_);
       if (!m) {
         return reloco::unexpected(m.error());

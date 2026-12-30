@@ -109,7 +109,7 @@ TEST(Graph, Random) {
   std::mt19937 random(1);
   auto below = [&random](unsigned n) { return static_cast<number>(random() % n); };
   for (int round = 0; round < 300; ++round) {
-    const number count = 1 + below(24);
+    const number count = 1 + below(24) % 24;
     std::vector<edge> all;
     for (number i = below(80); i != 0; --i) {
       all.push_back({below(count), below(count), below(20)});

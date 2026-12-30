@@ -23,6 +23,7 @@
 #include "endian.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
@@ -48,7 +49,7 @@ struct ima_adpcm_state {
 
 /** @brief The frames in a block of @p size bytes, as WAV files have them; 0 if there can be no such block. */
 [[nodiscard]] constexpr std::size_t ima_adpcm_block_frames(std::size_t size, std::size_t channels) noexcept {
-  return channels == 0 || size < 4 * channels ? 0 : (size - 4 * channels) / (4 * channels) * 8 + 1;
+  return channels == 0 || size < saturating_product(4U, channels) ? 0 : (size - 4 * channels) / (4 * channels) * 8 + 1;
 }
 /** @brief The bytes of a block with at least @p frames frames; there are 8 n + 1 in each. */
 [[nodiscard]] constexpr std::size_t ima_adpcm_block_size(std::size_t frames, std::size_t channels) noexcept {

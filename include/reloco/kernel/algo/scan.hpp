@@ -58,7 +58,8 @@ template <std::integral Acc, std::integral T>
   const std::size_t n = in.size();
   for (auto i : b.value().domain()) {
     dst(i) = running;
-    if (i.value() + 1 < n) { // the sum after the last element is never stored, so it must not report overflow
+    if (saturating_sum(i.value(), 1U) <
+        n) { // the sum after the last element is never stored, so it must not report overflow
       auto next = checked_add<Acc>(running, static_cast<Acc>(src(i)));
       if (!next)
         return reloco::unexpected(next.error());

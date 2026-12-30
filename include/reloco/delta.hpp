@@ -39,6 +39,7 @@
 #include "detail/compat.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -452,7 +453,7 @@ private:
   /** The longest part of the old version that is what comes at @p at in the new one. */
   [[nodiscard]] match longest_at(std::size_t at) const noexcept {
     match best;
-    if (at + seed > new_.size() || old_.size() < seed) {
+    if (saturating_sum(at, seed) > new_.size() || old_.size() < seed) {
       return best;
     }
     std::uint32_t candidate = heads_[slot_of(new_, at)];
@@ -467,7 +468,7 @@ private:
   }
   /** Whether the byte at @p at is the same as before if it moved like the last part. */
   [[nodiscard]] bool fits(std::size_t at) const noexcept {
-    const std::size_t from = at + (last_old_ - last_new_); // may wrap around, both ways
+    const std::size_t from = wrapping_add(at, wrapping_sub(last_old_, last_new_)); // it moved either way
     return from < old_.size() && old_[from] == new_[at];
   }
 
@@ -479,7 +480,7 @@ private:
       scan += found.size;
       for (std::size_t scored = scan; scan < new_.size(); ++scan) {
         found = longest_at(scan);
-        for (; scored < scan + found.size; ++scored) {
+        for (; scored < saturating_sum(scan, found.size); ++scored) {
           score += fits(scored) ? 1U : 0U;
         }
         if ((found.size == score && found.size != 0) || found.size > score + 8) {
@@ -592,7 +593,7 @@ private:
     if (last_new_ + copied + fresh == new_.size() && fresh == 0) {
       return; // the end
     }
-    write_fresh(new_.subspan(last_new_ + copied, fresh));
+    write_fresh(new_.subspan(last_new_).subspan(copied, fresh));
   }
   /** New bytes. Many that are the same are a piece of their own, with nothing from the old version in front. */
   void write_fresh(span<const std::byte> all) noexcept {

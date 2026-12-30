@@ -991,13 +991,14 @@ private:
       wanted_ &= ~(1U << i);
       pdo_due_[i] = now + p.period;
       array<std::byte, 8> data{};
-      std::size_t size = 0;
+      span<std::byte> left = data.as_span();
       bool good = true;
       for (const mapped &m : p.parts) {
-        good = good && m.size <= data.size() - size && put(m, data.as_span().subspan(size));
-        size += good ? m.size : 0U;
+        good = good && m.size <= left.size() && put(m, left);
+        left = good ? left.subspan(m.size) : left;
       }
       if (good) {
+        const std::size_t size = data.size() - left.size();
         return detail::make_frame(id_of(p, i, 0x180), data.as_span().first(size));
       }
     }

@@ -958,7 +958,7 @@ private:
       for (std::size_t j = parent->count; j > i; --j) {
         move_element(parent, j, parent, j - 1U);
       }
-      for (std::size_t j = parent->count + 1U; j > i + 1U; --j) {
+      for (std::size_t j = parent->count + 1U; j - 1U > i; --j) {
         set_child(parent, j, child_of(parent, j - 1U));
       }
       move_element(parent, i, full, B - 1);

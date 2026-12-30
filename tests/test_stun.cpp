@@ -50,7 +50,7 @@ bytes of(const std::string &s) {
   }
   return out;
 }
-net::socket_address at(const char *text) { return net::socket_address::parse(text).value(); }
+net::socket_address at(reloco::string_view text) { return net::socket_address::parse(text).value(); }
 
 // RFC 5769.
 const std::string id_hex = "b7e7a701bc34d686fa87dfae";
@@ -96,7 +96,7 @@ TEST(Stun, Rfc5769) {
 
 TEST(Stun, Writes) {
   bytes room(200);
-  for (const char *text : {"198.51.100.7:4711", "[2001:db8::1]:1"}) {
+  for (reloco::string_view text : {"198.51.100.7:4711", "[2001:db8::1]:1"}) {
     const auto q = stun::write_request(span<std::byte>(room), id());
     ASSERT_TRUE(q);
     EXPECT_EQ(q->size(), 28U);

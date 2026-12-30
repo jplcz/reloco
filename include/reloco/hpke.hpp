@@ -47,6 +47,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "hkdf.hpp"
+#include "int_ops.hpp"
 #include "key_exchange.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
@@ -197,7 +198,7 @@ public:
     if (!cipher_.has_value()) {
       return reloco::unexpected(error::not_initialized);
     }
-    if (out.size() > 255U * export_key_.size()) {
+    if (out.size() > saturating_product(255U, export_key_.size())) {
       return reloco::unexpected(error::invalid_argument);
     }
     return expand(suite::of_all(cipher_id<Aead>::value), export_key_, {string_view("sec"), purpose, {}, {}}, out);

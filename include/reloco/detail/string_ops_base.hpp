@@ -23,6 +23,7 @@
 #include "../error.hpp"
 #include "../expected.hpp"
 #include "../fmt.hpp"
+#include "../int_ops.hpp"
 #include "../lifetime.hpp"
 #include "../optional.hpp"
 #include "../range.hpp"
@@ -51,7 +52,9 @@ namespace detail {
   template <typename... Args>                                                                                          \
   [[nodiscard]] auto name(Args &&...args) const & noexcept RELOCO_STRING_FORWARD_LIFETIMEBOUND_                        \
       -> decltype(std::declval<view_type>().name(std::forward<Args>(args)...)) {                                       \
-    return view_of().name(std::forward<Args>(args)...);                                                                \
+    RELOCO_UNSAFE("an operand is a character, a view, a string or a NUL-terminated string") {                          \
+      return view_of().name(std::forward<Args>(args)...);                                                              \
+    }                                                                                                                  \
   }                                                                                                                    \
   template <typename... Args> void name(Args &&...) const && = delete
 
@@ -60,7 +63,9 @@ namespace detail {
   template <typename... Args>                                                                                          \
   [[nodiscard]] auto name(Args &&...args) const & noexcept                                                             \
       -> decltype(std::declval<view_type>().name(std::forward<Args>(args)...)) {                                       \
-    return view_of().name(std::forward<Args>(args)...);                                                                \
+    RELOCO_UNSAFE("an operand is a character, a view, a string or a NUL-terminated string") {                          \
+      return view_of().name(std::forward<Args>(args)...);                                                              \
+    }                                                                                                                  \
   }                                                                                                                    \
   template <typename... Args> void name(Args &&...) const && = delete
 
@@ -81,11 +86,15 @@ inline constexpr bool is_string_comparand_v = std::is_convertible_v<const T &, b
 #define RELOCO_STRING_COMPARE_(op)                                                                                     \
   template <typename R, std::enable_if_t<is_string_comparand_v<R, CharT, TraitsT>, int> = 0>                           \
   [[nodiscard]] friend bool operator op(const Derived &lhs, const R &rhs) noexcept {                                   \
-    return lhs.view() op view_type(rhs);                                                                               \
+    RELOCO_UNSAFE("the operand is a view, a string or a NUL-terminated string") {                                      \
+      return lhs.view() op view_type(rhs);                                                                             \
+    }                                                                                                                  \
   }                                                                                                                    \
   template <typename L, std::enable_if_t<!is_owning_string_v<L> && is_string_comparand_v<L, CharT, TraitsT>, int> = 0> \
   [[nodiscard]] friend bool operator op(const L &lhs, const Derived &rhs) noexcept {                                   \
-    return view_type(lhs) op rhs.view();                                                                               \
+    RELOCO_UNSAFE("the operand is a view, a string or a NUL-terminated string") {                                      \
+      return view_type(lhs) op rhs.view();                                                                             \
+    }                                                                                                                  \
   }                                                                                                                    \
   static_assert(true, "require a semicolon")
 
@@ -256,23 +265,24 @@ public:
     const size_type end = shift + old_size;
     size_type write = 0;
     size_type left = n;
-    while (read < end) {
-      CharT *buf = self().data();
-      const view_type rest(buf + read, end - read);
-      const size_type p = left == 0 ? npos : rest.find(from);
-      const size_type gap = p == npos ? rest.size() : p;
-      if (gap != 0 && write != read)
-        TraitsT::move(buf + write, buf + read, gap);
-      write += gap;
-      read += gap;
-      if (p == npos)
-        break;
-      if (!to.empty())
-        TraitsT::copy(buf + write, to.data(), to.size());
-      write += to.size();
-      read += from.size();
-      --left;
-    }
+    while (read < end)
+      RELOCO_UNSAFE("read and end are within the buffer of the string") {
+        CharT *buf = self().data();
+        const view_type rest(buf + read, end - read);
+        const size_type p = left == 0 ? npos : rest.find(from);
+        const size_type gap = p == npos ? rest.size() : p;
+        if (gap != 0 && write != read)
+          TraitsT::move(buf + write, buf + read, gap);
+        write += gap;
+        read += gap;
+        if (p == npos)
+          break;
+        if (!to.empty())
+          TraitsT::copy(buf + write, to.data(), to.size());
+        write += to.size();
+        read += from.size();
+        --left;
+      }
     if (write != self().size())
       return self().try_resize(write);
     return {};
@@ -432,9 +442,11 @@ public:
   /// Appends @p sv @p times times; on failure the string is restored.
   [[nodiscard]] result<void> try_append_repeat(view_type sv, size_type times) & noexcept {
     const size_type old = self().size();
-    if (!sv.empty() && times > (std::numeric_limits<size_type>::max() - old) / sv.size())
-      return reloco::unexpected(error::integer_overflow);
-    if (auto r = self().try_reserve(old + sv.size() * times); !r)
+    const auto added = checked_mul<size_type>(sv.size(), times);
+    const auto size = added ? checked_add<size_type>(old, *added) : added;
+    if (!size)
+      return reloco::unexpected(size.error());
+    if (auto r = self().try_reserve(*size); !r)
       return r;
     for (size_type i = 0; i < times; ++i)
       if (auto r = self().try_append(sv); !r)
@@ -505,7 +517,9 @@ public:
     if (negative)
       tmp[--pos] = static_cast<CharT>('-');
 
-    return self().try_append(view_type(tmp.data() + pos, tmp.size() - pos));
+    RELOCO_UNSAFE("the view is of the characters written above") {
+      return self().try_append(view_type(tmp.data() + pos, tmp.size() - pos));
+    }
   }
 
   /// Appends the bytes as hexadecimal text (two digits per byte).
@@ -814,7 +828,9 @@ public:
     } else {
       buf[len++] = static_cast<CharT>(u);
     }
-    return self().try_append(view_type(buf.data(), len));
+    RELOCO_UNSAFE("the view is of the characters written above") {
+      return self().try_append(view_type(buf.data(), len));
+    }
   }
 
   /// Appends @p sv after verifying it is valid UTF-8 (one-byte character types only).

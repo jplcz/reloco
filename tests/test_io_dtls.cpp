@@ -570,10 +570,10 @@ public:
     std::vector<std::byte> room(2000);
     while (const auto d = outer_.receive_from({room.data(), room.size()})) {
       client_ = d->sender;
-      take(true, {room.data(), d->size}, loss);
+      take(true, reloco::span<std::byte>(room).first(d->size), loss);
     }
     while (const auto d = inner_.receive_from({room.data(), room.size()})) {
-      take(false, {room.data(), d->size}, loss);
+      take(false, reloco::span<std::byte>(room).first(d->size), loss);
     }
   }
 
@@ -733,7 +733,7 @@ template <typename Socket> reloco::task<void> echo(const reactor &r, const Socke
     if (!d) {
       co_return;
     }
-    EXPECT_TRUE(co_await io::async_send_to(r, s, span<const std::byte>(room.data(), d->size), d->sender));
+    EXPECT_TRUE(co_await io::async_send_to(r, s, span<const std::byte>(room).first(d->size), d->sender));
   }
 }
 template <typename Socket>
@@ -746,7 +746,7 @@ reloco::task<void> ask(const reactor &r, const Socket &s, net::socket_address to
     const auto d = co_await io::async_receive_from(r, s, {room.data(), room.size()});
     EXPECT_TRUE(d);
     if (d) {
-      EXPECT_EQ(text(span<const std::byte>(room.data(), d->size)), what);
+      EXPECT_EQ(text(span<const std::byte>(room).first(d->size)), what);
     }
   }
 }

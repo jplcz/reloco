@@ -258,7 +258,7 @@ private:
       if (!lextra) {
         return reloco::unexpected(lextra.error());
       }
-      const std::size_t len = inflate_length_base[lsym] + *lextra;
+      const std::size_t len = std::size_t{inflate_length_base[lsym]} + *lextra;
       auto dsym = rd_.decode(work_.dist);
       if (!dsym) {
         return reloco::unexpected(dsym.error());
@@ -270,7 +270,7 @@ private:
       if (!dextra) {
         return reloco::unexpected(dextra.error());
       }
-      const std::size_t dist = inflate_dist_base[*dsym] + *dextra;
+      const std::size_t dist = std::size_t{inflate_dist_base[*dsym]} + *dextra;
       if (dist > produced_) {
         return reloco::unexpected(error::bad_message);
       }
@@ -421,7 +421,7 @@ RELOCO_API result<inflate_result> zlib_decompress(span<const std::byte> in, span
   if (!body) {
     return reloco::unexpected(body.error());
   }
-  const std::size_t trailer = 2 + body->consumed;
+  const std::size_t trailer = std::min(body->consumed, in.size() - 2) + 2;
   if (in.size() - trailer < 4) {
     return reloco::unexpected(error::bad_message);
   }
@@ -490,7 +490,7 @@ RELOCO_API result<inflate_result> gzip_decompress(span<const std::byte> in, span
   if (!body) {
     return reloco::unexpected(body.error());
   }
-  const std::size_t trailer = pos + body->consumed;
+  const std::size_t trailer = pos + std::min(body->consumed, in.size() - pos);
   if (in.size() - trailer < 8) {
     return reloco::unexpected(error::bad_message);
   }

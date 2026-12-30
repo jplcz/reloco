@@ -467,7 +467,7 @@ RELOCO_API result<std::size_t> zstd_decoder::read_huffman_table(span<const std::
   if (sum == 0) {
     return reloco::unexpected(error::bad_message);
   }
-  const unsigned log = detail::zstd::highest_bit(sum) + 1U;
+  const unsigned log = (detail::zstd::highest_bit(sum) & 31U) + 1U;
   const std::uint32_t rest = (1U << log) - sum; // is that of the last symbol, which has to fill it up
   if (log > detail::zstd::max_huffman_bits || (rest & (rest - 1U)) != 0) {
     return reloco::unexpected(error::bad_message);
@@ -547,7 +547,7 @@ RELOCO_API result<std::size_t> zstd_decoder::read_counts(span<const std::byte> i
     const unsigned n = detail::zstd::highest_bit(left + 1U) + 1U;
     std::uint32_t v = bits.read(n);
     const std::uint32_t mask = (1U << (n - 1U)) - 1U;
-    const std::uint32_t short_below = (1U << n) - 1U - (left + 1U);
+    const std::uint32_t short_below = (1U << n) - 2U - left;
     if ((v & mask) < short_below) {
       bits.give_back();
       v &= mask;
@@ -562,7 +562,7 @@ RELOCO_API result<std::size_t> zstd_decoder::read_counts(span<const std::byte> i
       std::uint32_t more = 0;
       do {
         more = bits.read(2);
-        if (symbols + more > max_symbol + 1U || bits.missing()) {
+        if (saturating_sum(symbols, more) > saturating_sum(max_symbol, 1U) || bits.missing()) {
           return reloco::unexpected(error::bad_message);
         }
         for (std::uint32_t i = 0; i < more; ++i) {
@@ -700,11 +700,11 @@ RELOCO_API result<void> zstd_decoder::run_sequences(span<const std::byte> in, st
     const fse_entry of = offsets_.entries[offset_state];
     const fse_entry ml = match_lengths_.entries[match_state];
     const fse_entry ll = literal_lengths_.entries[literal_state];
-    const std::uint64_t distance = (std::uint64_t{1} << of.symbol) + bits->read(of.symbol);
+    const std::uint64_t distance = saturating_sum(std::uint64_t{1} << of.symbol, bits->read(of.symbol));
     const length_code m = match_length_of(ml.symbol);
-    const std::size_t match = m.base + bits->read(m.bits);
+    const std::size_t match = std::size_t{m.base} + bits->read(m.bits);
     const length_code l = literal_length_of(ll.symbol);
-    const std::size_t literals = l.base + bits->read(l.bits);
+    const std::size_t literals = std::size_t{l.base} + bits->read(l.bits);
     if (i + 1U != count) {
       literal_state = ll.base + bits->read(ll.bits);
       match_state = ml.base + bits->read(ml.bits);

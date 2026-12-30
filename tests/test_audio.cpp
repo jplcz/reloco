@@ -9,6 +9,7 @@
 #include <reloco/base64.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/error.hpp>
+#include <reloco/int_ops.hpp>
 #include <reloco/span.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/wav.hpp>
@@ -312,7 +313,7 @@ TEST(Wav, HeadersAreReadBack) {
     const auto size = reloco::write_wav_header({44100, 3, f}, 7, file);
     ASSERT_TRUE(size);
     EXPECT_EQ(*size, f <= sample_format::s32 ? 44U : 58U);
-    file.resize(*size + 21 * bytes_per_sample(f));
+    file.resize(reloco::checked_add<std::size_t>(*size, 21 * bytes_per_sample(f)).value());
     for (std::size_t n = 4; n < *size; ++n) {
       const auto part = reloco::read_wav_info(span<const std::byte>(file).first(n));
       ASSERT_FALSE(part);

@@ -58,7 +58,7 @@ struct RELOCO_POINTER parameter {
   const std::size_t equals = element.find('=');
   parameter out{element.substr(0, equals).trim_ascii(), {}, equals != string_view::npos};
   if (out.has_value) {
-    out.value = element.substr(equals + 1).trim_ascii();
+    out.value = element.substr(equals).substr(1).trim_ascii();
     if (out.value.size() >= 2 && out.value[0] == '"' && out.value[out.value.size() - 1] == '"') {
       out.value = out.value.substr(1, out.value.size() - 2);
     }

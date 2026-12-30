@@ -331,7 +331,7 @@ private:
     }
     signed_ = text.substr(0, second);
     const auto signature = room.decode(text.substr(second + 1));
-    const auto payload = room.decode(text.substr(first + 1, second - first - 1));
+    const auto payload = room.decode(text.substr(first).substr(1, second - first - 1));
     if (!signature || !payload) {
       return reloco::unexpected(signature ? payload.error() : signature.error());
     }

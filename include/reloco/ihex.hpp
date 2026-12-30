@@ -137,7 +137,7 @@ private:
     if (size_ == 0) {
       return nullopt;
     }
-    const std::uint32_t address = base_ + offset;
+    const std::uint32_t address = wrapping_add(base_, offset); // modulo 2^32, as the format counts
     std::size_t n = size_;
     if (in_segments_) { // whose end is followed by its beginning
       n = std::min<std::size_t>(n, 0x10000U - offset);

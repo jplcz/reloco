@@ -53,6 +53,7 @@
 #include "constant_time.hpp"
 #include "cose.hpp"
 #include "detail/compat.hpp"
+#include "detail/text_arg.hpp"
 #include "digest.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -113,7 +114,7 @@ struct RELOCO_POINTER suit_component {
   /** @brief Whether the name is these pieces: `c.is("usr", "bin", "env")`. */
   template <typename... Pieces> [[nodiscard]] bool is(const Pieces &...pieces) const noexcept {
     cbor_item_reader r(name);
-    return (piece_is(r, string_view(pieces).as_bytes()) && ...) && r.at_end();
+    return (piece_is(r, detail::text_arg(pieces).as_bytes()) && ...) && r.at_end();
   }
   /** @brief Whether the name is one piece, these bytes. */
   [[nodiscard]] bool is_bytes(span<const std::byte> piece) const noexcept {

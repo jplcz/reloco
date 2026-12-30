@@ -89,7 +89,8 @@ template <std::size_t Step, bool First> constexpr void forward(array<std::uint32
 RELOCO_NOINLINE inline void make_samples(const block &from, const array<std::uint16_t, 64> &quantizer,
                                          array<std::uint32_t, 64> &work, span<std::byte> out,
                                          std::size_t stride) noexcept {
-  RELOCO_ASSERT(stride >= 8 && out.size() >= stride * 7 + 8, "jpeg: no room for a block");
+  RELOCO_ASSERT(stride >= 8 && out.size() >= saturating_sum(saturating_product(stride, 7U), 8U),
+                "jpeg: no room for a block");
   std::uint32_t any = 0;
   for (std::size_t i = 0; i < 64; ++i) {
     const std::int32_t v = from[zigzag[i] % 64U] * std::int32_t{1};
@@ -98,13 +99,13 @@ RELOCO_NOINLINE inline void make_samples(const block &from, const array<std::uin
     any |= i == 0 ? 0 : whole;
   }
   const auto sample = [](std::uint32_t v) noexcept {
-    const std::uint32_t s = v + 128U;
+    const std::uint32_t s = wrapping_add(v, 128U); // v may be negative
     return static_cast<std::byte>(s < 256U ? s : s < 0x80000000U ? 255U : 0U);
   };
   if (any == 0) { // one colour, as in much of a sky
     const std::byte all = sample(descale(work[0], 3));
     for (std::size_t y = 0; y < 8; ++y) {
-      const span<std::byte> row = out.subspan(y * stride, 8);
+      const span<std::byte> row = out.skip_chunks(y, stride).first(8);
       std::fill(row.begin(), row.end(), all);
     }
     return;
@@ -114,7 +115,7 @@ RELOCO_NOINLINE inline void make_samples(const block &from, const array<std::uin
   }
   for (std::size_t y = 0; y < 8; ++y) {
     inverse<1>(work, y * 8, 18);
-    const span<std::byte> row = out.subspan(y * stride, 8);
+    const span<std::byte> row = out.skip_chunks(y, stride).first(8);
     for (std::size_t x = 0; x < 8; ++x) {
       RELOCO_UNSAFE("x is below 8, the size of the row") { row.unchecked_at(x) = sample(work[y * 8 + x]); }
     }
@@ -344,7 +345,7 @@ struct RELOCO_POINTER segment {
   if (s.marker == 0 || s.marker == 1 || (s.marker >= 0xD0 && s.marker <= 0xD9)) { // no data
     return s;
   }
-  const span<const std::byte> rest = file.subspan(at + 1);
+  const span<const std::byte> rest = file.subspan(at).subspan(1);
   if (rest.size() < 2 || load16(rest) < 2 || load16(rest) > rest.size()) {
     return reloco::unexpected(error::bad_message);
   }
@@ -576,7 +577,7 @@ struct reader {
     for (std::size_t i = 0; i < f.count; ++i) {
       const component &c = f.components[i];
       const std::size_t stride = std::size_t{c.across} * 8;
-      rows[i] = all.subspan(at + stride * (y * c.v / f.v), stride);
+      rows[i] = all.subspan(at).nth_chunk(y * c.v / f.v, stride);
       at += stride * 8 * c.v;
     }
     const color_kind kind = kind_of(f);
@@ -595,8 +596,8 @@ struct reader {
                             picture_format to, span<std::byte> out) noexcept {
     const std::uint32_t rows = 8U * f.v;
     const std::size_t size = f.width * bytes_per_pixel(to);
-    for (std::uint32_t y = 0; y < rows && group * rows + y < f.height; ++y) {
-      put_row(t, f, all, y, to, out.subspan(size * (std::size_t{group} * rows + y), size));
+    for (std::uint32_t y = 0; y < rows && std::uint64_t{group} * rows + y < f.height; ++y) {
+      put_row(t, f, all, y, to, out.nth_chunk(std::size_t{group} * rows + y, size));
     }
   }
 
@@ -666,7 +667,8 @@ struct reader {
           for (unsigned n = 0; n < (alone ? 1U : unsigned{c.h} * c.v); ++n) {
             const std::size_t column = alone ? x : std::size_t{x} * c.h + n % c.h;
             const std::size_t row = alone ? y : std::size_t{y} * c.v + n / c.h;
-            const span<std::byte> place = all.subspan(first + (row * c.across + column) * 128, 128);
+            const span<std::byte> place =
+                all.subspan(first).skip_chunks(row, std::size_t{c.across} * 128).nth_chunk(column, 128);
             t.values.as_span().as_writable_bytes().copy_from(place);
             if (!update(in, t, f, s, which, skip)) {
               return false;
@@ -722,8 +724,9 @@ struct reader {
         if (!read_block(in, t.dc[c.dc], t.ac[c.ac], t.before[i], t.values)) {
           return false;
         }
-        const std::size_t at = first + stride * 8 * (n / c.h) + (std::size_t{x} * c.h + n % c.h) * 8;
-        make_samples(t.values, t.quantizers[c.quantizer], t.scratch, samples.subspan(at), stride);
+        const span<std::byte> to = samples.subspan(first).skip_chunks(n / c.h, stride * 8);
+        const std::size_t column = std::size_t{x} * c.h + n % c.h;
+        make_samples(t.values, t.quantizers[c.quantizer], t.scratch, to.skip_chunks(column, 8), stride);
       }
       first += stride * 8 * c.v;
     }
@@ -739,10 +742,10 @@ struct reader {
         const component &c = f.components[i];
         const std::size_t stride = std::size_t{c.across} * 8;
         for (std::size_t n = 0; n < std::size_t{c.across} * c.v; ++n) {
-          const std::size_t number = std::size_t{y} * c.v * c.across + n;
-          t.values.as_span().as_writable_bytes().copy_from(all.subspan(from + number * 128, 128));
+          t.values.as_span().as_writable_bytes().copy_from(
+              all.subspan(from).skip_chunks(std::size_t{y} * c.v, std::size_t{c.across} * 128).nth_chunk(n, 128));
           make_samples(t.values, t.quantizers[c.quantizer], t.scratch,
-                       samples.subspan(first + stride * 8 * (n / c.across) + n % c.across * 8), stride);
+                       samples.subspan(first).skip_chunks(n / c.across, stride * 8).subspan(n % c.across * 8), stride);
         }
         first += stride * 8 * c.v;
         from += std::size_t{c.across} * c.down * 128;

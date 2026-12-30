@@ -50,6 +50,7 @@
 #include "detail/assert.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "relocatable.hpp"
 #include "rvalue_safety.hpp"
@@ -359,7 +360,7 @@ private:
       if (count == 0 || data_.capacity() == 0) {
         return;
       }
-      RELOCO_DEBUG_ASSERT(from + count <= data_.capacity(), "secure_vector wipe range past capacity");
+      RELOCO_DEBUG_ASSERT(saturating_sum(from, count) <= data_.capacity(), "secure_vector wipe range past capacity");
       secure_wipe(static_cast<void *>(data_.unsafe_data() + from), count * sizeof(T));
     }
   }

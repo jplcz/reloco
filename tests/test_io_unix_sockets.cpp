@@ -104,8 +104,8 @@ TEST_F(IoUnixSocketsTest, BlockingDatagrams) {
   EXPECT_EQ(got->size, 0U);
   EXPECT_TRUE(got->sender.is_unnamed());
 
-  EXPECT_EQ(error_of(posix::unix_address::from_path(string_view(std::string(200, 'x').c_str(), 200))),
-            error::name_too_long);
+  const std::string long_path(200, 'x');
+  EXPECT_EQ(error_of(posix::unix_address::from_path(string_view(long_path))), error::name_too_long);
   EXPECT_EQ(error_of(a->send_to(string_view("x").as_bytes(), view(dir + "/none"))), error::not_found);
 }
 
@@ -185,7 +185,8 @@ TEST_F(IoUnixSocketsTest, Connects) {
   io::async_unix_connect(connect, view(dir + "/none"), on_end);
   ASSERT_TRUE(r.run());
   EXPECT_EQ(*e, error::not_found);
-  io::async_unix_connect(connect, string_view(std::string(200, 'x').c_str(), 200), on_end);
+  const std::string long_path(200, 'x');
+  io::async_unix_connect(connect, string_view(long_path), on_end);
   ASSERT_TRUE(r.run());
   EXPECT_EQ(*e, error::name_too_long);
   stop.emit();

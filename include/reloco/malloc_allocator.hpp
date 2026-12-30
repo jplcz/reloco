@@ -90,6 +90,7 @@
 #include "detail/compat.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "pool_allocator.hpp" // for null_mutex
 #include "unique_lock.hpp"
@@ -349,7 +350,7 @@ public:
         const std::size_t have = capacity_of();
 
         std::size_t grown = hdr->size();
-        while (have + (grown - hdr->size()) < new_size) {
+        while (saturating_sum(have, grown - hdr->size()) < new_size) {
 
           auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + grown);
           if (next->in_use()) {
@@ -594,8 +595,11 @@ private:
   // (potentially slow/blocking) upstream call has already completed.
   [[nodiscard]] result<void> refill(std::size_t min_block_size) const noexcept {
     const std::size_t wanted_payload = default_arena_bytes_ > min_block_size ? default_arena_bytes_ : min_block_size;
-    const std::size_t arena_bytes =
-        sizeof(detail::malloc_arena_header) + 2 * detail::malloc_min_block_size + wanted_payload;
+    const auto whole_arena =
+        checked_add(sizeof(detail::malloc_arena_header) + 2 * detail::malloc_min_block_size, wanted_payload);
+    if (!whole_arena)
+      return reloco::unexpected(whole_arena.error());
+    const std::size_t arena_bytes = *whole_arena;
 
     RELOCO_UNSAFE("arena_bytes covers the arena header, the sentinels and the payload; the new arena is linked into "
                   "the arena list under lock_") {

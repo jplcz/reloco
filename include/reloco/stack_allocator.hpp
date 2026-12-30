@@ -10,6 +10,7 @@
 #include "detail/sanitizer.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include <cstddef>
 #include <memory>

@@ -15,16 +15,17 @@
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
 #include "detail/stable_sort.hpp"
-#include "send_sync.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "from_bytes.hpp"
+#include "int_ops.hpp"
 #include "iterator.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "range.hpp"
 #include "relocatable_std.hpp"
 #include "rvalue_safety.hpp"
+#include "send_sync.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -94,7 +95,9 @@ public:
         : m_ptr(ptr), m_remaining(remaining), m_chunk_size(chunk_size) {}
 
     [[nodiscard]] constexpr span<T> operator*() const noexcept {
-      return span<T>(m_ptr, m_remaining < m_chunk_size ? m_remaining : m_chunk_size);
+      RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+        return span<T>(m_ptr, m_remaining < m_chunk_size ? m_remaining : m_chunk_size);
+      }
     }
 
     constexpr iterator &operator++() & noexcept {
@@ -246,7 +249,11 @@ public:
                        const Pred *same RELOCO_LIFETIMEBOUND) noexcept
         : m_ptr(ptr), m_remaining(remaining), m_same(same), m_run(run_length()) {}
 
-    [[nodiscard]] constexpr span<T> operator*() const noexcept { return span<T>(m_ptr, m_run); }
+    [[nodiscard]] constexpr span<T> operator*() const noexcept {
+      RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+        return span<T>(m_ptr, m_run);
+      }
+    }
 
     constexpr iterator &operator++() & noexcept {
       m_ptr += m_run;
@@ -325,7 +332,9 @@ public:
 
     [[nodiscard]] constexpr span<T> operator*() const noexcept {
       const std::size_t take = m_remaining < m_chunk_size ? m_remaining : m_chunk_size;
-      return span<T>(m_base + (m_remaining - take), take);
+      RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+        return span<T>(m_base + (m_remaining - take), take);
+      }
     }
 
     constexpr iterator &operator++() & noexcept {
@@ -741,7 +750,29 @@ public:
     const std::size_t rem = m_size - offset;
     const std::size_t actual_count = count == static_cast<std::size_t>(-1) ? rem : count;
     RELOCO_ASSERT(actual_count <= rem, "subspan count exceeds remaining span size");
-    return span<T>(pointer_at(offset), actual_count);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(pointer_at(offset), actual_count);
+    }
+  }
+
+  /**
+   * @brief The piece number @p index of those of @p size elements each: a row of a picture, a block of a disk. The same
+   * as `subspan(index * size, size)`, but a product that does not fit is caught, not wrapped.
+   */
+  [[nodiscard]] constexpr span<T> nth_chunk(std::size_t index, std::size_t size) const & noexcept {
+    return skip_chunks(index, size).first(size);
+  }
+
+  /** @brief The first @p count pieces of @p size elements each. */
+  [[nodiscard]] constexpr span<T> first_chunks(std::size_t count, std::size_t size) const & noexcept {
+    RELOCO_ASSERT(!detail::mul_overflows(count, size), "first_chunks: no span has so many elements");
+    return first(count * size);
+  }
+
+  /** @brief What follows the first @p count pieces of @p size elements each. */
+  [[nodiscard]] constexpr span<T> skip_chunks(std::size_t count, std::size_t size) const & noexcept {
+    RELOCO_ASSERT(!detail::mul_overflows(count, size), "skip_chunks: no span has so many elements");
+    return subspan(count * size);
   }
 
   /**
@@ -756,7 +787,9 @@ public:
     auto resolved = resolve_range(r, m_size);
     if (!resolved)
       return reloco::unexpected(resolved.error());
-    return span<T>(pointer_at(resolved.value().start), resolved.value().end - resolved.value().start);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(pointer_at(resolved.value().start), resolved.value().end - resolved.value().start);
+    }
   }
 
   /**
@@ -785,7 +818,9 @@ public:
     const std::size_t actual_count = count == static_cast<std::size_t>(-1) ? rem : count;
     if (actual_count > rem)
       return reloco::unexpected(error::out_of_bounds);
-    return span<T>(pointer_at(offset), actual_count);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(pointer_at(offset), actual_count);
+    }
   }
 
   /**
@@ -806,7 +841,9 @@ public:
    */
   [[nodiscard]] RELOCO_UNSAFE("callers pass a range within the span") constexpr span<T> unchecked_subspan(
       std::size_t offset, std::size_t count) const & noexcept {
-    return span<T>(pointer_at(offset), count);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(pointer_at(offset), count);
+    }
   }
 
   /**
@@ -815,7 +852,9 @@ public:
    */
   [[nodiscard]] constexpr std::pair<span<T>, span<T>> split_at(std::size_t mid) const & noexcept {
     RELOCO_ASSERT(mid <= m_size, "split_at index exceeds span size");
-    return {span<T>(m_ptr, mid), span<T>(pointer_at(mid), m_size - mid)};
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return {span<T>(m_ptr, mid), span<T>(pointer_at(mid), m_size - mid)};
+    }
   }
 
   /**
@@ -1146,24 +1185,32 @@ public:
 
   [[nodiscard]] constexpr span<T> first(std::size_t count) const & noexcept {
     RELOCO_ASSERT(count <= m_size, "first count exceeds span size");
-    return span<T>(m_ptr, count);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(m_ptr, count);
+    }
   }
 
   [[nodiscard]] constexpr span<T> last(std::size_t count) const & noexcept {
     RELOCO_ASSERT(count <= m_size, "last count exceeds span size");
-    return span<T>(pointer_at(m_size - count), count);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(pointer_at(m_size - count), count);
+    }
   }
 
   [[nodiscard]] result<span<T>> try_first(std::size_t count) const & noexcept {
     if (count > m_size)
       return reloco::unexpected(error::out_of_bounds);
-    return span<T>(m_ptr, count);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(m_ptr, count);
+    }
   }
 
   [[nodiscard]] result<span<T>> try_last(std::size_t count) const & noexcept {
     if (count > m_size)
       return reloco::unexpected(error::out_of_bounds);
-    return span<T>(pointer_at(m_size - count), count);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(pointer_at(m_size - count), count);
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr span<T> unsafe_first(
@@ -1277,7 +1324,9 @@ public:
    * called; `Vec` defaults to `vector<remove_const_t<T>>`, so the element type must be copy-constructible.
    */
   template <typename Vec = vector<std::remove_const_t<T>>> [[nodiscard]] result<Vec> try_to_vector() const noexcept {
-    return Vec::try_create_from(span<const std::remove_const_t<T>>(m_ptr, m_size));
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return Vec::try_create_from(span<const std::remove_const_t<T>>(m_ptr, m_size));
+    }
   }
 
   /// `try_to_vector()` with an explicit `allocator_ref`.
@@ -1371,7 +1420,7 @@ public:
   /** @brief Rust `take_first(n)`: returns the first @p count elements and removes them from this span. */
   constexpr span<T> split_off_first(std::size_t count) & noexcept {
     RELOCO_ASSERT(count <= m_size, "split_off_first count exceeds span size");
-    const span<T> head(m_ptr, count);
+    const span<T> head = first(count);
     m_ptr = pointer_at(count);
     m_size -= count;
     return head;
@@ -1387,7 +1436,9 @@ public:
   constexpr span<T> split_off_last(std::size_t count) & noexcept {
     RELOCO_ASSERT(count <= m_size, "split_off_last count exceeds span size");
     m_size -= count;
-    return span<T>(pointer_at(m_size), count);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(pointer_at(m_size), count);
+    }
   }
 
   [[nodiscard]] result<span<T>> try_split_off_last(std::size_t count) & noexcept {
@@ -1406,7 +1457,9 @@ public:
   [[nodiscard]] constexpr span<T> chunks_exact_remainder(std::size_t chunk_size) const & noexcept {
     RELOCO_ASSERT(chunk_size > 0, "chunks_exact size must be non-zero");
     const std::size_t rem = m_size % chunk_size;
-    return span<T>(pointer_at(m_size - rem), rem);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(pointer_at(m_size - rem), rem);
+    }
   }
 
   /** @brief Rust `rchunks`: non-overlapping chunks of at most @p chunk_size elements, starting from the back. */
@@ -1425,7 +1478,9 @@ public:
   /** @brief The leading elements (fewer than @p chunk_size) that `rchunks_exact(chunk_size)` leaves out. */
   [[nodiscard]] constexpr span<T> rchunks_exact_remainder(std::size_t chunk_size) const & noexcept {
     RELOCO_ASSERT(chunk_size > 0, "rchunks_exact size must be non-zero");
-    return span<T>(m_ptr, m_size % chunk_size);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(m_ptr, m_size % chunk_size);
+    }
   }
 
   /** @brief Rust `split_inclusive`: like `split`, but each matching element ends the piece before it. */
@@ -1474,27 +1529,35 @@ public:
 
   /** @brief `true` if the span begins with @p prefix. */
   [[nodiscard]] bool starts_with(const_view prefix) const noexcept {
-    return prefix.size() <= m_size && std::equal(prefix.data(), prefix.data() + prefix.size(), m_ptr);
+    RELOCO_UNSAFE("this span has at least as many elements as the prefix, which is compared first") {
+      return prefix.size() <= m_size && std::equal(prefix.data(), prefix.data() + prefix.size(), m_ptr);
+    }
   }
 
   /** @brief `true` if the span ends with @p suffix. */
   [[nodiscard]] bool ends_with(const_view suffix) const noexcept {
-    return suffix.size() <= m_size &&
-           std::equal(suffix.data(), suffix.data() + suffix.size(), pointer_at(m_size - suffix.size()));
+    RELOCO_UNSAFE("this span has at least as many elements as the suffix, which is compared first") {
+      return suffix.size() <= m_size &&
+             std::equal(suffix.data(), suffix.data() + suffix.size(), pointer_at(m_size - suffix.size()));
+    }
   }
 
   /** @brief Rust `strip_prefix`: the span without @p prefix, or `nullopt` if it does not start with it. */
   [[nodiscard]] optional<span<T>> strip_prefix(const_view prefix) const noexcept {
     if (!starts_with(prefix))
       return optional<span<T>>(nullopt);
-    return optional<span<T>>(span<T>(pointer_at(prefix.size()), m_size - prefix.size()));
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return optional<span<T>>(span<T>(pointer_at(prefix.size()), m_size - prefix.size()));
+    }
   }
 
   /** @brief Rust `strip_suffix`: the span without @p suffix, or `nullopt` if it does not end with it. */
   [[nodiscard]] optional<span<T>> strip_suffix(const_view suffix) const noexcept {
     if (!ends_with(suffix))
       return optional<span<T>>(nullopt);
-    return optional<span<T>>(span<T>(m_ptr, m_size - suffix.size()));
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return optional<span<T>>(span<T>(m_ptr, m_size - suffix.size()));
+    }
   }
 
   // ===== Rust slice API: searching =====
@@ -1802,7 +1865,9 @@ public:
     static_assert(!std::is_const_v<T>, "swap_with_span requires a non-const span");
     RELOCO_ASSERT(other.size() == m_size, "swap_with_span length mismatch");
     RELOCO_ASSERT(!overlaps(other), "swap_with_span spans must not overlap");
-    std::swap_ranges(m_ptr, m_ptr + m_size, other.data());
+    RELOCO_UNSAFE("the other span is as long, which is asserted above") {
+      std::swap_ranges(m_ptr, m_ptr + m_size, other.data());
+    }
   }
 
   [[nodiscard]] result<void> try_swap_with_span(span<T> other) const & noexcept {
@@ -1817,7 +1882,9 @@ public:
     static_assert(!std::is_const_v<T>, "copy_from requires a non-const span");
     RELOCO_ASSERT(src.size() == m_size, "copy_from length mismatch");
     RELOCO_ASSERT(!overlaps(src), "copy_from spans must not overlap");
-    std::copy(src.data(), src.data() + src.size(), m_ptr);
+    RELOCO_UNSAFE("the source is as long as this span, which is asserted above") {
+      std::copy(src.data(), src.data() + src.size(), m_ptr);
+    }
   }
 
   [[nodiscard]] result<void> try_copy_from(const_view src) const & noexcept {
@@ -1834,10 +1901,12 @@ public:
     RELOCO_ASSERT(dest <= m_size - count, "copy_within destination out of bounds");
     if (dest == offset || count == 0)
       return;
-    if (dest < offset)
-      std::copy(m_ptr + offset, m_ptr + offset + count, m_ptr + dest);
-    else
-      std::copy_backward(m_ptr + offset, m_ptr + offset + count, m_ptr + dest + count);
+    RELOCO_UNSAFE("both ranges of count elements are inside the span, which is asserted above") {
+      if (dest < offset)
+        std::copy(m_ptr + offset, m_ptr + offset + count, m_ptr + dest);
+      else
+        std::copy_backward(m_ptr + offset, m_ptr + offset + count, m_ptr + dest + count);
+    }
   }
 
   [[nodiscard]] result<void> try_copy_within(std::size_t offset, std::size_t count, std::size_t dest) const & noexcept {
@@ -1894,7 +1963,9 @@ public:
 
   /** @brief `true` if both spans have the same length and equal elements (`operator==`). */
   [[nodiscard]] bool equals(const_view other) const noexcept {
-    return other.size() == m_size && std::equal(m_ptr, m_ptr + m_size, other.data());
+    RELOCO_UNSAFE("the sizes are compared first") {
+      return other.size() == m_size && std::equal(m_ptr, m_ptr + m_size, other.data());
+    }
   }
 
   /** @brief Lexicographic three-way comparison with `operator<`: negative, zero or positive. */
@@ -1922,7 +1993,9 @@ public:
     std::size_t i = 0;
     while (i < m_size && is_ascii_whitespace_byte(i))
       ++i;
-    return span<T>(pointer_at(i), m_size - i);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(pointer_at(i), m_size - i);
+    }
   }
 
   /** @brief Rust `<[u8]>::trim_ascii_end`: without trailing ASCII whitespace. */
@@ -1931,7 +2004,9 @@ public:
     std::size_t n = m_size;
     while (n > 0 && is_ascii_whitespace_byte(n - 1))
       --n;
-    return span<T>(m_ptr, n);
+    RELOCO_UNSAFE("within this span, as checked or, for an unchecked function, as the caller promised") {
+      return span<T>(m_ptr, n);
+    }
   }
 
   /** @brief Rust `<[u8]>::trim_ascii`: without leading or trailing ASCII whitespace. */

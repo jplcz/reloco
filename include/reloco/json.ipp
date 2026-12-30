@@ -147,7 +147,9 @@ struct json_impl {
     case json_type::text:
       return json::try_string(s.text(), a);
     case json_type::binary:
-      return json::try_binary(span<const std::byte>(s.data_, s.size_), a);
+      RELOCO_UNSAFE("a binary value refers to size_ bytes") {
+        return json::try_binary(span<const std::byte>(s.data_, s.size_), a);
+      }
     case json_type::array:
       return json::array(a);
     case json_type::object:
@@ -232,7 +234,7 @@ struct json_impl {
       w.string(v.text());
       break;
     case json_type::binary:
-      w.bytes(span<const std::byte>(v.data_, v.size_));
+      RELOCO_UNSAFE("a binary value refers to size_ bytes") { w.bytes(span<const std::byte>(v.data_, v.size_)); }
       break;
     case json_type::array:
       w.begin_array(v.size());

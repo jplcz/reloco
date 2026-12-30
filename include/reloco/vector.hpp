@@ -275,7 +275,7 @@ public:
   [[nodiscard]] result<vector> try_split_off(size_type at) & noexcept {
     if (at > this->size_)
       return reloco::unexpected(error::out_of_bounds);
-    auto tail = try_allocate_from(this->get_allocator(), span<const T>(this->data() + at, this->size_ - at));
+    auto tail = try_allocate_from(this->get_allocator(), span<const T>(*this).subspan(at));
     if (!tail)
       return tail;
     this->truncate(at);

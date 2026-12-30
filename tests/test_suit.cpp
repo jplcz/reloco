@@ -481,14 +481,14 @@ TEST(Suit, NothingRunsForOthers) {
     EXPECT_TRUE(o.good);
     EXPECT_EQ(o.trace, "fetch0 ");
   }
-  auto refused = [&](const char *shared, error why) {
+  auto refused = [&](reloco::string_view shared, error why) {
     d.shared = unhex(shared);
     sim device;
     device.web["a"] = text("x");
     const auto o = play(d, device);
     EXPECT_FALSE(o.good);
-    EXPECT_EQ(o.problem, why) << shared;
-    EXPECT_EQ(o.trace, "") << shared;
+    EXPECT_EQ(o.problem, why) << shared.to_std();
+    EXPECT_EQ(o.trace, "") << shared.to_std();
   };
   const std::string v = "fa6b4a53d5ad5fdfbe9de663e4d41ffe";
   const std::string c = "1492af1425695e48bf429b2d51f2ab45";
@@ -573,7 +573,7 @@ TEST(Suit, Alternatives) {
 }
 
 TEST(Suit, SeveralComponents) {
-  const auto trace = [](const char *install, error why = error{}, unsigned n = 3) {
+  const auto trace = [](reloco::string_view install, error why = error{}, unsigned n = 3) {
     draft d;
     d.components = components(n);
     d.shared = draft::for_us({}, 0, true);
@@ -581,9 +581,9 @@ TEST(Suit, SeveralComponents) {
     sim device;
     device.store = {text("0"), text("1"), text("2")};
     const auto o = play(d, device);
-    EXPECT_EQ(o.good, why == error{}) << install;
+    EXPECT_EQ(o.good, why == error{}) << install.to_std();
     if (!o.good) {
-      EXPECT_EQ(o.problem, why) << install;
+      EXPECT_EQ(o.problem, why) << install.to_std();
     }
     std::string all = o.trace + "|";
     for (const bytes &s : device.store) {
@@ -794,7 +794,7 @@ struct RELOCO_POINTER slotted : reloco::suit_device {
     if (!from) {
       return reloco::unexpected(from.error());
     }
-    return slots_.write(sent_.subspan(header.size() + *from));
+    return slots_.write(sent_.subspan(header.size()).subspan(*from));
   }
   result<void> read(const suit_component &, std::uint64_t at, span<std::byte> out) noexcept {
     out.copy_from(sent_.subspan(static_cast<std::size_t>(at), out.size()));

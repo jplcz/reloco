@@ -49,7 +49,7 @@ void example(const std::string &key, std::uint64_t number, const std::string &pl
 }
 bytes part(const bytes &data, std::size_t at) {
   bytes out;
-  for (std::size_t i = at; i < at + 32; ++i) {
+  for (std::size_t i = at; i - at < 32; ++i) {
     out.push_back(data.at(i));
   }
   return out;

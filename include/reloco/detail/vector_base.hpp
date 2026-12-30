@@ -73,6 +73,7 @@
 #include "../contiguous_iterator.hpp"
 #include "../error.hpp"
 #include "../function_ref.hpp"
+#include "../int_ops.hpp"
 #include "../iterator.hpp"
 #include "../reloco_extern.hpp"
 #include "type_metadata.hpp"
@@ -872,7 +873,11 @@ private:
   // Appends copies of @p count of this vector's own elements from @p start (Rust's `extend_from_within`). After the
   // reserve the storage stays put, and the copies go past size(), so source and destination do not overlap.
   [[nodiscard]] result<void> try_append_within(std::size_t start, std::size_t count) & noexcept {
-    if (auto res = this->try_reserve(this->size() + count); !res) {
+    const auto size = checked_add<std::size_t>(this->size(), count);
+    if (!size) {
+      return reloco::unexpected(size.error());
+    }
+    if (auto res = this->try_reserve(*size); !res) {
       return res;
     }
     RELOCO_UNSAFE("start + count <= size() (the callers' ranges), and capacity for count more was reserved above") {
@@ -2132,7 +2137,9 @@ public:
   void clear() noexcept {
     if constexpr (!std::is_trivially_destructible_v<T>) {
       // The ring may wrap: destroy_elements handles both halves.
-      this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
+      RELOCO_UNSAFE("the operations and the metadata are those of T, the type of the elements") {
+        this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
+      }
     }
     this->len_ = 0;
     this->head_ = 0;

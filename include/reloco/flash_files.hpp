@@ -47,6 +47,7 @@
 #include "detail/flash_access.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -298,8 +299,8 @@ public:
 
   /** @brief About how many bytes can be written, if it is in large pieces. */
   [[nodiscard]] std::size_t free_space() const noexcept {
-    const std::size_t used = live_bytes() + reserve();
-    const std::size_t all = (shape_.sector_count - 1) * capacity();
+    const std::size_t used = saturating_sum(live_bytes(), reserve());
+    const std::size_t all = saturating_product(shape_.sector_count - 1U, capacity());
     return used < all ? all - used : 0;
   }
   [[nodiscard]] std::size_t file_count() const noexcept { return slot_count_; }
@@ -527,7 +528,7 @@ private:
     return own.value() == r.sum;
   }
   [[nodiscard]] result<optional<record>> record_before_end(std::size_t at) noexcept {
-    return at % shape_.sector_size + record_header <= limit() && at % shape_.sector_size != 0
+    return saturating_sum(at % shape_.sector_size, record_header) <= limit() && at % shape_.sector_size != 0
                ? record_at(at)
                : result<optional<record>>(optional<record>());
   }
@@ -772,7 +773,8 @@ private:
   }
   /** @brief Makes the head have @p size bytes free. */
   [[nodiscard]] result<void> make_room(std::size_t size, bool keep_reserve) noexcept {
-    for (std::size_t i = 0; keep_reserve && live_bytes() + reserve() + size > (shape_.sector_count - 1) * capacity();
+    for (std::size_t i = 0; keep_reserve && saturating_sum(live_bytes(), reserve(), size) >
+                                                saturating_product(shape_.sector_count - 1U, capacity());
          ++i) {
       if (i == shape_.sector_count || !can_join()) {
         return reloco::unexpected(error::no_space);
@@ -781,7 +783,7 @@ private:
         return r;
       }
     }
-    if (full_ || end_ + size > limit()) {
+    if (full_ || saturating_sum(end_, size) > limit()) {
       bool possible = live_ + 1 < shape_.sector_count;
       for (std::size_t age = 0; age < live_ && !possible; ++age) {
         possible = capacity() - live_bytes(sector_at(age)) >= size;
@@ -790,7 +792,7 @@ private:
         return reloco::unexpected(error::no_space);
       }
     }
-    for (std::size_t i = 0; full_ || end_ + size > limit(); ++i) {
+    for (std::size_t i = 0; full_ || saturating_sum(end_, size) > limit(); ++i) {
       if (i > shape_.sector_count) {
         return reloco::unexpected(error::no_space);
       }

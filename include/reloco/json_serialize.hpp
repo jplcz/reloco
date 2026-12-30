@@ -616,7 +616,9 @@ template <typename S, typename U>
   if (n == 0) {
     return span<U>(); // data() of an empty container asserts
   }
-  return span<U>(reinterpret_cast<U *>(s.data()), n);
+  RELOCO_UNSAFE("the bytes are aligned for U and hold n of them, as checked above") {
+    return span<U>(reinterpret_cast<U *>(s.data()), n);
+  }
 }
 
 /** @brief The bytes of a byte container; empty without touching `data()`, which asserts on an empty container. */
@@ -681,7 +683,7 @@ template <typename R, std::size_t N>
   if (!n) {
     return reloco::unexpected(n.error());
   }
-  return string_view(scratch.data(), *n);
+  return string_view(span<const char>(scratch).first(*n));
 }
 
 template <typename R> [[nodiscard]] result<void> skip_value(R &r, data_event e) noexcept {
@@ -947,7 +949,7 @@ template <typename Rep, unsigned F>
   std::uint64_t pow = 1; // 10^k while it fits; past that both tests pass
   bool pow_big = false;
   while (true) {
-    const std::uint64_t above = (mask - rest) + 1;         // 2^F - rest, at most 2^63
+    const std::uint64_t above = wrapping_add(mask - rest, std::uint64_t{1}); // 2^F - rest, at most 2^63
     const bool down = pow_big || rest <= pow / 2;          // 2 * rest <= 10^k (10^k is even for k > 0)
     const bool up = !down && (pow_big || above < pow / 2); // 2 * (2^F - rest) < 10^k
     if (k == 0) {

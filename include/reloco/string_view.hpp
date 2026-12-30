@@ -9,6 +9,7 @@
 #include "detail/assert.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "optional.hpp"
 #include "send_sync.hpp"
 #include "type_id.hpp"
@@ -43,7 +44,9 @@ template <typename SV, typename Pat> using string_pattern_t = typename string_pa
 
 template <typename SV, typename Pat>
 [[nodiscard]] constexpr string_pattern_t<SV, Pat> make_pattern(Pat &&pat) noexcept {
-  return string_pattern_t<SV, Pat>(std::forward<Pat>(pat));
+  RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+    return string_pattern_t<SV, Pat>(std::forward<Pat>(pat));
+  }
 }
 
 struct string_match {
@@ -188,8 +191,9 @@ public:
             piece = m_rest;
             m_done = true;
           } else {
-            piece = m_rest.substr(0, m.pos + (m_opt.inclusive ? m.len : 0));
-            m_rest = m_rest.substr(m.pos + m.len);
+            const SV after = m_rest.substr(m.pos).substr(m.len);
+            piece = m_rest.substr(0, m_opt.inclusive ? m_rest.size() - after.size() : m.pos);
+            m_rest = after;
             if (m_left != SV::npos)
               --m_left;
             if (m_opt.skip_trailing_empty && m_rest.empty())
@@ -201,7 +205,7 @@ public:
             piece = m_rest;
             m_done = true;
           } else {
-            piece = m_rest.substr(m.pos + m.len);
+            piece = m_rest.substr(m.pos).substr(m.len);
             m_rest = m_rest.substr(0, m.pos);
             if (m_left != SV::npos)
               --m_left;
@@ -639,7 +643,11 @@ public:
   }
 
   /// The characters as a `span<const CharT>` (include `span.hpp` where used).
-  [[nodiscard]] constexpr auto as_span() const noexcept { return span<const CharT>(data_, size_); }
+  [[nodiscard]] constexpr auto as_span() const noexcept {
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return span<const CharT>(data_, size_);
+    }
+  }
 
   // string_view -> span<const CharT> is implicit through span's own container constructor.
 
@@ -732,13 +740,17 @@ public:
 
   [[nodiscard]] constexpr basic_string_view substr(size_type pos = 0, size_type count = npos) const noexcept {
     RELOCO_ASSERT(pos <= size(), "substr position out of bounds");
-    return basic_string_view(data_ + pos, std::min(count, size_ - pos));
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return basic_string_view(data_ + pos, std::min(count, size_ - pos));
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass a range within the view") constexpr basic_string_view
       unsafe_substr(size_type pos = 0, size_type count = npos) const noexcept {
     RELOCO_DEBUG_ASSERT(pos <= size(), "substr position out of bounds");
-    return basic_string_view(data_ + pos, std::min(count, size_ - pos));
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return basic_string_view(data_ + pos, std::min(count, size_ - pos));
+    }
   }
 
   [[nodiscard]] result<const CharT &> try_at(size_type pos) const noexcept RELOCO_LIFETIMEBOUND {
@@ -752,7 +764,9 @@ public:
   [[nodiscard]] result<basic_string_view> try_substr(size_type pos, size_type count = npos) const noexcept {
     if (pos > size())
       return reloco::unexpected(error::out_of_bounds);
-    return basic_string_view(data_ + pos, std::min(count, size_ - pos));
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return basic_string_view(data_ + pos, std::min(count, size_ - pos));
+    }
   }
 
   [[nodiscard]] constexpr const_pointer data() const noexcept RELOCO_LIFETIMEBOUND { return data_; }
@@ -1200,7 +1214,7 @@ public:
     const detail::string_match m = detail::find_pattern(*this, 0, p);
     if (m.pos == npos)
       return reloco::unexpected(error::not_found);
-    return detail::string_pair<basic_string_view>{substr(0, m.pos), substr(m.pos + m.len)};
+    return detail::string_pair<basic_string_view>{substr(0, m.pos), substr(m.pos).substr(m.len)};
   }
 
   /// Splits at the last match: `{before, after}` or `error::not_found`.
@@ -1210,7 +1224,7 @@ public:
     const detail::string_match m = detail::rfind_pattern(*this, p);
     if (m.pos == npos)
       return reloco::unexpected(error::not_found);
-    return detail::string_pair<basic_string_view>{substr(0, m.pos), substr(m.pos + m.len)};
+    return detail::string_pair<basic_string_view>{substr(0, m.pos), substr(m.pos).substr(m.len)};
   }
 
   [[nodiscard]] constexpr detail::string_pair<basic_string_view> split_at(size_type pos) const noexcept {
@@ -1496,11 +1510,15 @@ public:
   friend constexpr bool operator!=(base lhs, basic_string_view rhs) noexcept { return !(lhs == rhs); }
 
   friend constexpr bool operator==(basic_string_view lhs, const CharT *rhs) noexcept {
-    return lhs == basic_string_view(rhs);
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return lhs == basic_string_view(rhs);
+    }
   }
 
   friend constexpr bool operator==(const CharT *lhs, basic_string_view rhs) noexcept {
-    return basic_string_view(lhs) == rhs;
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return basic_string_view(lhs) == rhs;
+    }
   }
 
   friend constexpr bool operator!=(basic_string_view lhs, const CharT *rhs) noexcept { return !(lhs == rhs); }
@@ -1516,11 +1534,15 @@ public:
   friend constexpr bool operator<(base lhs, basic_string_view rhs) noexcept { return basic_string_view(lhs) < rhs; }
 
   friend constexpr bool operator<(basic_string_view lhs, const CharT *rhs) noexcept {
-    return lhs < basic_string_view(rhs);
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return lhs < basic_string_view(rhs);
+    }
   }
 
   friend constexpr bool operator<(const CharT *lhs, basic_string_view rhs) noexcept {
-    return basic_string_view(lhs) < rhs;
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return basic_string_view(lhs) < rhs;
+    }
   }
 
   friend constexpr bool operator<=(basic_string_view lhs, basic_string_view rhs) noexcept {
@@ -1541,22 +1563,34 @@ public:
   friend constexpr bool operator>=(base lhs, basic_string_view rhs) noexcept { return basic_string_view(lhs) >= rhs; }
 
   friend constexpr bool operator<=(basic_string_view lhs, const CharT *rhs) noexcept {
-    return lhs <= basic_string_view(rhs);
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return lhs <= basic_string_view(rhs);
+    }
   }
   friend constexpr bool operator<=(const CharT *lhs, basic_string_view rhs) noexcept {
-    return basic_string_view(lhs) <= rhs;
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return basic_string_view(lhs) <= rhs;
+    }
   }
   friend constexpr bool operator>(basic_string_view lhs, const CharT *rhs) noexcept {
-    return lhs > basic_string_view(rhs);
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return lhs > basic_string_view(rhs);
+    }
   }
   friend constexpr bool operator>(const CharT *lhs, basic_string_view rhs) noexcept {
-    return basic_string_view(lhs) > rhs;
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return basic_string_view(lhs) > rhs;
+    }
   }
   friend constexpr bool operator>=(basic_string_view lhs, const CharT *rhs) noexcept {
-    return lhs >= basic_string_view(rhs);
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return lhs >= basic_string_view(rhs);
+    }
   }
   friend constexpr bool operator>=(const CharT *lhs, basic_string_view rhs) noexcept {
-    return basic_string_view(lhs) >= rhs;
+    RELOCO_UNSAFE("within this view, as checked, or of a NUL-terminated string") {
+      return basic_string_view(lhs) >= rhs;
+    }
   }
 
   [[nodiscard]] static constexpr basic_string_view from_range(const CharT *first RELOCO_LIFETIMEBOUND,
@@ -1620,9 +1654,10 @@ private:
   }
 
   template <typename Str> [[nodiscard]] result<void> repeat_into(Str &out, size_type times) const noexcept {
-    if (size_ != 0 && times > std::numeric_limits<size_type>::max() / size_)
-      return reloco::unexpected(error::integer_overflow);
-    if (auto r = out.try_reserve(size_ * times); !r)
+    const auto size = checked_mul<size_type>(size_, times);
+    if (!size)
+      return reloco::unexpected(size.error());
+    if (auto r = out.try_reserve(*size); !r)
       return r;
     for (size_type i = 0; i < times; ++i)
       if (auto r = out.try_append(*this); !r)

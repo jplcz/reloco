@@ -30,11 +30,13 @@
  */
 
 #include "allocator.hpp"
+#include "bit_ops.hpp"
 #include "cache_line.hpp"
 #include "default_allocator.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "fault_injection.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "send_sync.hpp"
 #include "span.hpp"
@@ -133,13 +135,6 @@ public:
   }
 
   // ---- Math Helpers for Derived Classes ----
-  static constexpr std::size_t round_up_power_of_2(std::size_t v) noexcept {
-    v--;
-    for (unsigned shift = 1; shift < sizeof(std::size_t) * 8; shift <<= 1)
-      v |= v >> shift;
-    return v + 1;
-  }
-
   static constexpr std::size_t round_down_power_of_2(std::size_t v) noexcept {
     if (v == 0)
       return 0;
@@ -179,10 +174,12 @@ public:
     const size_type physical_w = w & mask_;
     const size_type first_chunk = std::min(available, cap_ - physical_w);
 
-    span<T> s1(data_ + physical_w, first_chunk);
+    span<T> s1;
     span<T> s2;
-    if (first_chunk < available) {
-      s2 = span<T>(data_, available - first_chunk);
+    RELOCO_UNSAFE("the parts are within the ring: up to its end, then from its start") {
+      s1 = span<T>(data_ + physical_w, first_chunk);
+      if (first_chunk < available)
+        s2 = span<T>(data_, available - first_chunk);
     }
     return {s1, s2};
   }
@@ -329,10 +326,12 @@ public:
     const size_type physical_r = r & mask_;
     const size_type first_chunk = std::min(available, cap_ - physical_r);
 
-    span<const T> s1(data_ + physical_r, first_chunk);
+    span<const T> s1;
     span<const T> s2;
-    if (first_chunk < available) {
-      s2 = span<const T>(data_, available - first_chunk);
+    RELOCO_UNSAFE("the parts are within the ring: up to its end, then from its start") {
+      s1 = span<const T>(data_ + physical_r, first_chunk);
+      if (first_chunk < available)
+        s2 = span<const T>(data_, available - first_chunk);
     }
     return {s1, s2};
   }
@@ -481,13 +480,13 @@ public:
       if (header_elems < s1.size()) {
         std::size_t p1_avail = s1.size() - header_elems;
         std::size_t p1_read = std::min(p1_avail, payload_elems);
-        p1 = span<const T>(s1.data() + header_elems, p1_read);
+        p1 = span<const T>(s1).subspan(header_elems, p1_read);
         if (p1_read < payload_elems) {
-          p2 = span<const T>(s2.data(), payload_elems - p1_read);
+          p2 = span<const T>(s2).first(payload_elems - p1_read);
         }
       } else {
         std::size_t s2_offset = header_elems - s1.size();
-        p1 = span<const T>(s2.data() + s2_offset, payload_elems);
+        p1 = span<const T>(s2).subspan(s2_offset, payload_elems);
       }
     }
 
@@ -790,7 +789,8 @@ public:
   /**
    * @brief Fallibly allocates the internal memory for the queue.
    * @param requested_capacity The minimum capacity required. Will round up to power of 2.
-   * @return error::invalid_argument if already initialized, or allocation error.
+   * @return error::invalid_argument if already initialized, error::integer_overflow if the size does not fit, or
+   * allocation error.
    */
   [[nodiscard]] result<void> try_initialize(size_type requested_capacity) noexcept {
     RELOCO_UNSAFE(
@@ -799,9 +799,17 @@ public:
         return reloco::unexpected(error::invalid_argument); // Prevent double initialization
       }
 
-      size_type cap = this->round_up_power_of_2(std::max<size_type>(requested_capacity, 2));
+      const auto rounded = next_power_of_two<size_type>(std::max<size_type>(requested_capacity, 2));
+      if (!rounded) {
+        return reloco::unexpected(rounded.error());
+      }
+      const size_type cap = *rounded;
+      const auto bytes = checked_mul<size_type>(cap, sizeof(T));
+      if (!bytes) {
+        return reloco::unexpected(bytes.error());
+      }
 
-      auto res = alloc_.allocate(cap * sizeof(T), alignof(T));
+      auto res = alloc_.allocate(*bytes, alignof(T));
       if (!res) {
         return reloco::unexpected(res.error());
       }

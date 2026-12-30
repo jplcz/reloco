@@ -71,13 +71,13 @@ public:
                                                    span<std::byte> work) noexcept {
     const std::size_t block = std::size_t{128} * p.r;
     const auto n = static_cast<std::size_t>(p.n);
-    const span<std::byte> blocks = work.first(block * p.p);
+    const span<std::byte> blocks = work.first_chunks(p.p, block);
     const span<std::byte> x = work.subspan(blocks.size(), block);
     const span<std::byte> y = work.subspan(blocks.size() + block, block);
-    const span<std::byte> table = work.subspan(blocks.size() + 2 * block, block * n);
+    const span<std::byte> table = work.subspan(blocks.size()).skip_chunks(2, block).first_chunks(n, block);
     bool ok = pbkdf2_sha256(password, salt, 1, blocks);
     for (std::size_t i = 0; ok && i < p.p; ++i) {
-      mix(blocks.subspan(i * block, block), x, y, table, n);
+      mix(blocks.nth_chunk(i, block), x, y, table, n);
     }
     ok = ok && pbkdf2_sha256(password, blocks, 1, out);
     secure_wipe(work);
@@ -108,7 +108,7 @@ private:
       for (std::size_t k = 0; k < sizeof(j); ++k) {
         j |= k < 8 ? std::to_integer<std::size_t>(x[x.size() - 64 + k]) << (8U * k) : 0;
       }
-      const span<const std::byte> from = table.subspan((j & (n - 1)) * x.size(), x.size());
+      const span<const std::byte> from = table.nth_chunk(j & (n - 1), x.size());
       for (std::size_t k = 0; k < x.size(); ++k) {
         x[k] ^= from[k];
       }

@@ -31,6 +31,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "galois.hpp"
+#include "int_ops.hpp"
 #include "span.hpp"
 
 #include <cstddef>
@@ -89,7 +90,7 @@ public:
       }
     }
     const std::size_t errors = find_locator(syndromes, locator, lost.size());
-    if (2U * errors - lost.size() > Parity || errors > Parity) {
+    if (errors > Parity || 2U * errors - lost.size() > Parity) {
       return reloco::unexpected(error::bad_message);
     }
 
@@ -218,7 +219,7 @@ private:
       if (miss == 0) {
         continue;
       }
-      const bool longer = 2U * length <= n + known;
+      const bool longer = saturating_product(length, 2U) <= saturating_sum(n, known);
       const value scale = Field::inverse(miss);
       for (std::size_t k = 0; k <= Parity; ++k) {
         const value old = locator[k];

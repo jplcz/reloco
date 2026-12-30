@@ -4,6 +4,7 @@
 
 #include <reloco/inline_string.hpp>
 #include <reloco/inline_vector.hpp>
+#include <reloco/int_ops.hpp>
 #include <reloco/json_serialize.hpp>
 #include <reloco/msgpack.hpp>
 
@@ -234,7 +235,8 @@ TEST(Msgpack, Extensions) {
   EXPECT_EQ(time(4294967296, 0), "d7ff0000000100000000");
   EXPECT_EQ(time(-1, 5), "c70cff00000005ffffffffffffffff");
   EXPECT_FALSE(reloco::msgpack_timestamp(three.as_span()));
-  EXPECT_FALSE(reloco::msgpack_timestamp({unhex("ffffffff00000001").data(), 8}));
+  const auto wrong = unhex("ffffffff00000001");
+  EXPECT_FALSE(reloco::msgpack_timestamp({wrong.data(), wrong.size()}));
 }
 
 struct part {
@@ -260,7 +262,8 @@ TEST(Msgpack, OwnTypesAndJson) {
   EXPECT_EQ(q.name.view(), string_view("wheel"));
   EXPECT_EQ(q.sizes.size(), 2U);
   EXPECT_EQ(q.raw, p.raw);
-  EXPECT_EQ(reloco::read_msgpack(room.as_span().first(*n + 1U), q).error(), error::bad_message);
+  EXPECT_EQ(reloco::read_msgpack(room.as_span().first(reloco::checked_add<std::size_t>(*n, 1U).value()), q).error(),
+            error::bad_message);
   reloco::data_path where;
   room[11] = std::byte{0xC0}; // the name is null
   EXPECT_FALSE(reloco::read_msgpack(room.as_span().first(*n), q, where));

@@ -374,7 +374,7 @@ RELOCO_API void json_writer::quoted(string_view s) noexcept {
       len = 6;
       break;
     }
-    emit_text(string_view(esc.data(), len));
+    emit_text(string_view(span<const char>(esc).first(len)));
   }
   emit_text(s.substr(run));
   emit_text("\"");
@@ -474,7 +474,7 @@ RELOCO_API json_writer &json_writer::float_bits(std::uint64_t double_bits) noexc
     return null(); // NaN and infinities have no JSON form
   }
   if (before_value()) {
-    emit_text(string_view(buf.data(), n));
+    emit_text(string_view(span<const char>(buf).first(n)));
     after_value();
   }
   return *this;
@@ -517,7 +517,7 @@ RELOCO_API json_writer &json_writer::bytes(span<const std::byte> b) noexcept {
       fail(written.error());
       return *this;
     }
-    emit_text(string_view(chunk.data(), *written));
+    emit_text(string_view(span<const char>(chunk).first(*written)));
   }
   emit_text("\"");
   after_value();

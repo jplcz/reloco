@@ -67,6 +67,7 @@
 #include "../duration.hpp"
 #include "../error.hpp"
 #include "../expected.hpp"
+#include "../int_ops.hpp"
 #include "../lifetime.hpp"
 #include "../mem.hpp"
 #include "../net/address.hpp"
@@ -117,7 +118,11 @@ public:
     first_ = 0;
     count_ = 0;
     size_ = size;
-    RELOCO_RETURN_IF_ERROR(allocate(bytes_, count * size, alloc));
+    const auto bytes = checked_mul<std::size_t>(count, size);
+    if (!bytes) {
+      return reloco::unexpected(bytes.error());
+    }
+    RELOCO_RETURN_IF_ERROR(allocate(bytes_, *bytes, alloc));
     return allocate(heads_, count, alloc);
   }
   [[nodiscard]] bool empty() const noexcept { return count_ == 0; }
@@ -157,7 +162,7 @@ private:
     return {};
   }
   [[nodiscard]] span<std::byte> slot(std::size_t i) noexcept RELOCO_LIFETIMEBOUND {
-    return span<std::byte>(bytes_).subspan(i * size_, size_);
+    return span<std::byte>(bytes_).nth_chunk(i, size_);
   }
   vector<std::byte> bytes_{};
   vector<head> heads_{};

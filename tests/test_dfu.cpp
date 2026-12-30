@@ -9,6 +9,7 @@
 #include <reloco/array.hpp>
 #include <reloco/dfu.hpp>
 #include <reloco/hex.hpp>
+#include <reloco/int_ops.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -43,7 +44,7 @@ struct memory {
       data.clear();
     }
     EXPECT_EQ(offset, data.size());
-    if (offset + piece.size() > largest) {
+    if (reloco::saturating_sum(offset, piece.size()) > largest) {
       return reloco::unexpected(error::capacity_exceeded);
     }
     for (const std::byte b : piece) {

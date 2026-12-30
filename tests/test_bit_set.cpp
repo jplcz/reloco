@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <reloco/bit_set.hpp>
+#include <reloco/int_ops.hpp>
 
 #include <cstdint>
 #include <random>
@@ -113,7 +114,7 @@ TEST(BitSet, AgainstFlags) {
     bit_set s = of(size, {});
     for (int step = 0; step < 20; ++step) {
       const std::size_t first = below(size + 1);
-      const std::size_t last = first + below(size + 1 - first);
+      const std::size_t last = reloco::saturating_sum(first, below(size + 1 - first));
       const bool on = below(3) != 0;
       on ? s.set_range(first, last) : s.reset_range(first, last);
       for (std::size_t i = first; i < last; ++i) {

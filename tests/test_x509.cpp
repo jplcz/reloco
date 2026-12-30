@@ -4,6 +4,7 @@
 
 #include <reloco/base64.hpp>
 #include <reloco/der.hpp>
+#include <reloco/int_ops.hpp>
 #include <reloco/x509.hpp>
 #if !defined(RELOCO_CRYPTO_COMMONCRYPTO) // which has no signatures
 #include <reloco/x509_verify.hpp>
@@ -157,7 +158,7 @@ TEST(Der, EcdsaSignatures) {
   const auto back = der::read_ecdsa_p256(out.as_span().first(*n));
   ASSERT_TRUE(back);
   EXPECT_EQ(*back, s);
-  EXPECT_FALSE(der::read_ecdsa_p256(out.as_span().first(*n + 1U)));
+  EXPECT_FALSE(der::read_ecdsa_p256(out.as_span().first(reloco::checked_add<std::size_t>(*n, 1U).value())));
   EXPECT_FALSE(der::write_ecdsa_p256(s, out.as_span().first(*n - 1U)));
   s.as_span().fill(std::byte{0xFF});
   EXPECT_EQ(der::write_ecdsa_p256(s, out.as_span()).value(), 72U);

@@ -105,10 +105,10 @@ constexpr
 #endif
     inline void poison_memory_region([[maybe_unused]] const void *addr, [[maybe_unused]] std::size_t size) noexcept {
 #if RELOCO_ASAN_ENABLED
-  __asan_poison_memory_region(addr, size);
+  RELOCO_UNSAFE("the caller passes size bytes of its own at addr") { __asan_poison_memory_region(addr, size); }
 #endif
 #if RELOCO_VALGRIND_ENABLED
-  VALGRIND_MAKE_MEM_NOACCESS(addr, size);
+  RELOCO_UNSAFE("the caller passes size bytes of its own at addr") { VALGRIND_MAKE_MEM_NOACCESS(addr, size); }
 #endif
 }
 
@@ -122,10 +122,10 @@ constexpr
 #endif
     inline void unpoison_memory_region([[maybe_unused]] const void *addr, [[maybe_unused]] std::size_t size) noexcept {
 #if RELOCO_ASAN_ENABLED
-  __asan_unpoison_memory_region(addr, size);
+  RELOCO_UNSAFE("the caller passes size bytes of its own at addr") { __asan_unpoison_memory_region(addr, size); }
 #endif
 #if RELOCO_VALGRIND_ENABLED
-  VALGRIND_MAKE_MEM_UNDEFINED(addr, size);
+  RELOCO_UNSAFE("the caller passes size bytes of its own at addr") { VALGRIND_MAKE_MEM_UNDEFINED(addr, size); }
 #endif
 }
 

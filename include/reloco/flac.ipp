@@ -59,7 +59,7 @@ public:
       fill();
     }
     const unsigned here = next_ == 0 ? 64U : leading_zeros(next_);
-    if (here + 1U + low <= have_) { // most of them
+    if (saturating_sum(here, 1U, low) <= have_) { // most of them
       const std::uint64_t after = next_ << here << 1U;
       const auto rest = static_cast<std::uint32_t>(after >> 32U >> (32U - low));
       next_ = after << low;
@@ -406,7 +406,7 @@ RELOCO_NOINLINE inline void separate_block(unsigned stereo, unsigned bits, span<
   } else if (stereo != 0) {
     const plain_samples second{memory.subspan(n, n)};
     if (bits == 32) {
-      separate(stereo, memory.first(n), wide_samples{second, {memory.subspan(2 * n, n)}});
+      separate(stereo, memory.first(n), wide_samples{second, {memory.nth_chunk(2, n)}});
     } else {
       separate(stereo, memory.first(n), second);
     }

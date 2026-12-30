@@ -400,7 +400,11 @@ public:
     return new_cap <= Capacity ? result<void>{} : result<void>(reloco::unexpected(error::out_of_bounds));
   }
 
-  [[nodiscard]] view_type view() const & noexcept RELOCO_LIFETIMEBOUND { return view_type(data_, size_); }
+  [[nodiscard]] view_type view() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("the characters are this object's own, and the length counts those written") {
+      return view_type(data_, size_);
+    }
+  }
 
   // Mirrors std::string: implicit conversion to a string view.
   [[nodiscard]] operator view_type() const & noexcept RELOCO_LIFETIMEBOUND { return view(); }

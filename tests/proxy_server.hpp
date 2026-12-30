@@ -147,7 +147,7 @@ private:
         return;
       }
       const std::string line = in.substr(0, in.find(" HTTP/1.1"));
-      target = static_cast<unsigned>(std::stoul(line.substr(line.rfind(':') + 1)));
+      target = static_cast<unsigned>(std::stoul(line.substr(line.rfind(':')).substr(1)));
       yes = "HTTP/1.1 200 Go on\r\nVia: test\r\n\r\n";
       no = "HTTP/1.1 502 It is not there\r\n\r\n";
     }

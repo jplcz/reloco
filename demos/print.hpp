@@ -37,6 +37,12 @@ template <typename I, std::enable_if_t<std::is_integral_v<I>, int> = 0> void put
   }
 }
 
+// A literal is a text; anything else is as `put` takes it.
+template <std::size_t N> void put_part(line &out, const char (&text)[N]) noexcept {
+  RELOCO_UNSAFE("a literal, which ends in NUL") { put(out, reloco::string_view(text)); }
+}
+template <typename T> void put_part(line &out, const T &value) noexcept { put(out, value); }
+
 inline void write_line(line &out, bool failure) noexcept {
   put(out, "\n");
   RELOCO_UNSAFE("the standard streams are open until main returns, and the text is out's own") {
@@ -47,14 +53,14 @@ inline void write_line(line &out, bool failure) noexcept {
 /** @brief Prints one line made of texts, integers and booleans. */
 template <typename... Parts> void say(const Parts &...parts) noexcept {
   line out;
-  (put(out, parts), ...);
+  (put_part(out, parts), ...);
   write_line(out, false);
 }
 
 /** @brief `say`, to the standard error output. */
 template <typename... Parts> void complain(const Parts &...parts) noexcept {
   line out;
-  (put(out, parts), ...);
+  (put_part(out, parts), ...);
   write_line(out, true);
 }
 

@@ -154,10 +154,10 @@ template <typename Key> void compare_with_a_table() {
     }
     ASSERT_EQ(entries(m), runs) << "round " << round;
     // The first gap, by looking at every place.
-    const std::uint32_t count = 1 + next(20);
+    const std::uint32_t count = 1 + next(20) % 20;
     const std::uint32_t alignment = 1U << next(4);
     int expected = -1;
-    for (std::uint32_t i = from; i + count <= to + 1 && expected < 0; ++i) {
+    for (std::uint32_t i = from; std::uint64_t{i} + count <= std::uint64_t{to} + 1 && expected < 0; ++i) {
       const auto key = static_cast<std::uint8_t>(low + static_cast<int>(i));
       bool is_free = key % alignment == 0;
       for (std::uint32_t k = 0; k < count; ++k) {

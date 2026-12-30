@@ -114,7 +114,7 @@ private:
       if (end != std::string::npos) {
         end += 4;
         const std::size_t length = in.find("Content-Length: ");
-        end += length < end ? std::stoul(in.substr(length + 16)) : 0;
+        end += length < end ? std::stoul(in.substr(length).substr(16)) : 0;
       }
       if (end != std::string::npos && in.size() >= end) {
         const answer a = st.respond(in.substr(0, end));
@@ -285,7 +285,7 @@ TEST_F(IoHttpClientTest, KindsOfResponses) {
 TEST_F(IoHttpClientTest, Redirects) {
   const server other([](const std::string &q) { return ok(q); });
   const server s([there = other.url("/there")](const std::string &q) -> answer {
-    const std::string path = q.substr(q.find(' ') + 1, q.find(" HTTP") - q.find(' ') - 1);
+    const std::string path = q.substr(q.find(' ')).substr(1, q.find(" HTTP") - q.find(' ') - 1);
     if (path == "/a/1") {
       return redirect(302, "../b?x");
     }

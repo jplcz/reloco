@@ -577,3 +577,23 @@ TEST(SpanRustTest, DisjointMutSelectByKeyFlattenJoin) {
   ASSERT_TRUE(concatenated);
   EXPECT_EQ(concatenated->size(), 3u);
 }
+
+TEST(SpanTest, ChunksByNumber) {
+  const reloco::array<int, 7> all{0, 1, 2, 3, 4, 5, 6};
+  const reloco::span<const int> s = all.as_span();
+  EXPECT_EQ(s.nth_chunk(1, 3)[0], 3);
+  EXPECT_EQ(s.nth_chunk(1, 3).size(), 3U);
+  EXPECT_EQ(s.first_chunks(2, 3).size(), 6U);
+  EXPECT_EQ(s.skip_chunks(2, 3).size(), 1U);
+  EXPECT_EQ(s.skip_chunks(2, 3)[0], 6);
+  EXPECT_EQ(s.skip_chunks(0, 3).size(), 7U);
+}
+
+TEST(SpanDeathTest, ChunksOutsideTheSpan) {
+  const reloco::array<int, 7> all{};
+  const reloco::span<const int> s = all.as_span();
+  EXPECT_DEATH((void)s.nth_chunk(2, 3), "");
+  EXPECT_DEATH((void)s.nth_chunk(SIZE_MAX / 2 + 1, 2), ""); // the product is 0 once wrapped
+  EXPECT_DEATH((void)s.skip_chunks(SIZE_MAX / 2 + 1, 2), "");
+  EXPECT_DEATH((void)s.first_chunks(SIZE_MAX / 2 + 1, 2), "");
+}

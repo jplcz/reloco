@@ -6,6 +6,7 @@
 
 #include <reloco/array.hpp>
 #include <reloco/error.hpp>
+#include <reloco/int_ops.hpp>
 #include <reloco/span.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/zstd.hpp>
@@ -182,7 +183,7 @@ TEST(ZstdCompress, PiecesWithAWindow) {
   ASSERT_TRUE(a);
   const auto b = zstd_compress(second, span<std::byte>(out).subspan(*a), work.at(0));
   ASSERT_TRUE(b);
-  span<const std::byte> in = span<const std::byte>(out).first(*a + *b);
+  span<const std::byte> in = span<const std::byte>(out).first(reloco::checked_add(*a, *b).value());
   const auto info = reloco::zstd_read_header(in);
   ASSERT_TRUE(info && info->has_value());
   EXPECT_EQ((*info)->window, 4096U);

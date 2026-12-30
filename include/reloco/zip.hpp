@@ -38,6 +38,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "inflate.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -121,7 +122,7 @@ struct RELOCO_POINTER read_entry_result {
   const span<const std::byte> d = directory.subspan(at);
   const std::size_t name = load16(d, 28);
   const std::size_t extra = load16(d, 30);
-  const std::size_t whole = entry_size + name + extra + load16(d, 32);
+  const std::size_t whole = saturating_sum(entry_size, name, extra, load16(d, 32));
   if (load32(d, 0) != entry_magic || whole > d.size()) {
     return nullopt;
   }
@@ -137,7 +138,7 @@ struct RELOCO_POINTER read_entry_result {
   e.size = load32(d, 24);
   e.mode = load16(d, 4) >> 8U == 3 ? load32(d, 38) >> 16U : 0;
   e.offset = load32(d, 42);
-  for (span<const std::byte> x = d.subspan(entry_size + name, extra); x.size() >= 4;) {
+  for (span<const std::byte> x = d.subspan(entry_size).subspan(name, extra); x.size() >= 4;) {
     const std::size_t size = load16(x, 2);
     if (size > x.size() - 4) {
       break; // some programs leave junk here
@@ -245,7 +246,8 @@ public:
       return reloco::unexpected(error::bad_message);
     }
     const span<const std::byte> local = archive_.subspan(static_cast<std::size_t>(e.offset));
-    const std::size_t start = detail::zip::local_size + detail::zip::load16(local, 26) + detail::zip::load16(local, 28);
+    const std::size_t start =
+        saturating_sum(detail::zip::local_size, detail::zip::load16(local, 26), detail::zip::load16(local, 28));
     if (detail::zip::load32(local, 0) != detail::zip::local_magic || start > local.size() ||
         e.compressed_size > local.size() - start) {
       return reloco::unexpected(error::bad_message);

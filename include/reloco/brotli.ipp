@@ -221,7 +221,7 @@ private:
     return {};
   }
   [[nodiscard]] result<void> read_block(bool last) noexcept {
-    const unsigned nibbles = 4 + in_.take(2);
+    const unsigned nibbles = 4 + (in_.take(2) & 3U);
     if (nibbles == 7) { // something that is no data
       if (in_.take(1) != 0) {
         return bad();
@@ -237,7 +237,7 @@ private:
     if (nibbles > 4 && size >> (4 * (nibbles - 1)) == 0) {
       return bad();
     }
-    const std::size_t end = at_ + size + 1;
+    const std::size_t end = saturating_sum(at_, size, 1U);
     if (end > out_.size()) {
       return reloco::unexpected(in_.overrun() ? error::bad_message : error::capacity_exceeded);
     }
@@ -334,12 +334,12 @@ private:
     for (std::size_t i = 0; i < size;) {
       const std::uint32_t v = read_symbol(*code);
       if (v != 0 && v <= runs) {
-        const std::size_t zeros = (std::size_t{1} << v) + in_.take(v);
+        const std::uint64_t zeros = saturating_sum(std::uint64_t{1} << v, in_.take(v));
         if (zeros > size - i) {
           return bad();
         }
-        room_.subspan(map + i, zeros).fill(0);
-        i += zeros;
+        room_.subspan(map).subspan(i, static_cast<std::size_t>(zeros)).fill(0);
+        i += static_cast<std::size_t>(zeros);
         continue;
       }
       room_[map + i] = static_cast<std::uint16_t>(v == 0 ? 0 : v - runs);
@@ -384,7 +384,7 @@ private:
     while ((alphabet - 1) >> bits != 0) {
       ++bits;
     }
-    const std::size_t count = in_.take(2) + 1;
+    const std::size_t count = (in_.take(2) & 3U) + 1;
     array<std::uint16_t, 4> symbols{};
     for (std::size_t i = 0; i < count; ++i) {
       symbols[i] = static_cast<std::uint16_t>(in_.take(bits));

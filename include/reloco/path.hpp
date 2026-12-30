@@ -27,6 +27,7 @@
  */
 
 #include "default_allocator.hpp"
+#include "detail/text_arg.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
@@ -181,7 +182,7 @@ class RELOCO_POINTER path_view {
 public:
   constexpr path_view() noexcept = default;
   constexpr path_view(string_view text RELOCO_LIFETIMEBOUND) noexcept : text_(text) {}
-  constexpr path_view(const char *text RELOCO_LIFETIMEBOUND) noexcept : text_(text) {}
+  constexpr path_view(const char *text RELOCO_LIFETIMEBOUND) noexcept : text_(detail::text_arg(text)) {}
   path_view(const string &text RELOCO_LIFETIMEBOUND) noexcept : text_(text.view()) {}
   path_view(const path_buf &path RELOCO_LIFETIMEBOUND) noexcept;
 
@@ -223,10 +224,11 @@ public:
   /** @brief The file name after its last `.`; nothing if there is none, or only at the beginning (`.profile`). */
   [[nodiscard]] constexpr optional<string_view> extension() const noexcept {
     const optional<string_view> name = file_name();
-    if (!name.has_value() || dot_in(*name) == string_view::npos) {
+    const std::size_t dot = name.has_value() ? dot_in(*name) : string_view::npos;
+    if (dot == string_view::npos) {
       return nullopt;
     }
-    return name->substr(dot_in(*name) + 1);
+    return name->substr(dot).substr(1);
   }
 
   /** @brief Whether the first components are those of @p base: `/etc/passwd` starts with `/etc`, not with `/et`. */

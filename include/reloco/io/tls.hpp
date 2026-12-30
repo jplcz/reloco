@@ -146,7 +146,7 @@ class tls_text {
 public:
   tls_text() noexcept = default;
   explicit tls_text(string_view text) noexcept : size_(std::min(text.size(), text_.size())) {
-    std::copy_n(text.begin(), size_, text_.begin());
+    text_.as_span().first(size_).copy_from(span<const char>(text).first(size_));
   }
   [[nodiscard]] string_view view() const & noexcept RELOCO_LIFETIMEBOUND {
     return string_view(span<const char>(text_.as_span()).first(size_));

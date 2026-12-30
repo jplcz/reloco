@@ -29,6 +29,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "galois.hpp"
+#include "int_ops.hpp"
 #include "span.hpp"
 
 #include <algorithm>
@@ -75,7 +76,7 @@ inline void erasure_encode_one(span<const span<std::byte>> blocks, std::size_t d
 /** @brief Fills the blocks after the first @p data_count with parity. */
 inline void erasure_encode(span<const span<std::byte>> blocks, std::size_t data_count) noexcept {
   detail::erasure_check(blocks, data_count);
-  for (std::size_t p = 0; data_count + p < blocks.size(); ++p) {
+  for (std::size_t p = 0; p < blocks.size() - data_count; ++p) {
     detail::erasure_encode_one(blocks, data_count, p);
   }
 }
@@ -84,7 +85,7 @@ inline void erasure_encode(span<const span<std::byte>> blocks, std::size_t data_
  * @p change is the old content XOR the new. */
 inline void erasure_update(span<std::byte> parity, std::size_t parity_index, std::size_t data_index,
                            span<const std::byte> change) noexcept {
-  RELOCO_ASSERT(parity_index + data_index < 255U + 1U, "erasure_code: 256 blocks at most");
+  RELOCO_ASSERT(saturating_sum(parity_index, data_index) < 255U + 1U, "erasure_code: 256 blocks at most");
   detail::erasure_field::mul_add(parity, detail::erasure_factor(parity_index, data_index), change);
 }
 

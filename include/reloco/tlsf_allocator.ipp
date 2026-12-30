@@ -75,7 +75,7 @@ inline detail::tlsf_block *tlsf_allocator_context::find_free(std::size_t size) c
   unsigned fl = m->fl;
   std::uint32_t sl_map = sl_bitmap_[fl] & (~std::uint32_t{0} << m->sl);
   if (sl_map == 0) {
-    const std::uint64_t fl_map = fl + 1 < 64 ? fl_bitmap_ & (~std::uint64_t{0} << (fl + 1)) : 0;
+    const std::uint64_t fl_map = saturating_sum(fl, 1U) < 64 ? fl_bitmap_ & (~std::uint64_t{0} << (fl + 1)) : 0;
     if (fl_map == 0)
       return nullptr;
     fl = trailing_zeros(fl_map);
@@ -117,7 +117,7 @@ inline detail::tlsf_block *tlsf_allocator_context::merge_free(detail::tlsf_block
 inline void tlsf_allocator_context::split_tail(detail::tlsf_block *b, std::size_t size) const noexcept {
   RELOCO_UNSAFE("callers pass a used block of this context") {
     const std::size_t have = size_of(b);
-    if (have < size + header_size + min_block)
+    if (have < saturating_sum(size, header_size, min_block))
       return; // the tail is split off only when it can form a block of its own
 
     auto *rest = block_at(payload(b) + size);
@@ -292,7 +292,7 @@ RELOCO_API result<std::size_t> tlsf_allocator_context::expand_in_place(void *ptr
     detail::tlsf_block *next = next_phys(b);
     RELOCO_UNSAFE("this function's contract: ptr is a live block of this context; next is its physical neighbour (a "
                   "sentinel ends every pool), removed from its free list before being absorbed") {
-      if (!is_free(next) || size_of(b) + header_size + size_of(next) < want)
+      if (!is_free(next) || saturating_sum(size_of(b), header_size, size_of(next)) < want)
         return reloco::unexpected(error::allocation_failed);
       remove_free(next);
       b->size = size_of(b) + header_size + size_of(next);

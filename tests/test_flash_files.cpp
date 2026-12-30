@@ -53,7 +53,7 @@ std::string content(files &fs, flash_file f, std::size_t piece = 100) {
     if (!n || *n == 0) {
       return out;
     }
-    add(out, string_view::from_bytes(span<const std::byte>(room.data(), *n)));
+    add(out, string_view::from_bytes(span<const std::byte>(room).first(*n)));
   }
 }
 model all(files &fs) {

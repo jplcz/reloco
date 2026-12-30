@@ -168,7 +168,7 @@ TEST_F(IoSocketsTest, ManyDatagrams) {
       ASSERT_TRUE(r.run());
       ASSERT_TRUE(*got);
       ASSERT_GE(**got, 1U);
-      for (std::size_t i = n; i < n + **got; ++i) {
+      for (std::size_t i = n; i - n < **got; ++i) {
         EXPECT_EQ((*in)[i].size, i % 4);
         EXPECT_EQ((*in)[i].sender, where(*a));
       }
@@ -195,7 +195,7 @@ TEST_F(IoSocketsTest, ConnectsToAHost) {
     *connected = s.has_value();
     *e = s ? error{} : s.error();
   };
-  const auto go = [&](const char *host, std::uint16_t port) {
+  const auto go = [&](reloco::string_view host, std::uint16_t port) {
     auto name = reloco::string::try_create(host);
     ASSERT_TRUE(name);
     c->start(std::move(*name), port, on_end, stop);

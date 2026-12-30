@@ -37,6 +37,7 @@
 #include "array.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "span.hpp"
@@ -206,7 +207,7 @@ public:
     rest_ = rest_.subspan(1);
     const auto delta = extended(head >> 4U);
     const auto size = extended(head & 0x0FU);
-    if (!delta || !size || number_ + *delta > 0xFFFFU || *size > rest_.size()) {
+    if (!delta || !size || saturating_sum(number_, *delta) > 0xFFFFU || *size > rest_.size()) {
       return reloco::unexpected(error::bad_message);
     }
     number_ += *delta;

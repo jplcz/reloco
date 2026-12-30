@@ -274,7 +274,7 @@ private:
       return grown;
     }
     const result<std::size_t> n = pipe->borrow().read(span<std::byte>(out).subspan(before));
-    if (const result<void> cut = out.try_resize(before + (n ? *n : 0)); !cut) {
+    if (const result<void> cut = out.try_resize(before + (n ? std::min(*n, chunk) : 0)); !cut) {
       return cut;
     }
     if (!n) {

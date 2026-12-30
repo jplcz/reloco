@@ -898,7 +898,7 @@ template <typename T> void limits_survive_a_double() {
     const auto n = reloco::write_cbor(v, buf.as_span());
     ASSERT_TRUE(n);
     T back = T::from_raw(1);
-    ASSERT_TRUE(reloco::read_cbor(reloco::span<const std::byte>(buf.data(), *n), back)); // not rounded out of range
+    ASSERT_TRUE(reloco::read_cbor(reloco::span<const std::byte>(buf).first(*n), back)); // not rounded out of range
     const auto j = json::try_from(back);
     ASSERT_TRUE(j);
     const auto again = j->template get<T>();

@@ -35,7 +35,7 @@ RELOCO_API result<std::size_t> allocator_traits<stack_allocator_tag>::expand_in_
                 "checked to fit capacity") {
     if (static_cast<std::byte *>(ptr) + old_size == ctx->buffer + ctx->offset.get()) {
       const std::size_t added = new_size - old_size;
-      if (ctx->offset.get() + added <= ctx->capacity) {
+      if (saturating_sum(ctx->offset.get(), added) <= ctx->capacity) {
         detail::unpoison_memory_region(static_cast<std::byte *>(ptr) + old_size, added);
         ctx->offset.set(ctx->offset.get() + added);
         return new_size;

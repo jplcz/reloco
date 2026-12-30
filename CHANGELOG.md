@@ -28,6 +28,7 @@
 - `pixel_convert.hpp`, `indexed_picture.hpp`, `yuv.hpp` and `color_math.hpp`: 18 pixel formats, palettes, dithering, pictures of cameras and videos, and colour maths.
 - `plugin.hpp` and `plugin_directory.hpp`: plugins in C or C++, with dependencies, versions and services, from a set of directories or as a kernel defines it.
 - `dynamic_library.hpp`: opens modules at run time, on Windows too.
+- `saturating_sum` and `saturating_product`, for sizes that are compared with a limit, and `span::nth_chunk`, `skip_chunks` and `first_chunks`.
 
 ### Changed
 
@@ -41,6 +42,7 @@
 - `io/dtls.hpp`: a client that connects again from the same address is not confused by late answers to its last attempt.
 - On Windows, headers can be used after `<ole2.h>` and others that define `small` or `far` as macros.
 - With libgcrypt, secret keys go through its secure memory if the program has set that up, so it wipes its copies.
+- Counts and capacities near the greatest number are refused. `boxed_slice`, `string`, `sso_string` and `heap_spsc_ring_buffer` calculated a size that wrapped around, allocated too little and wrote past its end.
 
 ## v0.14.0
 

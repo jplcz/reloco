@@ -22,7 +22,7 @@ RELOCO_API void msgpack_writer::head(unsigned code, std::uint64_t v, std::size_t
   for (std::size_t i = 0; i < size; ++i) {
     b[1 + i] = static_cast<std::byte>(v >> (8U * (size - 1 - i)) & 0xFFU);
   }
-  emit(b.as_span().first(1 + size));
+  emit(b.as_span().first(std::min<std::size_t>(size, 8) + 1));
 }
 RELOCO_API void msgpack_writer::length(unsigned code, std::size_t n) noexcept {
   if (n <= 0xFFU) {

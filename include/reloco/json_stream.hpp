@@ -217,7 +217,9 @@ public:
   json_writer &value(span<const std::byte> b) noexcept RELOCO_LIFETIMEBOUND { return bytes(b); }
 
   /** @brief `w << v` is `w.value(v)`. */
-  template <typename T> json_writer &operator<<(const T &v) noexcept RELOCO_LIFETIMEBOUND { return value(v); }
+  template <typename T> json_writer &operator<<(const T &v) noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("v is a value, a view or a NUL-terminated string") { return value(v); }
+  }
 
   /** @brief The first error, or `error::invalid_state` unless exactly one complete value was written. */
   [[nodiscard]] result<void> finish() const noexcept {

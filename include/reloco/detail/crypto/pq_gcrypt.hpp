@@ -67,7 +67,7 @@ private:
                                                                   : ::GCRY_KEM_MLKEM1024;
   /** @brief What FIPS 203 asks for before a key is used: every number in it, of 12 bits, is below 3329. */
   [[nodiscard]] static bool is_key(span<const std::byte> key) noexcept {
-    for (std::size_t i = 0; i + 3 <= key.size() - 32; i += 3) {
+    for (std::size_t i = 0; i + 3 + 32 <= key.size(); i += 3) {
       const unsigned a = std::to_integer<unsigned>(key[i]);
       const unsigned b = std::to_integer<unsigned>(key[i + 1]);
       const unsigned c = std::to_integer<unsigned>(key[i + 2]);

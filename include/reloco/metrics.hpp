@@ -35,6 +35,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "histogram.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
@@ -141,7 +142,7 @@ public:
     std::uint64_t count = 0;
     std::uint64_t sum = 0;
     auto each = [&](const typename reloco::histogram<Precision, Bits, Count>::bucket &b) noexcept {
-      const std::uint64_t middle = b.low + (b.high - b.low) / 2;
+      const std::uint64_t middle = saturating_sum(b.low, (b.high - b.low) / 2);
       while (next < bounds.size() && middle > bounds[next]) {
         bucket(name, with, bounds[next], digits, count);
         ++next;

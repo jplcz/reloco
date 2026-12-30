@@ -184,7 +184,7 @@ protected:
     ASSERT_TRUE(r.open());
     ASSERT_TRUE(pair.open(1000));
   }
-  client_stream connect(const char *host = "localhost", std::size_t buffer = 17 * 1024) const {
+  client_stream connect(reloco::string_view host = "localhost", std::size_t buffer = 17 * 1024) const {
     return get(client_stream::try_create(r, pair.first(), get(ct.client_session(host)), {buffer}));
   }
   server_stream accept(std::size_t buffer = 17 * 1024) const {
@@ -361,11 +361,11 @@ TYPED_TEST(IoTlsTest, ChecksTheCertificate) {
     EXPECT_EQ(c, error{});
     EXPECT_EQ(s, error{});
   }
-  for (const char *host : {"example.org", "127.0.0.2", "localhost.example.org"}) {
+  for (reloco::string_view host : {"example.org", "127.0.0.2", "localhost.example.org"}) {
     ASSERT_TRUE(this->pair.open(1000));
     const auto c = this->connect(host);
     const auto s = this->accept();
-    EXPECT_EQ(this->agree(c, s).first, error::security_violation) << host;
+    EXPECT_EQ(this->agree(c, s).first, error::security_violation) << host.to_std();
     EXPECT_NE(str(c.failure()), "");
     EXPECT_EQ(this->read_some(c).error(), error::security_violation); // for ever
   }
@@ -585,11 +585,12 @@ TEST_F(IoTlsKeychainTest, TrustsWhatTheSystemDoes) {
     EXPECT_EQ(agree(c, s).first, error::security_violation); // no system knows the CA of these tests
   }
   ASSERT_TRUE(ct.trust(ca_pem));
-  for (const char *host : {"localhost", "127.0.0.1", "example.org"}) {
+  for (reloco::string_view host : {"localhost", "127.0.0.1", "example.org"}) {
     ASSERT_TRUE(pair.open(1000));
     const auto c = connect(host);
     const auto s = accept();
-    EXPECT_EQ(agree(c, s).first, string_view(host) == "example.org" ? error::security_violation : error{}) << host;
+    EXPECT_EQ(agree(c, s).first, string_view(host) == "example.org" ? error::security_violation : error{})
+        << host.to_std();
   }
 }
 #endif

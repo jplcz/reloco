@@ -25,6 +25,7 @@
 #include "array.hpp"
 #include "expected.hpp"
 #include "inline_vector.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "optional_ref.hpp"
@@ -336,7 +337,7 @@ private:
     if (count <= unused_) {
       return {};
     }
-    const std::size_t wanted = nodes_.size() + (count - unused_);
+    const std::size_t wanted = saturating_sum(nodes_.size(), count - unused_);
     if (wanted >= none) {
       return reloco::unexpected(error::capacity_exceeded);
     }

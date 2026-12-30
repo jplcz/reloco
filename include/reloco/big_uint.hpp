@@ -46,6 +46,7 @@
 #include "detail/compat.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
@@ -239,7 +240,7 @@ public:
       const std::uint64_t two = (std::uint64_t{highest} << 32U) | limbs_[j + n - 1];
       std::uint64_t digit = two / divisor(n - 1);
       std::uint64_t rest = two % divisor(n - 1);
-      while ((digit >> 32U) != 0 || digit * divisor(n - 2) > ((rest << 32U) | limbs_[j + n - 2])) {
+      while ((digit >> 32U) != 0 || saturating_product(digit, divisor(n - 2)) > ((rest << 32U) | limbs_[j + n - 2])) {
         --digit;
         rest += divisor(n - 1);
         if ((rest >> 32U) != 0) {

@@ -12,7 +12,7 @@
 RELOCO_API result<void> unowned_trivial_ring_base::try_write_base(const void *src, std::size_t count,
                                                                   std::size_t elem_size) noexcept {
   RELOCO_UNSAFE("Raw memcpy/memmove over the ring's storage; ranges are bounded by len_/cap_ before use.") {
-    if (len_ + count > cap_)
+    if (count > cap_ - len_)
       return reloco::unexpected(error::capacity_exceeded);
     if (count == 0)
       return {};
@@ -107,7 +107,10 @@ RELOCO_API result<void> ring_growth::try_reserve(unowned_trivial_ring_base &ring
     if (new_cap > max_cap)
       return reloco::unexpected(error::capacity_exceeded);
 
-    const std::size_t required_bytes = new_cap * elem_size;
+    const auto fitting_bytes = checked_mul(new_cap, elem_size);
+    if (!fitting_bytes)
+      return reloco::unexpected(fitting_bytes.error());
+    const std::size_t required_bytes = *fitting_bytes;
 
     // Inline Promotion
     if (inline_storage != nullptr && ring.data_ == inline_storage) {
@@ -137,7 +140,7 @@ RELOCO_API result<void> ring_growth::try_reserve(unowned_trivial_ring_base &ring
     if (ring.data_ != nullptr) {
       if (auto res = alloc.expand_in_place(ring.data_, ring.cap_ * elem_size, required_bytes); res) {
         const std::size_t newly_allocated_cap = *res / elem_size;
-        if (ring.len_ > 0 && ring.head_ + ring.len_ > ring.cap_) {
+        if (ring.len_ > 0 && saturating_sum(ring.head_, ring.len_) > ring.cap_) {
           const std::size_t added_cap = newly_allocated_cap - ring.cap_;
           const std::size_t head_len = ring.cap_ - ring.head_;
           char *byte_data = static_cast<char *>(ring.data_);
@@ -161,7 +164,7 @@ RELOCO_API result<void> ring_growth::try_reserve(unowned_trivial_ring_base &ring
     const std::size_t newly_allocated_cap = res->size / elem_size;
 
     if (ring.data_ != nullptr) {
-      if (ring.len_ > 0 && ring.head_ + ring.len_ > ring.cap_) {
+      if (ring.len_ > 0 && saturating_sum(ring.head_, ring.len_) > ring.cap_) {
         const std::size_t added_cap = newly_allocated_cap - ring.cap_;
         const std::size_t head_len = ring.cap_ - ring.head_;
         std::memmove(new_data + (ring.head_ + added_cap) * elem_size, new_data + ring.head_ * elem_size,

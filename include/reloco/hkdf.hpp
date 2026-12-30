@@ -29,6 +29,7 @@
 #include "digest.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "secure_wipe.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
@@ -66,7 +67,7 @@ namespace detail {
  * different @p purpose gives an unrelated result. @p out is all zeros after an error. */
 [[nodiscard]] inline result<void> hkdf_expand(const sha256_digest &prk, span<const std::byte> purpose,
                                               span<std::byte> out) noexcept {
-  if (out.size() > 255U * prk.size()) {
+  if (out.size() > saturating_product(255U, prk.size())) {
     return reloco::unexpected(error::invalid_argument);
   }
   sha256_digest block{};

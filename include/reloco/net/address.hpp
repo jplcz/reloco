@@ -147,7 +147,9 @@ public:
       }
     }
   }
-  [[nodiscard]] result<string> finish() const noexcept { return string::try_create(string_view(text_.data(), size_)); }
+  [[nodiscard]] result<string> finish() const noexcept {
+    return string::try_create(string_view(span<const char>(text_).first(size_)));
+  }
 
 private:
   array<char, 48> text_{};

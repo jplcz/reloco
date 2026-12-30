@@ -12,6 +12,7 @@
 #include <reloco/firmware_update.hpp>
 #include <reloco/flash_settings.hpp>
 #if !defined(RELOCO_CRYPTO_COMMONCRYPTO)
+#include <reloco/int_ops.hpp>
 #include <reloco/signature.hpp>
 #endif
 
@@ -91,13 +92,14 @@ const std::vector<flash_geometry> shapes{
 void factory(const flash_memory &memory, const firmware_layout &layout, std::size_t slot, const release &r) {
   RELOCO_UNSAFE("test code: iterators and indexes stay within the live containers the test made") {
     const std::size_t from = layout.first_sector[slot] * memory->shape.sector_size;
-    const std::size_t size = layout.sectors * memory->shape.sector_size;
+    const std::size_t size = reloco::saturating_product(layout.sectors, memory->shape.sector_size);
     for (std::size_t i = 0; i < size; ++i) {
       const std::size_t image = i - layout.image_offset;
       memory->bytes[from + i] = i < r.header.size()                                  ? r.header[i]
                                 : i >= layout.image_offset && image < r.image.size() ? r.image[image]
                                                                                      : memory->shape.erased;
-      memory->programmed[(from + i) / memory->shape.program_size] = i < layout.image_offset + r.image.size();
+      memory->programmed[(from + i) / memory->shape.program_size] =
+          i < reloco::saturating_sum(layout.image_offset, r.image.size());
     }
   }
 }

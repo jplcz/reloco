@@ -255,7 +255,8 @@ private:
     }
 
     const std::size_t size = at - block_;
-    const std::uint64_t stored = 8U * (std::uint64_t{size} + 5U * (size / 65'535U + 1U));
+    const std::uint64_t stored =
+        saturating_product(8U, saturating_sum(std::uint64_t{size}, 5U * (size / 65'535U + 1U)));
     if (stored <= fixed && stored <= dynamic) {
       put_stored(at, last);
     } else {
@@ -339,7 +340,7 @@ private:
 
   /** @brief Calls @p put(symbol, extra bits, their value) for the code lengths of the block, repetitions packed. */
   template <typename Put> void each_run(std::size_t lengths, std::size_t distances, Put put) const noexcept {
-    const std::size_t all = lengths + distances;
+    const std::size_t all = saturating_sum(lengths, distances);
     const auto at = [&](std::size_t i) noexcept {
       return t_.length[i < lengths ? i : deflate_distances + i - lengths];
     };
@@ -509,7 +510,7 @@ private:
                                                         const deflate_space &work, deflate_level level,
                                                         span<const std::uint8_t> head, std::uint64_t tail,
                                                         std::size_t tail_size, bool big_endian) noexcept {
-  if (out.size() < head.size() + tail_size) {
+  if (out.size() < saturating_sum(head.size(), tail_size)) {
     return reloco::unexpected(error::capacity_exceeded);
   }
   for (std::size_t i = 0; i < head.size(); ++i) {

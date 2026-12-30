@@ -224,7 +224,7 @@ RELOCO_API result<request_head> parse_request(span<const std::byte> head, span<h
   }
   request_head out;
   out.method = line->substr(0, first);
-  out.target = line->substr(first + 1, second - first - 1);
+  out.target = line->substr(first).substr(1, second - first - 1);
   if (!detail::is_token(out.method) || out.target.empty() || !detail::all_of(out.target, detail::is_target_char)) {
     return reloco::unexpected(error::bad_message);
   }

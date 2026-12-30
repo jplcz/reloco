@@ -223,7 +223,7 @@ private:
     if (is(db_page_kind::branch)) {
       return size;
     }
-    const std::uint64_t whole = std::uint64_t{size} + db_load_u32(page_.subspan(at + 2));
+    const std::uint64_t whole = std::uint64_t{size} + db_load_u32(page_.subspan(at).subspan(2));
     return whole <= max_cell(page_.size()) ? static_cast<std::size_t>(whole) : size + 4;
   }
   [[nodiscard]] std::size_t make_cell(std::size_t i, std::size_t size) noexcept {
@@ -287,8 +287,10 @@ private:
   [[nodiscard]] std::uint32_t next(std::uint32_t place) const noexcept {
     return load(size_ + std::size_t{2} * place + 1);
   }
-  [[nodiscard]] std::uint32_t load(std::size_t word) const noexcept { return db_load_u32(memory_.subspan(4 * word)); }
-  void store(std::size_t word, std::uint32_t value) noexcept { db_store_u32(memory_.subspan(4 * word), value); }
+  [[nodiscard]] std::uint32_t load(std::size_t word) const noexcept {
+    return db_load_u32(memory_.skip_chunks(word, 4));
+  }
+  void store(std::size_t word, std::uint32_t value) noexcept { db_store_u32(memory_.skip_chunks(word, 4), value); }
 
   span<std::byte> memory_{};
   std::uint32_t size_{0};

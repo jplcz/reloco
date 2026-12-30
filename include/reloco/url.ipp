@@ -166,7 +166,7 @@ RELOCO_API result<url_view> url_view::parse(string_view text) noexcept {
     const std::size_t colon = authority.find(':');
     has_port = colon != string_view::npos;
     u.host_ = authority.substr(0, colon);
-    port = has_port ? authority.substr(colon + 1) : string_view();
+    port = has_port ? authority.substr(colon).substr(1) : string_view();
     if (!detail::url::is_made_of(u.host_, string_view())) {
       return bad();
     }

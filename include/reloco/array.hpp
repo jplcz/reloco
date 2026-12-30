@@ -181,14 +181,14 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   [[nodiscard]] constexpr span<T> static_subspan() & noexcept RELOCO_LIFETIMEBOUND {
     static_assert(Offset <= N, "static subspan offset exceeds array bounds");
     static_assert(Count <= N - Offset, "static subspan count exceeds array bounds");
-    return span<T>(data_ + Offset, Count);
+    RELOCO_UNSAFE("Offset and Count are within the array, as asserted") { return span<T>(data_ + Offset, Count); }
   }
 
   template <std::size_t Offset, std::size_t Count>
   [[nodiscard]] constexpr span<const T> static_subspan() const & noexcept RELOCO_LIFETIMEBOUND {
     static_assert(Offset <= N, "static subspan offset exceeds array bounds");
     static_assert(Count <= N - Offset, "static subspan count exceeds array bounds");
-    return span<const T>(data_ + Offset, Count);
+    RELOCO_UNSAFE("Offset and Count are within the array, as asserted") { return span<const T>(data_ + Offset, Count); }
   }
 
   template <typename F> [[nodiscard]] constexpr auto map(F &&func) const & noexcept {

@@ -51,6 +51,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "fault_injection.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "send_sync.hpp"
 #include "span.hpp"
@@ -131,7 +132,7 @@ public:
         c = &cells_[pos & mask_];
       }
       RELOCO_UNSAFE("c points at cells_[pos & mask_], a live cell of this queue") {
-        const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
+        const std::size_t seq = wrapping_add(c->sequence.load(std::memory_order_acquire), pos & mask_);
         const auto diff = static_cast<std::ptrdiff_t>(seq - pos);
         if (diff == 0) {
           RELOCO_FAULT_POINT_ARGS(fault::mpmc_push_claim, pos);
@@ -171,8 +172,8 @@ public:
         c = &cells_[pos & mask_];
       }
       RELOCO_UNSAFE("c points at cells_[pos & mask_], a live cell of this queue") {
-        const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
-        const auto diff = static_cast<std::ptrdiff_t>(seq - (pos + 1));
+        const std::size_t seq = wrapping_add(c->sequence.load(std::memory_order_acquire), pos & mask_);
+        const auto diff = static_cast<std::ptrdiff_t>(seq - wrapping_add(pos, std::size_t{1}));
         if (diff == 0) {
           RELOCO_FAULT_POINT_ARGS(fault::mpmc_pop_claim, pos);
           if (dequeue_pos_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed, std::memory_order_relaxed)) {
@@ -338,11 +339,12 @@ public:
     if (!capacity) {
       return reloco::unexpected(capacity.error());
     }
-    if (*capacity > ~size_type{0} / sizeof(mpmc_queue_cell<T>)) {
-      return reloco::unexpected(error::integer_overflow);
+    const auto bytes = checked_mul<size_type>(*capacity, sizeof(mpmc_queue_cell<T>));
+    if (!bytes) {
+      return reloco::unexpected(bytes.error());
     }
     RELOCO_UNSAFE("Owns the raw cell allocation.") {
-      auto block = alloc_.allocate(*capacity * sizeof(mpmc_queue_cell<T>), alignof(mpmc_queue_cell<T>));
+      auto block = alloc_.allocate(*bytes, alignof(mpmc_queue_cell<T>));
       if (!block) {
         return reloco::unexpected(block.error());
       }

@@ -126,7 +126,7 @@ RELOCO_API cbor_writer &cbor_writer::float_bits(std::uint64_t double_bits) noexc
   for (std::size_t i = 0; i < f.width; ++i) {
     b[1 + i] = static_cast<std::byte>(f.bits >> (8U * (f.width - 1 - i)));
   }
-  emit(b.as_span().first(1 + f.width));
+  emit(b.as_span().first(std::min<std::size_t>(f.width, 8) + 1));
   return *this;
 }
 

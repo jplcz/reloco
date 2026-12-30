@@ -56,6 +56,7 @@
 #include "detail/string_ops_base.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "relocatable.hpp"
@@ -214,7 +215,11 @@ public:
       if (new_cap <= cap_)
         return {};
 
-      const size_type required_bytes = (new_cap + 1) * sizeof(CharT);
+      const auto chars = checked_add<size_type>(new_cap, 1U);
+      const auto bytes = chars ? checked_mul<size_type>(*chars, sizeof(CharT)) : chars;
+      if (!bytes)
+        return reloco::unexpected(bytes.error());
+      const size_type required_bytes = *bytes;
 
       if (cap_ > 0) {
         if (auto res = alloc_.expand_in_place(data_, (cap_ + 1) * sizeof(CharT), required_bytes); res) {
@@ -721,7 +726,11 @@ public:
   /// Creates a new string of the same kind holding a copy of @p sv (used by `try_split_off` / `try_drain`).
   [[nodiscard]] result<basic_string> try_create_like(view_type sv) const noexcept { return try_allocate(alloc_, sv); }
 
-  [[nodiscard]] view_type view() const & noexcept RELOCO_LIFETIMEBOUND { return view_type(data(), size_); }
+  [[nodiscard]] view_type view() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("the characters are this object's own, and the length counts those written") {
+      return view_type(data(), size_);
+    }
+  }
 
   // Mirrors std::string: implicit conversion to a string view.
   [[nodiscard]] operator view_type() const & noexcept RELOCO_LIFETIMEBOUND { return view(); }

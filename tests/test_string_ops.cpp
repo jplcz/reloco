@@ -39,7 +39,7 @@ using StringTypes = ::testing::Types<reloco::string, reloco::sso_string, reloco:
 TYPED_TEST_SUITE(StringOps, StringTypes, ::testing::internal::DefaultNameGenerator);
 
 reloco::span<const std::uint8_t> bytes_of(const std::uint8_t *p RELOCO_LIFETIMEBOUND, std::size_t n) {
-  return reloco::span<const std::uint8_t>(p, n);
+  RELOCO_UNSAFE("callers pass n readable bytes at p") { return reloco::span<const std::uint8_t>(p, n); }
 }
 
 } // namespace

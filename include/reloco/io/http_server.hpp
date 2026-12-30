@@ -32,6 +32,7 @@
 
 #include "../civil_time.hpp"
 #include "../http_router.hpp"
+#include "../int_ops.hpp"
 #include "server.hpp"
 
 #include <initializer_list>
@@ -531,7 +532,7 @@ private:
       if (r.method == request.method || (r.method == string_view("GET") && request.method == string_view("HEAD"))) {
         return i;
       }
-      if (allowed.size + r.method.size() + 2 <= allowed.text.size()) {
+      if (saturating_sum(allowed.size, r.method.size(), 2U) <= allowed.text.size()) {
         allowed.add(string_view(allowed.size == 0 ? "" : ", "));
         allowed.add(r.method);
       }

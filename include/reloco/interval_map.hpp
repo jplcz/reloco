@@ -26,6 +26,7 @@
 
 #include "expected.hpp"
 #include "inline_vector.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "optional_ref.hpp"
@@ -253,7 +254,7 @@ private:
     if (after <= before) {
       return {};
     }
-    const std::size_t wanted = entries_.size() + (after - before);
+    const std::size_t wanted = saturating_sum(entries_.size(), after - before);
     if constexpr (is_inline) {
       if (wanted > entries_.capacity()) {
         return reloco::unexpected(error::capacity_exceeded);

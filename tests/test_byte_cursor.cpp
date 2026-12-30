@@ -33,7 +33,7 @@ reloco::span<const std::byte> bytes_of(const std::initializer_list<unsigned char
   std::size_t i = 0;
   for (unsigned char c : list)
     store[i++] = static_cast<std::byte>(c);
-  return reloco::span<const std::byte>(store.data(), list.size());
+  return reloco::span<const std::byte>(store).first(list.size());
 }
 
 enum class opcode : std::uint16_t { push = 0x0102, pop = 0x0304 };

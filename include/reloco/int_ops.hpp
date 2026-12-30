@@ -55,6 +55,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <type_traits>
@@ -243,6 +244,34 @@ template <typename T> [[nodiscard]] constexpr T saturating_mul(T a, T b) noexcep
     const bool positive_result = (a > 0) == (b > 0);
     return positive_result ? std::numeric_limits<T>::max() : std::numeric_limits<T>::min();
   }
+}
+
+namespace detail {
+// A `bool` counts nothing: as an argument it is a condition that got into the parentheses.
+template <typename T> inline constexpr bool is_count_v = std::is_unsigned_v<T> && !std::is_same_v<T, bool>;
+} // namespace detail
+
+/**
+ * @brief Adds up sizes, addresses or counts of any unsigned types; the greatest value if the sum does not fit. For
+ * comparing with what there is: `saturating_sum(at, size) > room` holds for every sum that is too large, where
+ * `at + size > room` does not once it has wrapped. To allocate or to go on with the sum, use `checked_add`.
+ */
+template <typename T, typename... Ts> [[nodiscard]] constexpr auto saturating_sum(T first, Ts... rest) noexcept {
+  static_assert(detail::is_count_v<T> && (detail::is_count_v<Ts> && ...), "saturating_sum takes unsigned numbers");
+  using R = std::common_type_t<std::size_t, T, Ts...>;
+  R sum = first;
+  ((sum = std::numeric_limits<R>::max() - sum < static_cast<R>(rest) ? std::numeric_limits<R>::max()
+                                                                     : static_cast<R>(sum + static_cast<R>(rest))),
+   ...);
+  return sum;
+}
+
+/** @brief Multiplies sizes or counts of any unsigned types; the greatest value if the product does not fit. For
+ * comparing with what there is, like `saturating_sum`. */
+template <typename T, typename U> [[nodiscard]] constexpr auto saturating_product(T a, U b) noexcept {
+  static_assert(detail::is_count_v<T> && detail::is_count_v<U>, "saturating_product takes unsigned numbers");
+  using R = std::common_type_t<std::size_t, T, U>;
+  return saturating_mul<R>(static_cast<R>(a), static_cast<R>(b));
 }
 
 /**

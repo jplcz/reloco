@@ -28,9 +28,7 @@ reloco::span<const std::byte> bytes_of(const std::vector<std::byte> &v RELOCO_LI
   return reloco::span<const std::byte>(v.data(), v.size());
 }
 
-reloco::span<const std::byte> bytes_of(const char *text RELOCO_LIFETIMEBOUND) {
-  return reloco::string_view(text).as_bytes();
-}
+reloco::span<const std::byte> bytes_of(reloco::string_view text RELOCO_LIFETIMEBOUND) { return text.as_bytes(); }
 
 constexpr reloco::siphash_key reference_key{0x0706050403020100ULL, 0x0f0e0d0c0b0a0908ULL}; // bytes 00..0f
 

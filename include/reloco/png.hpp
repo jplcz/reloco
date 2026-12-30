@@ -111,10 +111,12 @@ inline constexpr array<pass, 7> passes{
 
 /** @brief What stands for a pixel, from those to its left, above, and above left. */
 [[nodiscard]] constexpr unsigned paeth(unsigned a, unsigned b, unsigned c) noexcept {
-  const unsigned pa = b > c ? b - c : c - b;
-  const unsigned pb = a > c ? a - c : c - a;
-  const unsigned sum = a + b;
-  const unsigned pc = sum > 2 * c ? sum - 2 * c : 2 * c - sum;
+  const int across = static_cast<int>(b) - static_cast<int>(c);
+  const int down = static_cast<int>(a) - static_cast<int>(c);
+  const int both = across + down;
+  const int pa = across < 0 ? -across : across;
+  const int pb = down < 0 ? -down : down;
+  const int pc = both < 0 ? -both : both;
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 [[nodiscard]] constexpr unsigned predict(unsigned filter, unsigned a, unsigned b, unsigned c) noexcept {
@@ -259,7 +261,7 @@ public:
         continue;
       }
       const std::size_t size = row_size(w);
-      if (!unfilter_all(memory.subspan(at, size * h), size)) {
+      if (!unfilter_all(memory.subspan(at).first_chunks(h, size), size)) {
         return reloco::unexpected(error::bad_message);
       }
       for (std::uint32_t y = 0; y < h; ++y, at += size) {
@@ -448,7 +450,7 @@ private:
     }
     for (std::size_t at = size; at < rows.size(); at += size) {
       const auto [above, row] = rows.split_at(at);
-      if (!detail::png::unfilter(row.first(size), above.subspan(at - size + 1), bpp)) {
+      if (!detail::png::unfilter(row.first(size), above.last(size).subspan(1), bpp)) {
         return false;
       }
     }
@@ -464,7 +466,7 @@ private:
       return load_palette(row, x, to);
     }
     if (bits_ == 8) {
-      load_pixels(row.subspan(x * channels()),
+      load_pixels(row.skip_chunks(x, channels()),
                   color_ == 0   ? picture_format::gray8
                   : color_ == 2 ? picture_format::rgb8
                   : color_ == 4 ? picture_format::gray_alpha8
@@ -675,7 +677,7 @@ RELOCO_NOINLINE inline void filter_all(span<std::byte> rows, std::size_t size, s
       row[0] = std::byte{1}; // the only one with nothing above it: as good a guess as any
       filter_row(row.subspan(1), {}, 1, bpp);
     } else {
-      const span<const std::byte> above = before.subspan(before.size() - size + 1);
+      const span<const std::byte> above = before.last(size).subspan(1);
       const unsigned filter = best_filter(row.subspan(1), above, bpp);
       row[0] = static_cast<std::byte>(filter);
       filter_row(row.subspan(1), above, filter, bpp);
@@ -704,9 +706,10 @@ RELOCO_NOINLINE inline void put_row(span<const std::byte> from, picture_format f
 [[nodiscard]] inline std::size_t close_chunk(span<std::byte> out, std::size_t at, std::uint32_t type,
                                              std::size_t size) noexcept {
   store32(out.subspan(at, 4), static_cast<std::uint32_t>(size));
-  store32(out.subspan(at + 4, 4), type);
-  const std::uint32_t crc = crc32::compute(span<const std::byte>(out).subspan(at + 4, size + 4));
-  store32(out.subspan(at + 8 + size, 4), crc);
+  store32(out.subspan(at).subspan(4, 4), type);
+  const std::size_t covered = 4 + std::min(size, out.size());
+  const std::uint32_t crc = crc32::compute(span<const std::byte>(out).subspan(at).subspan(4, covered));
+  store32(out.subspan(at).subspan(8).subspan(size, 4), crc);
   return at + size + chunk_around;
 }
 
@@ -742,7 +745,7 @@ struct RELOCO_POINTER file_header {
   header[10] = header[11] = header[12] = std::byte{0};
   std::size_t at = close_chunk(out, file_signature.size(), ihdr, 13);
   if (colors != 0) {
-    store_pixels(h.palette, out.subspan(at + 8, colors * 3), picture_format::rgb8);
+    store_pixels(h.palette, out.subspan(at).subspan(8, colors * 3), picture_format::rgb8);
     at = close_chunk(out, at, plte, colors * 3);
   }
   if (alpha) {
