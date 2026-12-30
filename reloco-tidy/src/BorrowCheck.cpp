@@ -307,6 +307,54 @@ private:
       targets(inner, s, out, depth + 1);
   }
 
+  // A member that is a reference to const (Rust's `&'a T` field): what it borrows is lent shared, so writing the
+  // object, or through a mutable borrow of it, does not write that.
+  bool sharedSlot(const FieldDecl *f) const {
+    const auto [it, fresh] = sharedSlots_.try_emplace(f, false);
+    if (fresh && f->getType()->isLValueReferenceType()) {
+      const QualType to = f->getType()->getPointeeType();
+      it->second = to.isConstQualified() && !lendsMutablyThroughConst(to, 0);
+    }
+    return it->second;
+  }
+
+  // Whether shared access to a value of the type reaches something to write, as a view's does in C++
+  // (`const span<int> &s; s[0] = 1`; Rust would need `&mut` for it). Not through a cell, whose contents are written
+  // by itself, and not through a reference member, which E0594 and E0596 cover.
+  static bool lendsMutablyThroughConst(QualType t, int depth) {
+    t = t.getNonReferenceType();
+    if (t->isPointerType())
+      return !t->getPointeeType().isConstQualified();
+    if (t->isDependentType() || depth > 8)
+      return true;
+    const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
+    if (!rd)
+      return false;
+    if (!rd->hasDefinition() || rd->isLambda())
+      return true;
+    rd = rd->getDefinition();
+    if (llvm::any_of(rd->fields(), [](const FieldDecl *f) { return f->isMutable(); }))
+      return false;
+    for (const CXXMethodDecl *md : rd->methods()) {
+      const QualType r = md->getReturnType();
+      if (md->isConst() && md->getAccess() == AS_public && !inUnsafeTier(md) &&
+          (r->isPointerType() || r->isLValueReferenceType()) && !r->getPointeeType().isConstQualified())
+        return true;
+    }
+    for (const CXXBaseSpecifier &b : rd->bases())
+      if (lendsMutablyThroughConst(b.getType(), depth + 1))
+        return true;
+    if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd)) // the elements of a container
+      for (const TemplateArgument &a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type && lendsMutablyThroughConst(a.getAsType(), depth + 1))
+          return true;
+    return llvm::any_of(rd->fields(), [&](const FieldDecl *f) {
+      const QualType ft = f->getType();
+      return ft->isPointerType() ? f->getAccess() == AS_public && lendsMutablyThroughConst(ft, depth + 1)
+                                 : lendsMutablyThroughConst(ft, depth + 1);
+    });
+  }
+
   LoanSet resolve(const Sources &src, const State &s) const {
     LoanSet out;
     for (const Source &x : src) {
@@ -337,7 +385,7 @@ private:
           continue;
         const LoanId kept = x.raw ? body_.loans[l].rawTwin : x.shared ? body_.loans[l].sharedTwin : l;
         for (const FieldDecl *f : x.into)
-          out.insert({kept, f});
+          out.insert({!x.raw && sharedSlot(f) ? body_.loans[l].sharedTwin : kept, f});
         if (x.into.empty())
           out.insert({kept, x.keepSlots ? held : nullptr});
       }
@@ -926,6 +974,7 @@ private:
   std::vector<llvm::BitVector> liveIn_, liveOut_;
   std::vector<State> in_;
   llvm::DenseSet<uint64_t> reported_;
+  mutable llvm::DenseMap<const FieldDecl *, bool> sharedSlots_; // sharedSlot(), once found
   llvm::BitVector exclusive_; // loans written through: Rust's `&mut` borrows (rule B1)
 };
 

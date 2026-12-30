@@ -96,3 +96,90 @@ void bad_two_views_of_one_part() {
   dst[0] = 1; // expect: reloco-borrow
   sink(again[0]);
 }
+
+namespace b12 {
+struct wire {
+  const int &speed;
+};
+class [[gsl::Pointer]] device {
+public:
+  explicit device(const wire &w [[clang::lifetimebound]]) : wire_(w) {}
+  int step() { return ++steps_ * wire_.speed; }
+
+private:
+  const wire &wire_;
+  int steps_ = 0;
+};
+class [[gsl::Pointer]] meter {
+public:
+  explicit meter(device &d [[clang::lifetimebound]]) : device_(d) {}
+  int read() { return device_.step(); }
+
+private:
+  device &device_;
+};
+class [[gsl::Pointer]] filler {
+public:
+  explicit filler(const toy::span<int> &s [[clang::lifetimebound]]) : into_(s) {}
+  void fill() { into_[0] = ++count_; }
+
+private:
+  const toy::span<int> &into_;
+  int count_ = 0;
+};
+class [[gsl::Pointer]] feeder {
+public:
+  explicit feeder(filler &f [[clang::lifetimebound]]) : filler_(f) {}
+  void feed() { filler_.fill(); }
+
+private:
+  filler &filler_;
+};
+} // namespace b12
+
+// Rust: `device: &'a mut Device<'b>` holds `&'b Wire<'c>`: the mutable borrow is of the device alone.
+// case: good read_what_a_mutably_borrowed_part_borrows_shared run
+void good_read_what_a_mutably_borrowed_part_borrows_shared() {
+  const int speed = 3;
+  const b12::wire w{speed};
+  b12::device d(w);
+  b12::meter m(d);
+  sink(m.read());
+  sink(speed + w.speed);
+  sink(m.read());
+}
+
+// case: bad change_what_a_part_borrows_shared
+void bad_change_what_a_part_borrows_shared() {
+  int speed = 3;
+  const b12::wire w{speed};
+  b12::device d(w);
+  b12::meter m(d);
+  sink(m.read());
+  speed = 4; // expect: reloco-borrow
+  sink(m.read());
+}
+
+// case: bad use_a_mutably_borrowed_device
+void bad_use_a_mutably_borrowed_device() {
+  const int speed = 3;
+  const b12::wire w{speed};
+  b12::device d(w);
+  b12::meter m(d);
+  sink(m.read());
+  sink(d.step()); // expect: reloco-borrow
+  sink(m.read());
+}
+
+// A view writes through const access, unlike a Rust reference: behind `const span<int> &` the elements stay lent
+// mutably.
+// case: bad write_through_a_view_behind_const
+void bad_write_through_a_view_behind_const() {
+  toy::vec<int> v = b12::filled(2);
+  const toy::span<int> s(v);
+  b12::filler f(s);
+  b12::feeder x(f);
+  x.feed();
+  sink(v[0]); // expect: reloco-borrow
+  x.feed();
+}
