@@ -127,8 +127,9 @@ struct RELOCO_POINTER merkle_shape {
   /** @brief Where @p level begins: the last one is first. */
   template <typename Hash> [[nodiscard]] constexpr std::uint64_t place(unsigned level) const noexcept {
     std::uint64_t at = 0;
-    for (unsigned i = levels<Hash>(); i - 1 > level; --i) {
-      at += level_size<Hash>(i - 1);
+    unsigned i = levels<Hash>();
+    while (i != 0 && --i > level) {
+      at += level_size<Hash>(i);
     }
     return at;
   }

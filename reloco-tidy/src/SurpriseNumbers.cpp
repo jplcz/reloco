@@ -434,7 +434,14 @@ void SurpriseCheck::compare(const BinaryOperator *b, ASTContext &ctx) {
                            l->hi < (ValueRange::Int(1) << (ctx.getTypeSize(d->getType()) - 1));
     const auto *size = llvm::dyn_cast_or_null<CXXMemberCallExpr>(callOf(d->getLHS()));
     const bool sizeLess = size && isSize(size) && more && d->getRHS()->EvaluateAsInt(v, ctx);
-    if (!limitLess && !sizeLess && !strict_)
+    // `for (i = n; i - 1 > last; --i)`: with an n of 0 the loop goes through all numbers there are.
+    const auto over = ctx.getParents(*b);
+    const auto *down = over.empty() ? nullptr : over[0].get<ForStmt>();
+    const auto *step = down && down->getCond() == b ? llvm::dyn_cast_or_null<UnaryOperator>(down->getInc()) : nullptr;
+    const bool loopLess = step && step->isDecrementOp() && more && namedIn(step->getSubExpr()) == more &&
+                          side == b->getLHS() && (b->getOpcode() == BO_GT || b->getOpcode() == BO_GE) &&
+                          d->getRHS()->EvaluateAsInt(v, ctx);
+    if (!limitLess && !sizeLess && !loopLess && !strict_)
       continue;
     if (once(d->getOperatorLoc()))
       diag(d->getOperatorLoc(), "the difference wraps if the right side is larger, and the check passes when it should "

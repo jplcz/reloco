@@ -205,6 +205,23 @@ void SurpriseCheck::askedWithOr(const CastExpr *cast, ASTContext &ctx) {
       diag(b->getOperatorLoc(), "with a bit that is always set, this is always true: ask with &");
 }
 
+// Two signed numbers of 64 bits that nothing is known of, such as those of a file: their product need not fit.
+void SurpriseCheck::product(const BinaryOperator *b, ASTContext &ctx) {
+  if (b->isTypeDependent() || b->isValueDependent() || !b->getType()->isSignedIntegerType() ||
+      ctx.getTypeSize(b->getType()) != 64)
+    return;
+  const auto anything = [&](const Expr *e) {
+    // The number of a template: as wide as its user says.
+    if (e->IgnoreParenImpCasts()->getType()->getAs<SubstTemplateTypeParmType>())
+      return false;
+    const auto r = Ranges(ctx, changes(ctx), b).of(e);
+    return r && r->lo == INT64_MIN && r->hi == INT64_MAX;
+  };
+  if (anything(b->getLHS()) && anything(b->getRHS()) && once(b->getOperatorLoc()))
+    diag(b->getOperatorLoc(),
+         "nothing shows that this product fits, and signed overflow is undefined: use checked_mul");
+}
+
 void SurpriseCheck::arithmetic(const BinaryOperator *b, ASTContext &ctx) {
   if (b->isTypeDependent() || b->isValueDependent())
     return;
@@ -249,6 +266,7 @@ void SurpriseCheck::arithmetic(const BinaryOperator *b, ASTContext &ctx) {
     if (d && d->getOpcode() == BO_Div && k && (*k == 100 || *k == 1000) && !constant(d->getRHS(), ctx) &&
         !ctx.getParents(*b)[0].get<ConditionalOperator>() && once(at)) // where the product would not fit
       diag(at, "the division comes first, and drops what is after the point: multiply first");
+    product(b, ctx);
     return;
   }
   if (strict_ && (b->getOpcode() == BO_Div || b->getOpcode() == BO_Rem) && b->getType()->isIntegerType() &&

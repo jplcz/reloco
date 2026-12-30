@@ -11,9 +11,10 @@
 //    that becomes a double.
 //  * A number asked for being true: `if (s.find(x))`, `bool same = a.compare(b)`, an error code of -1.
 //  * A check that passes when it should not: `len > limit - used` with a `used` that nobody has compared, and
-//    `v.size() - 1` where v may be empty. A loop up to `i <= v.size()`.
+//    `v.size() - 1` where v may be empty. Loops up to `i <= v.size()`, and down while `i - 1 > last`.
 //  * A question with one answer: an unsigned `i >= 0`, `a - b > 0`; and one asked too late: `v[i] && i < v.size()`.
 //  * A loop that ends only at `at == size` while `at` moves by more than one: a step over the end goes on behind it.
+//  * A product of two signed numbers of 64 bits that may be anything, as those of a file may.
 //  * A plain char that is put together with other numbers: from 0x80 on it is negative on most processors.
 //
 // Rust:      no implicit conversions (`as`, `try_from`), `Option<usize>` from find, overflow checks, `for x in v`.
@@ -152,6 +153,48 @@ int good_counts_down(const std::vector<int> &v) {
   for (std::size_t i = v.size(); i > 0; --i)
     sum += v[i - 1];
   return sum;
+}
+
+// case: bad counts_down_past_zero
+int bad_counts_down_past_zero(const std::vector<int> &v, unsigned levels, unsigned last) {
+  int sum = 0;
+  for (unsigned i = levels; i - 1 > last; --i) // expect: reloco-surprise
+    sum += v.at(i - 1);
+  return sum;
+}
+// case: good counts_down_to_the_last
+int good_counts_down_to_the_last(const std::vector<int> &v, unsigned levels, unsigned last) {
+  int sum = 0;
+  for (unsigned i = levels; i > last && i - 1 > last; --i)
+    sum += v.at(i - 1);
+  return sum;
+}
+
+// case: bad product_of_anything
+bool bad_product_of_anything(std::int64_t factor, std::int64_t alignment) {
+  const std::int64_t offset = factor * alignment; // expect: reloco-surprise
+  return offset > 8;
+}
+template <typename Abi> struct table {
+  struct entry {
+    std::int64_t alignment{1};
+  };
+  // case: bad product_in_a_template
+  static bool bad_product_in_a_template(const entry &e, std::int64_t factor) {
+    return factor * e.alignment > 8; // expect: reloco-surprise
+  }
+  // case: good product_of_the_parameter
+  static Abi good_product_of_the_parameter(Abi a, Abi b) { return a * b; }
+};
+bool in_a_template(std::int64_t n) {
+  return table<std::int64_t>::bad_product_in_a_template({n}, n) &&
+         table<std::int64_t>::good_product_of_the_parameter(n, n) != 0;
+}
+// case: good product_in_range
+std::int64_t good_product_in_range(std::int64_t factor, std::int64_t alignment, std::int64_t n) {
+  if (factor < -1000 || factor > 1000 || alignment < -16 || alignment > 16)
+    return n * 8;
+  return factor * alignment;
 }
 
 // case: bad difference_above_zero

@@ -22,6 +22,7 @@
  */
 
 #include "array.hpp"
+#include "detail/assert.hpp"
 #include "fixed_point.hpp"
 #include "int_ops.hpp"
 
@@ -195,6 +196,7 @@ namespace detail::cordic {
 [[nodiscard]] constexpr fixed_point<std::int32_t, 30> table_sinc(std::int64_t edge, std::int64_t at,
                                                                  std::int64_t per) noexcept {
   using value = fixed_point<std::int32_t, 30>;
+  RELOCO_ASSERT(edge >= 0 && edge <= std::int64_t{1} << 31U && per > 0 && per <= 8192, "table_sinc: out of range");
   if (at == 0) {
     return value::from_raw(static_cast<std::int32_t>(edge / 2)); // 2 edge
   }

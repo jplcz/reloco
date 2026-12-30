@@ -196,6 +196,11 @@ void SurpriseCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(ifStmt(here).bind("if"), this);
   finder->addMatcher(arraySubscriptExpr(here).bind("element"), this);
   finder->addMatcher(binaryOperator(here).bind("binary"), this);
+  // The types of a class template's own structs are only known in its instantiations.
+  finder->addMatcher(
+      binaryOperator(hasOperatorName("*"), unless(isExpansionInSystemHeader()), isInTemplateInstantiation())
+          .bind("product"),
+      this);
   finder->addMatcher(
       functionDecl(hasOverloadedOperatorName("<"), isDefinition(), unless(isExpansionInSystemHeader())).bind("less"),
       this);
@@ -265,7 +270,9 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
   else if (const auto *b = result.Nodes.getNodeAs<BinaryOperator>("binary")) {
     condition(b, ctx);
     arithmetic(b, ctx);
-  } else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("less"))
+  } else if (const auto *p = result.Nodes.getNodeAs<BinaryOperator>("product"))
+    product(p, ctx);
+  else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("less"))
     order(f);
 }
 

@@ -120,6 +120,7 @@ namespace detail::audio {
 /** @brief The modified Bessel function I0 for the window of Kaiser, of 2 sqrt(@p square), which is at most 7; both
  * with 22 bits behind the point. */
 [[nodiscard]] constexpr std::int64_t bessel(std::int64_t square) noexcept {
+  RELOCO_ASSERT(square >= 0 && square <= std::int64_t{49} << 20U, "bessel: out of range");
   std::int64_t term = std::int64_t{1} << 22U;
   std::int64_t sum = term;
   for (std::int64_t k = 1; k < 16; ++k) {
@@ -170,6 +171,7 @@ template <std::size_t Taps = 32, std::size_t Phases = 64>
     for (std::size_t t = 0; t < Taps; ++t) {
       // How far sample t is from the new one, which is p / Phases after sample Taps / 2 - 1; in 1 / Phases.
       const std::int64_t x = (static_cast<std::int64_t>(t) + 1) * phases - half - static_cast<std::int64_t>(p);
+      RELOCO_ASSERT(x > -half && x <= half, "make_resample_filter: a sample outside of the window");
       const std::int64_t window =
           (detail::audio::bessel(detail::audio::shape * (half * half - x * x) / (half * half)) << 22U) / whole;
       h[t] = window * detail::cordic::table_sinc(edge, x, phases).raw() / (std::int64_t{1} << 22U);
