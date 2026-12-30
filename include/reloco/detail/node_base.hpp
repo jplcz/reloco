@@ -44,6 +44,7 @@
 #include "../allocator.hpp"
 #include "../error.hpp"
 #include "../expected.hpp"
+#include "../int_ops.hpp"
 #include "../reloco_extern.hpp"
 #include "type_metadata.hpp"
 
@@ -117,8 +118,7 @@ public:
   /// -- placed at that offset from a block itself allocated at
   /// `node_alignment(type)` -- always lands correctly aligned.
   [[nodiscard]] static constexpr std::size_t payload_offset(const type_metadata &type) noexcept {
-    const std::size_t mask = type.element_alignment - 1;
-    return (header_size + mask) & ~mask;
+    return next_multiple_of<std::size_t>(header_size, type.element_alignment);
   }
 
   /// @brief Alignment the whole node block must be allocated at: never

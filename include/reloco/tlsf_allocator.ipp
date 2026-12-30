@@ -148,9 +148,9 @@ inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size,
   if (b == nullptr)
     return reloco::unexpected(error::allocation_failed);
   const auto start = reinterpret_cast<std::uintptr_t>(payload(b));
-  std::uintptr_t aligned = (start + alignment - 1) & ~(static_cast<std::uintptr_t>(alignment) - 1);
+  std::uintptr_t aligned = next_multiple_of<std::uintptr_t>(start, alignment);
   if (aligned != start && aligned - start < gap_min)
-    aligned = (start + gap_min + alignment - 1) & ~(static_cast<std::uintptr_t>(alignment) - 1);
+    aligned = next_multiple_of<std::uintptr_t>(start + gap_min, alignment);
   const auto gap = static_cast<std::size_t>(aligned - start);
   if (gap != 0) {
     RELOCO_UNSAFE("gap is below the size of b, so the moved header lies inside b") {

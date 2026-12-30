@@ -108,7 +108,7 @@ namespace detail {
 }
 
 [[nodiscard]] constexpr std::uintptr_t malloc_allocator_align_up(std::uintptr_t value, std::size_t alignment) noexcept {
-  return (value + (alignment - 1)) & ~static_cast<std::uintptr_t>(alignment - 1);
+  return next_multiple_of<std::uintptr_t>(value, alignment);
 }
 
 /**
@@ -423,9 +423,11 @@ private:
   // request, rounded up to a multiple of alignof(std::max_align_t) so
   // every subsequent header in the arena stays at least pointer-aligned.
   [[nodiscard]] static std::size_t required_block_size(std::size_t alignment, std::size_t bytes) noexcept {
-    const std::size_t raw =
-        detail::malloc_header_size + sizeof(std::size_t) + (alignment - 1) + bytes + detail::malloc_footer_size;
-    return detail::malloc_allocator_align_up(raw, alignof(std::max_align_t));
+    // The greatest value if it does not fit: no block is so large, and refill() fails.
+    return saturating_next_multiple_of(
+        saturating_sum(detail::malloc_header_size + sizeof(std::size_t) + detail::malloc_footer_size, alignment - 1,
+                       bytes),
+        alignof(std::max_align_t));
   }
 
   RELOCO_UNSAFE("callers pass a live block this context returned")

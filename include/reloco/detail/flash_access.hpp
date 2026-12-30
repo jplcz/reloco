@@ -10,6 +10,7 @@
 #include "../array.hpp"
 #include "../error.hpp"
 #include "../expected.hpp"
+#include "../int_ops.hpp"
 #include "../lifetime.hpp"
 #include "../span.hpp"
 
@@ -101,7 +102,7 @@ protected:
            shape_.sector_size % unit == 0;
   }
   [[nodiscard]] std::size_t padded(std::size_t size) const noexcept {
-    return (size + shape_.program_size - 1U) & ~(shape_.program_size - 1U);
+    return next_multiple_of<std::size_t>(size, shape_.program_size);
   }
 
   static void store_u32(span<std::byte> out, std::uint32_t v) noexcept {

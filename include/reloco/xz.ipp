@@ -315,7 +315,7 @@ private:
   bool need_properties = true;
   bool need_reset = true;
   for (;;) {
-    if (at == in.size()) {
+    if (at >= in.size()) {
       return reloco::unexpected(error::bad_message);
     }
     const auto control = std::to_integer<unsigned>(in[at]);
@@ -697,7 +697,7 @@ struct index {
         *size >= (std::uint64_t{1} << 63U) - x.size) {
       return reloco::unexpected(error::bad_message);
     }
-    x.packed += (*packed + 3) / 4 * 4;
+    x.packed += next_multiple_of<std::uint64_t>(*packed, 4);
     x.size += *size;
     x.all.add(*packed, *size);
   }
@@ -794,7 +794,7 @@ RELOCO_API result<xz_result> xz_decompress(span<const std::byte> in, span<std::b
   r.consumed = 12;
   detail::lzma::sizes seen;
   for (;;) {
-    if (r.consumed == in.size()) {
+    if (r.consumed >= in.size()) {
       return reloco::unexpected(error::bad_message);
     }
     if (in[r.consumed] == std::byte{0}) {

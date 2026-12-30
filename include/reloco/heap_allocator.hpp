@@ -10,7 +10,9 @@
  * equivalents for over-aligned requests). */
 
 #include "allocator.hpp"
+#include "int_ops.hpp"
 #include "lifetime.hpp"
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 

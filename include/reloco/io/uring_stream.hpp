@@ -49,6 +49,7 @@
 #include "../error.hpp"
 #include "../error_errno.hpp"
 #include "../expected.hpp"
+#include "../int_ops.hpp"
 #include "../lifetime.hpp"
 #include "../optional.hpp"
 #include "../send_sync.hpp"

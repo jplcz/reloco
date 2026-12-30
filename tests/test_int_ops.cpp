@@ -279,3 +279,26 @@ TEST(IntOpsTest, SaturatingSumsAndProductsStopAtTheGreatestNumber) {
   EXPECT_EQ(reloco::saturating_product(most, std::size_t{0}), 0U);
   EXPECT_EQ(reloco::saturating_product(most / 2 + 1, std::size_t{2}), most);
 }
+
+TEST(IntOpsTest, NextMultipleOfIsTheNumberItselfOrAbove) {
+  constexpr std::size_t most = std::numeric_limits<std::size_t>::max();
+  static_assert(reloco::next_multiple_of(13U, 8U) == 16U);
+  static_assert(reloco::saturating_next_multiple_of(most, std::size_t{8}) == most);
+  for (unsigned of = 1; of < 40; ++of) {
+    for (unsigned n = 0; n < 200; ++n) {
+      const unsigned expected = (n + of - 1) / of * of;
+      EXPECT_EQ(reloco::next_multiple_of(n, of), expected);
+      EXPECT_EQ(reloco::checked_next_multiple_of(n, of).value(), expected);
+      EXPECT_EQ(reloco::saturating_next_multiple_of(n, of), expected);
+    }
+  }
+  EXPECT_EQ(reloco::next_multiple_of<std::uint8_t>(250, 5), 250);
+  EXPECT_EQ(reloco::checked_next_multiple_of<std::uint8_t>(251, 5).value(), 255);
+  EXPECT_EQ(reloco::checked_next_multiple_of<std::uint8_t>(249, 8).error(), reloco::error::integer_overflow);
+  EXPECT_EQ(reloco::saturating_next_multiple_of<std::uint8_t>(249, 8), 255);
+  EXPECT_EQ(reloco::checked_next_multiple_of(most - 7, std::size_t{8}).value(), most - 7);
+  EXPECT_EQ(reloco::checked_next_multiple_of(most - 6, std::size_t{8}).error(), reloco::error::integer_overflow);
+  EXPECT_EQ(reloco::checked_next_multiple_of(1U, 0U).error(), reloco::error::division_by_zero);
+  EXPECT_DEATH(static_cast<void>(reloco::next_multiple_of(most, std::size_t{8})), "");
+  EXPECT_DEATH(static_cast<void>(reloco::next_multiple_of(1U, 0U)), "");
+}

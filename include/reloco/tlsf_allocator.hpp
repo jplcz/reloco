@@ -205,7 +205,7 @@ private:
       return block_at(payload(b) + size_of(b));
     }
   }
-  static std::size_t round_up(std::size_t n) noexcept { return (n + unit - 1) / unit * unit; }
+  static std::size_t round_up(std::size_t n) noexcept { return next_multiple_of(n, unit); }
 
   static mapping map_insert(std::size_t size) noexcept;
   static optional<mapping> map_search(std::size_t size) noexcept;

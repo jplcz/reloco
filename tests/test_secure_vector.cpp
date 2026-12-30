@@ -8,6 +8,7 @@
 #endif
 #include <reloco/allocator.hpp>
 #include <reloco/cell.hpp>
+#include <reloco/int_ops.hpp>
 #include <reloco/relocatable.hpp>
 #include <reloco/secure_vector.hpp>
 #include <reloco/secure_wipe.hpp>
@@ -68,7 +69,7 @@ template <> struct reloco::allocator_traits<spy_allocator_tag> {
                   "documented contracts, on objects the test owns") {
       if (alignment < alignof(void *))
         alignment = alignof(void *);
-      const std::size_t rounded = (bytes + alignment - 1) / alignment * alignment;
+      const std::size_t rounded = reloco::saturating_next_multiple_of(bytes, alignment);
       // Sanitizer allocators abort on absurd sizes instead of returning null, so refuse them here like a real heap
       // would.
       constexpr std::size_t max_request = std::size_t{1} << 30;

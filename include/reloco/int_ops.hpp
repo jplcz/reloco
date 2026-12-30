@@ -52,6 +52,7 @@
  * including MSVC.
  */
 
+#include "detail/assert.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 
@@ -272,6 +273,52 @@ template <typename T, typename U> [[nodiscard]] constexpr auto saturating_produc
   static_assert(detail::is_count_v<T> && detail::is_count_v<U>, "saturating_product takes unsigned numbers");
   using R = std::common_type_t<std::size_t, T, U>;
   return saturating_mul<R>(static_cast<R>(a), static_cast<R>(b));
+}
+
+namespace detail {
+// How much @p n is above a multiple of @p of. Alignments are mostly powers of two, which need no division.
+template <typename T> [[nodiscard]] constexpr T above_multiple(T n, T of) noexcept {
+  return (of & (of - 1U)) == 0 ? static_cast<T>(n & (of - 1U)) : static_cast<T>(n % of);
+}
+} // namespace detail
+
+/**
+ * @brief @p n, or the next number above it that is a multiple of @p of, such as a size rounded up to an alignment.
+ * Fails with `error::integer_overflow` if there is none, where `(n + of - 1) & ~(of - 1)` gives 0, and with
+ * `error::division_by_zero` for multiples of 0. Rust's `checked_next_multiple_of`.
+ */
+template <typename T> [[nodiscard]] constexpr result<T> checked_next_multiple_of(T n, T of) noexcept {
+  static_assert(detail::is_count_v<T>, "checked_next_multiple_of takes unsigned numbers");
+  if (of == 0)
+    return reloco::unexpected(error::division_by_zero);
+  const T above = detail::above_multiple(n, of);
+  if (above == 0)
+    return n;
+  return checked_add(n, static_cast<T>(of - above));
+}
+
+/** @brief As `checked_next_multiple_of`, for what is known to fit: stops the program if it does not, or if @p of is 0.
+ */
+template <typename T> [[nodiscard]] constexpr T next_multiple_of(T n, T of) noexcept {
+  static_assert(detail::is_count_v<T>, "next_multiple_of takes unsigned numbers");
+  RELOCO_ASSERT(of != 0, "next_multiple_of: 0 has no other multiples");
+  const T above = detail::above_multiple(n, of);
+  if (above == 0)
+    return n;
+  RELOCO_ASSERT(std::numeric_limits<T>::max() - n >= static_cast<T>(of - above), "next_multiple_of: it does not fit");
+  return static_cast<T>(n + static_cast<T>(of - above));
+}
+
+/** @brief As `next_multiple_of`; the greatest value, which is no multiple, if there is none that fits. For comparing
+ * with what there is, like `saturating_sum`. @p of is not 0. */
+template <typename T> [[nodiscard]] constexpr T saturating_next_multiple_of(T n, T of) noexcept {
+  static_assert(detail::is_count_v<T>, "saturating_next_multiple_of takes unsigned numbers");
+  RELOCO_ASSERT(of != 0, "saturating_next_multiple_of: 0 has no other multiples");
+  const T above = detail::above_multiple(n, of);
+  if (above == 0)
+    return n;
+  const T add = static_cast<T>(of - above);
+  return std::numeric_limits<T>::max() - n < add ? std::numeric_limits<T>::max() : static_cast<T>(n + add);
 }
 
 /**

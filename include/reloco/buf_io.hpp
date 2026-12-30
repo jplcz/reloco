@@ -294,7 +294,7 @@ public:
    * block, the bytes not yet written are still there for the next call.
    */
   result<void> flush() & noexcept {
-    while (at_ != end_) {
+    while (at_ < end_) {
       const auto n = write_sink(span<const std::byte>(buffer_).subspan(at_, end_ - at_));
       if (!n) {
         return reloco::unexpected(n.error());

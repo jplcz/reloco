@@ -182,7 +182,7 @@ public:
         return reloco::unexpected(error::bad_message);
       }
       end += n;
-      if (end == rest_.size() || csv_row::ends_row(rest_[end])) {
+      if (end >= rest_.size() || csv_row::ends_row(rest_[end])) {
         break;
       }
     }

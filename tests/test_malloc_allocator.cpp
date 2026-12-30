@@ -9,6 +9,7 @@
 #include "reloco/mutex.hpp"
 #include "reloco/spin_lock.hpp"
 
+#include <cstdint>
 #include <cstring>
 #include <gtest/gtest.h>
 #include <type_traits>
@@ -361,6 +362,18 @@ TEST_F(MallocAllocatorTest, WorksThroughTypeErasedAllocatorRef) {
     auto res = ref.allocate(40, 8);
     ASSERT_TRUE(res.has_value());
     ref.deallocate(res->ptr, res->size);
+  }
+}
+
+// The header, the padding and the footer are added to what is asked for: once that wrapped, a block of a few bytes was
+// handed out for a request of nearly everything.
+TEST_F(MallocAllocatorTest, RefusesSizesThatDoNotFitWithTheHeader) {
+  RELOCO_UNSAFE("nothing is allocated") {
+    for (const std::size_t bytes : {SIZE_MAX, SIZE_MAX - 8, SIZE_MAX - 40, SIZE_MAX - 64, SIZE_MAX - 128}) {
+      for (const std::size_t alignment : {std::size_t{8}, std::size_t{16}, std::size_t{256}}) {
+        EXPECT_FALSE(ref.allocate(bytes, alignment).has_value()) << SIZE_MAX - bytes << ' ' << alignment;
+      }
+    }
   }
 }
 

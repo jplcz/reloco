@@ -305,7 +305,7 @@ private:
       bits_.out.subspan(bits_.size, n).copy_from(in_.subspan(block_, n));
       bits_.size += n;
       block_ += n;
-    } while (block_ != end);
+    } while (block_ < end);
   }
 
   void put_symbol(std::size_t symbol) noexcept { bits_.put(t_.code[symbol], t_.length[symbol]); }

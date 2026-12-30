@@ -119,7 +119,7 @@ public:
           const value square = Field::mul(root, root);
           for (std::size_t k = errors - (errors % 2U == 0 ? 1U : 0U);; k -= 2U) { // only the odd ones remain
             slope = Field::add(Field::mul(slope, square), locator[k]);
-            if (k == 1) {
+            if (k <= 1) {
               break;
             }
           }

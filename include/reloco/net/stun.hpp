@@ -36,6 +36,7 @@
 #include "../digest.hpp"
 #include "../error.hpp"
 #include "../expected.hpp"
+#include "../int_ops.hpp"
 #include "../lifetime.hpp"
 #include "../optional.hpp"
 #include "../span.hpp"
@@ -130,7 +131,7 @@ public:
     if (!is_message(datagram)) {
       return reloco::unexpected(error::bad_message);
     }
-    for (std::size_t at = header_size; at != datagram.size();) {
+    for (std::size_t at = header_size; at < datagram.size();) {
       const std::size_t size = detail::load(datagram, at + 2, 2); // there are at least 4 bytes, as all is in fours
       if (size > datagram.size() - at - 4) {
         return reloco::unexpected(error::bad_message);
@@ -192,7 +193,7 @@ public:
 private:
   explicit message(span<const std::byte> bytes RELOCO_LIFETIMEBOUND) noexcept : bytes_(bytes) {}
   [[nodiscard]] optional<std::size_t> place(attribute a) const noexcept {
-    for (std::size_t at = header_size; at != bytes_.size();) {
+    for (std::size_t at = header_size; at < bytes_.size();) {
       const auto type = static_cast<attribute>(detail::load(bytes_, at, 2));
       if (type == a) {
         return at;
@@ -200,7 +201,7 @@ private:
       if (type == attribute::message_integrity && a != attribute::fingerprint) {
         break;
       }
-      at += std::size_t{4} + (detail::load(bytes_, at + 2, 2) + 3) / 4 * 4;
+      at += 4 + next_multiple_of<std::size_t>(detail::load(bytes_, at + 2, 2), 4);
     }
     return nullopt;
   }

@@ -143,7 +143,7 @@ public:
         return end;
       }
       done_ += *n;
-      if (done_ == bytes_.size()) {
+      if (done_ >= bytes_.size()) {
         return optional<result<value_type>>(result<value_type>(done_));
       }
     }

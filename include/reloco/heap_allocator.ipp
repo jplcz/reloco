@@ -22,19 +22,22 @@ namespace detail {
 RELOCO_API void *heap_aligned_alloc(std::size_t alignment, std::size_t bytes) noexcept {
   RELOCO_UNSAFE("Calls the C library allocator; the block is handed to the caller as a mem_block.") {
     // std::aligned_alloc requires bytes to be a non-zero multiple of alignment.
-    std::size_t rounded = ((bytes + alignment - 1) / alignment) * alignment;
-    if (rounded == 0)
-      rounded = alignment;
-    return std::aligned_alloc(alignment, rounded);
+    const auto rounded = checked_next_multiple_of(bytes == 0 ? alignment : bytes, alignment);
+    return rounded ? std::aligned_alloc(alignment, *rounded) : nullptr;
   }
 }
 
 #endif
 
+// No object is larger (Rust's `isize::MAX`). The C library may stop the program for such a request instead of failing.
+inline constexpr std::size_t heap_most_bytes = static_cast<std::size_t>(PTRDIFF_MAX);
+
 } // namespace detail
 
 RELOCO_API result<mem_block> allocator_traits<heap_allocator_tag>::allocate(std::size_t bytes,
                                                                             std::size_t alignment) noexcept {
+  if (bytes > detail::heap_most_bytes)
+    return reloco::unexpected(error::allocation_failed);
   RELOCO_UNSAFE("Calls the C library allocator; the block is handed to the caller as a mem_block.") {
 #if defined(_WIN32)
     void *ptr = _aligned_malloc(bytes == 0 ? 1 : bytes, alignment);
@@ -69,6 +72,8 @@ RELOCO_API void allocator_traits<heap_allocator_tag>::deallocate(void *ptr, std:
 RELOCO_API result<mem_block> allocator_traits<heap_allocator_tag>::reallocate(void *ptr, std::size_t old_size,
                                                                               std::size_t new_size,
                                                                               std::size_t alignment) noexcept {
+  if (new_size > detail::heap_most_bytes)
+    return reloco::unexpected(error::allocation_failed);
   RELOCO_UNSAFE("Resizes a block this allocator handed out; the caller stops using the old address.") {
 #if defined(_WIN32)
     (void)old_size; // _aligned_realloc doesn't need the previous size.

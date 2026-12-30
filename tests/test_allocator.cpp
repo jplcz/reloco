@@ -10,6 +10,7 @@
 #include <reloco/int_ops.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 
 namespace {
@@ -158,5 +159,24 @@ TEST(AllocatorTest, DefaultAllocatorIsBackedByTheProcessHeap) {
     ASSERT_TRUE(blk);
     EXPECT_NE(blk->ptr, nullptr);
     def.deallocate(blk->ptr, 32);
+  }
+}
+
+// Rounded up to the alignment, nearly everything became one small block.
+TEST(AllocatorTest, TheHeapRefusesSizesThatNoObjectHas) {
+  const reloco::allocator_ref heap = reloco::allocator<reloco::heap_allocator_tag>::ref();
+  RELOCO_UNSAFE("the test frees the one block that it allocates, with its size") {
+    for (const std::size_t bytes : {SIZE_MAX, SIZE_MAX - 8, SIZE_MAX - 4096, SIZE_MAX / 2 + 1}) {
+      for (const std::size_t alignment : {std::size_t{1}, std::size_t{16}, std::size_t{64}, std::size_t{4096}}) {
+        EXPECT_FALSE(heap.allocate(bytes, alignment).has_value()) << bytes << ' ' << alignment;
+      }
+    }
+    auto block = heap.allocate(100, 64);
+    ASSERT_TRUE(block.has_value());
+    const auto larger = heap.reallocate(block->ptr, 100, SIZE_MAX - 8, 64);
+    EXPECT_FALSE(larger.has_value());
+    if (!larger.has_value()) {
+      heap.deallocate(block->ptr, 100);
+    }
   }
 }

@@ -43,13 +43,6 @@ RELOCO_API void uring_buffer::release() noexcept {
 
 // ---- uring_buffer_pool ----
 
-namespace detail {
-/** @brief @p n rounded up to a multiple of @p to, a power of two. */
-[[nodiscard]] constexpr std::size_t uring_round_up(std::size_t n, std::size_t to) noexcept {
-  return (n + to - 1U) & ~(to - 1U);
-}
-} // namespace detail
-
 RELOCO_API result<void> uring_buffer_pool::open_on(const detail::uring_ring &ring,
                                                    std::atomic<std::uint16_t> &next_group, std::size_t count,
                                                    std::size_t size) noexcept {
@@ -63,8 +56,8 @@ RELOCO_API result<void> uring_buffer_pool::open_on(const detail::uring_ring &rin
   }
   const auto page = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
   notes_at_ = count * sizeof(io_uring_buf);
-  buffers_at_ = detail::uring_round_up(notes_at_ + count * sizeof(note), page);
-  map_size_ = detail::uring_round_up(buffers_at_ + count * size, page);
+  buffers_at_ = next_multiple_of(notes_at_ + count * sizeof(note), page);
+  map_size_ = next_multiple_of(buffers_at_ + count * size, page);
   RELOCO_UNSAFE("a new private mapping of map_size_ bytes; the ring of free buffers starts it, aligned to a page, and "
                 "the notes, of a type whose alignment divides a ring entry's size, follow. close() unmaps it, after "
                 "taking the ring back from the kernel") {

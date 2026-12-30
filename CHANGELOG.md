@@ -29,6 +29,7 @@
 - `plugin.hpp` and `plugin_directory.hpp`: plugins in C or C++, with dependencies, versions and services, from a set of directories or as a kernel defines it.
 - `dynamic_library.hpp`: opens modules at run time, on Windows too.
 - `saturating_sum` and `saturating_product`, for sizes that are compared with a limit, and `span::nth_chunk`, `skip_chunks` and `first_chunks`.
+- `checked_next_multiple_of`, `next_multiple_of` and `saturating_next_multiple_of` round sizes up to an alignment.
 
 ### Changed
 
@@ -43,6 +44,7 @@
 - On Windows, headers can be used after `<ole2.h>` and others that define `small` or `far` as macros.
 - With libgcrypt, secret keys go through its secure memory if the program has set that up, so it wipes its copies.
 - Counts and capacities near the greatest number are refused. `boxed_slice`, `string`, `sso_string` and `heap_spsc_ring_buffer` calculated a size that wrapped around, allocated too little and wrote past its end.
+- `heap_allocator` and `malloc_allocator` refuse sizes near the greatest number. Rounded up to the alignment they wrapped around, and a request for nearly all memory got a block of a few bytes.
 
 ## v0.14.0
 
