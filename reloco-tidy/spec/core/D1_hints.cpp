@@ -972,3 +972,36 @@ inline d1::view last(d1::view in [[clang::lifetimebound]], bool c) {
   return d;
 }
 } // namespace d1o
+
+// case: good borrow_that_a_callees_unsafe_code_hides
+namespace d1p {
+using find_fn = const void *(*)(const void *);
+class store {
+public:
+  const int &at(const d1::vec &table [[clang::lifetimebound]]) const {
+    return *static_cast<const int *>(find_(&table)); // an int of the table, which this body does not show
+  }
+  const int &own() const [[clang::lifetimebound]] {
+    return *static_cast<const int *>(find_(this)); // an int of this object, which this body does not show
+  }
+
+private:
+  find_fn find_ = nullptr;
+};
+inline const int &own_of(const store &s [[clang::lifetimebound]]) { return s.own(); }
+class holder {
+public:
+  const int &own() const [[clang::lifetimebound]] { return store_.own(); }
+
+private:
+  store store_;
+};
+} // namespace d1p
+
+// case: bad callee_declares_no_borrow
+namespace d1q {
+inline int count(const d1p::store &s) { return s.own(); }
+inline d1::view none(const d1p::store &s [[clang::lifetimebound]]) { // expect: reloco-annotation
+  return count(s) > 0 ? d1::view{} : d1::view{nullptr};
+}
+} // namespace d1q

@@ -379,7 +379,8 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     b.flows |= flows;
     const bool written = Facts::paramBound(fd, i);
     const bool needed = (ref ? itself : carried) && !inner && (written || ctor || proven_.paramFlows(fd, i, ref));
-    note(needed, flows && !inner, written, b.needed, b.justified, b.written, b.seen);
+    const bool justified = flows ? !inner : written && !ctor && declared_.bodyFlows(fd, i);
+    note(needed, justified, written, b.needed, b.justified, b.written, b.seen);
     storeHints(fd, md, i, member, ctor, h);
   }
   if (!frameKeeps)
@@ -406,8 +407,9 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     // An unsafe raw getter (`unsafe_data()`) carries no lifetime, as Vec::as_ptr's; lifetimebound there is allowed,
     // not required: clang then still catches a pointer taken from a temporary.
     const bool rawUnsafe = rawUnsafeResult(md);
-    note(object && !returnsSelf(md), from != 0 || rawUnsafe, Facts::thisBound(fd), h.boundThis.needed,
-         h.boundThis.justified, h.boundThis.written, h.boundThis.seen);
+    const bool written = Facts::thisBound(fd);
+    note(object && !returnsSelf(md), from != 0 || rawUnsafe || (written && declared_.bodyFlowsFromObject(md)), written,
+         h.boundThis.needed, h.boundThis.justified, h.boundThis.written, h.boundThis.seen);
   }
 }
 

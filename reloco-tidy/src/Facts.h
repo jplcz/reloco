@@ -116,6 +116,12 @@ public:
   // only what the argument carries (a splice moves another list's borrows; it does not borrow the list).
   bool paramFlows(const clang::FunctionDecl *fd, unsigned i, bool itself = false);
 
+  // With honorHints: whether @p fd's body hands on what its calls declare to borrow from parameter `i`, or from the
+  // object, whatever @p fd itself declares. A call into unsafe code may show nothing in its body, and its signature
+  // is what counts then.
+  bool bodyFlows(const clang::FunctionDecl *fd, unsigned i);
+  bool bodyFlowsFromObject(const clang::CXXMethodDecl *md);
+
   // Rust's nested lifetimes (`fn f<'t, 's>(ops: &'t [Op<'s>]) -> Error<'s>`): how deep below the argument the
   // borrows the result carries sit. 0: the argument itself (a reference parameter's referent); 1: what the argument
   // carries (the table a span refers to); 2 or more: only what those carry (an element's own borrows, copied out of
@@ -357,6 +363,10 @@ private:
     llvm::DenseMap<K, V> done;
     llvm::DenseMap<K, V> open;
     llvm::DenseMap<K, std::pair<V, unsigned>> approx; // with the top-level question it belongs to
+    void forget(const K &k) {
+      done.erase(k);
+      approx.erase(k);
+    }
   };
   // The remembered answer, the placeholder of a recursion in progress or an approximation of this top-level question
   // (both approximations), or null.
@@ -422,6 +432,8 @@ private:
   Memo<const clang::CXXMethodDecl *, bool> writes_;
   llvm::DenseMap<std::pair<const clang::ParmVarDecl *, const clang::FieldDecl *>, bool> taken_;
   Memo<const clang::CXXMethodDecl *, ResultFrom> result_;
+  const clang::CXXMethodDecl *judged_ = nullptr; // bodyFlowsFromObject sets this method's own hints aside
+  bool returnsFrom(const clang::FunctionDecl *def, unsigned i, bool itself);
   Memo<std::pair<const clang::FunctionDecl *, unsigned>, Slot> paramSlot_;
   llvm::DenseMap<const clang::CXXMethodDecl *, std::optional<llvm::SmallPtrSet<const clang::FieldDecl *, 4>>>
       resultSlots_;

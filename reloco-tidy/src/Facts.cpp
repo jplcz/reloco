@@ -2096,10 +2096,11 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
   // is a copy of that borrow. What the body derives about the object (a reference to a member) still stands.
   // A guard is no copy of its borrow: it ends the borrow as it is destroyed (Rust's `Ref`, which is Drop), so its
   // lifetimebound names the guard itself, as `Ref<str>` derefs to a `&str` borrowing the `Ref`.
-  if (honorHints && thisBound(md)) {
+  const bool honored = honorHints && judged_ != key;
+  if (honored && thisBound(md)) {
     v.raise(copiesBorrow(md->getParent()) ? ResultFrom::objectsBorrows : ResultFrom::object);
   }
-  if (honorHints)
+  if (honored)
     if (auto named = namedMemberResult(md)) // RELOCO_LT_RETURN binds callers as a Rust signature does
       v.raise(*named);
   // `T get() &&` consumes the object, as Rust's `fn into_inner(self) -> T`: a value it returns cannot refer to the
@@ -3619,6 +3620,12 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
     return cutoff(true);
   const unsigned before = enter(flows_, key, false); // recursion through itself adds nothing
   ++depth_;
+  const bool found = returnsFrom(def, i, itself);
+  --depth_;
+  return settle(flows_, key, found, before);
+}
+
+bool Facts::returnsFrom(const FunctionDecl *def, unsigned i, bool itself) {
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
     Origin o;
@@ -3633,8 +3640,22 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
   v.o.param = def->getParamDecl(i);
   v.o.throughCopies = !itself;
   v.TraverseStmt(def->getBody());
-  --depth_;
-  return settle(flows_, key, v.found, before);
+  return v.found;
+}
+
+bool Facts::bodyFlows(const FunctionDecl *fd, unsigned i) {
+  const FunctionDecl *def = definitionOf(fd);
+  return def && def->getBody() && i < def->getNumParams() && carrier(fd->getReturnType()) &&
+         (returnsFrom(def, i, true) || returnsFrom(def, i, false));
+}
+
+bool Facts::bodyFlowsFromObject(const CXXMethodDecl *md) {
+  const CXXMethodDecl *key = md->getCanonicalDecl();
+  const llvm::SaveAndRestore<const CXXMethodDecl *> judging(judged_, key);
+  result_.forget(key);
+  const bool found = memberResult(md) != ResultFrom::nothing;
+  result_.forget(key); // for the callers of @p md its hints count
+  return found;
 }
 
 // ---- levels: Rust's nested lifetimes ----
