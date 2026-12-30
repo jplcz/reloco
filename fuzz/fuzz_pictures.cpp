@@ -87,8 +87,8 @@ void read_made(span<const std::byte> in, picture_format f) {
   const auto byte = [&in](std::size_t i) { return std::to_integer<unsigned>(in[i]); };
   bytes file(in.size() * 2 + 2000);
   const span<std::byte> out(file);
-  for (std::size_t i = 0; i < signature.size(); ++i) {
-    out[i] = std::byte{signature[i]};
+  for (std::size_t i = 0; i < file_signature.size(); ++i) {
+    out[i] = std::byte{file_signature[i]};
   }
   const auto header = out.subspan(16, 13);
   store32(header, byte(0) % 64U + 1U);

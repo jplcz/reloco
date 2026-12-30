@@ -47,6 +47,7 @@
 #include <reloco/coap.hpp>
 #include <reloco/cobs.hpp>
 #include <reloco/collection_view.hpp>
+#include <reloco/color_math.hpp>
 #include <reloco/command_line.hpp>
 #include <reloco/command_options.hpp>
 #include <reloco/commit.hpp>
@@ -66,6 +67,7 @@
 #include <reloco/default_allocator.hpp>
 #include <reloco/deflate.hpp>
 #include <reloco/delta.hpp>
+#include <reloco/der.hpp>
 #include <reloco/dfu.hpp>
 #include <reloco/digest.hpp>
 #include <reloco/digraph.hpp>
@@ -111,6 +113,7 @@
 #include <reloco/hpke.hpp>
 #include <reloco/id_allocator.hpp>
 #include <reloco/ihex.hpp>
+#include <reloco/indexed_picture.hpp>
 #include <reloco/inflate.hpp>
 #include <reloco/inline_flat_map.hpp>
 #include <reloco/inline_flat_set.hpp>
@@ -181,6 +184,7 @@
 #include <reloco/json.hpp>
 #include <reloco/json_serialize.hpp>
 #include <reloco/json_stream.hpp>
+#include <reloco/kalman.hpp>
 #include <reloco/key_exchange.hpp>
 #include <reloco/keyed_intrusive_registry.hpp>
 #include <reloco/latch.hpp>
@@ -190,17 +194,20 @@
 #include <reloco/list.hpp>
 #include <reloco/lru_cache.hpp>
 #include <reloco/lz4.hpp>
+#include <reloco/mail.hpp>
 #include <reloco/malloc_allocator.hpp>
 #include <reloco/map.hpp>
 #include <reloco/markers.hpp>
 #include <reloco/masked_byte_region.hpp>
 #include <reloco/masked_pointer.hpp>
+#include <reloco/matrix.hpp>
 #include <reloco/memory_map.hpp>
 #include <reloco/merkle_tree.hpp>
 #include <reloco/metrics.hpp>
 #include <reloco/modbus.hpp>
 #include <reloco/mpmc_queue.hpp>
 #include <reloco/mqtt.hpp>
+#include <reloco/msgpack.hpp>
 #include <reloco/mutex.hpp>
 #include <reloco/net/address.hpp>
 #include <reloco/net/dns.hpp>
@@ -222,13 +229,17 @@
 #include <reloco/per_cpu_provider.hpp>
 #include <reloco/per_cpu_slot.hpp>
 #include <reloco/phantom_borrow.hpp>
+#include <reloco/picture.hpp>
 #include <reloco/pin_list.hpp>
+#include <reloco/pixel_convert.hpp>
+#include <reloco/png.hpp>
 #include <reloco/poll.hpp>
 #include <reloco/poll_task.hpp>
 #include <reloco/pool_allocator.hpp>
 #include <reloco/posix/serial_port.hpp>
 #include <reloco/prefix_table.hpp>
 #include <reloco/protobuf.hpp>
+#include <reloco/qoi.hpp>
 #include <reloco/radix_map.hpp>
 #include <reloco/reed_solomon.hpp>
 #include <reloco/regex.hpp>
@@ -254,6 +265,8 @@
 #include <reloco/siphash.hpp>
 #include <reloco/slist.hpp>
 #include <reloco/slot_map.hpp>
+#include <reloco/smtp.hpp>
+#include <reloco/sntp.hpp>
 #include <reloco/span.hpp>
 #include <reloco/sparse_set.hpp>
 #include <reloco/spin_lock.hpp>
@@ -283,6 +296,7 @@
 #include <reloco/tuple.hpp>
 #include <reloco/type_id.hpp>
 #include <reloco/typed_arena.hpp>
+#include <reloco/uds.hpp>
 #include <reloco/uf2.hpp>
 #include <reloco/uninit.hpp>
 #include <reloco/unique_polymorphic_ptr.hpp>
@@ -303,7 +317,11 @@
 #include <reloco/windows/error.hpp>
 #include <reloco/windows/serial_port.hpp>
 #include <reloco/windows/socket.hpp>
+#include <reloco/x509.hpp>
+#include <reloco/x509_verify.hpp>
 #include <reloco/xxhash.hpp>
+#include <reloco/yuv.hpp>
+#include <reloco/zstd_compress.hpp>
 
 #include <reloco/alignment.hpp>
 #include <reloco/atomic_ring_buffer.hpp>

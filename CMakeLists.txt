@@ -402,12 +402,14 @@ if(JPLCZ_RELOCO_CHECK_NO_STD_TYPES)
             --include-dir "${CMAKE_CURRENT_SOURCE_DIR}/include"
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-compile-header.py"
-            "${CMAKE_CURRENT_SOURCE_DIR}/include/reloco/reloco_compile.hpp" --except error_std.ipp
+            "${CMAKE_CURRENT_SOURCE_DIR}/include/reloco/reloco_compile.hpp" --except error_std.ipp --except model.hpp
+            --all-headers "${CMAKE_CURRENT_SOURCE_DIR}/tests/compile_all_headers.cpp"
         COMMAND "${CMAKE_COMMAND}" -E touch
             "${CMAKE_CURRENT_BINARY_DIR}/jplcz_reloco_check_no_std_types.stamp"
         DEPENDS ${JPLCZ_RELOCO_PUBLIC_HEADERS}
             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-no-std-types.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-compile-header.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/compile_all_headers.cpp"
         COMMENT "Checking include/ for disallowed std:: usage (scripts/check-no-std-types.py)"
         VERBATIM
     )

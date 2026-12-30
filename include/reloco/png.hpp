@@ -55,7 +55,7 @@ namespace reloco {
 
 namespace detail::png {
 
-inline constexpr array<std::uint8_t, 8> signature{{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}};
+inline constexpr array<std::uint8_t, 8> file_signature{{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}};
 inline constexpr std::size_t chunk_around = 12; // length, type and CRC
 
 [[nodiscard]] constexpr std::uint32_t load32(span<const std::byte> s) noexcept {
@@ -198,13 +198,13 @@ public:
   [[nodiscard]] static RELOCO_NOINLINE result<png_reader>
   open(span<const std::byte> file RELOCO_LIFETIMEBOUND) noexcept {
     using namespace detail::png;
-    if (file.size() < signature.size() ||
-        !std::equal(signature.begin(), signature.end(), file.begin(),
+    if (file.size() < file_signature.size() ||
+        !std::equal(file_signature.begin(), file_signature.end(), file.begin(),
                     [](std::uint8_t a, std::byte b) noexcept { return std::byte{a} == b; })) {
       return reloco::unexpected(error::bad_message);
     }
     png_reader r;
-    span<const std::byte> at = file.subspan(signature.size());
+    span<const std::byte> at = file.subspan(file_signature.size());
     for (bool first = true;; first = false) {
       const auto c = next_chunk(at);
       if (!c || crc32::compute(at.subspan(4, c->data.size() + 4)) != load32(at.subspan(8 + c->data.size(), 4)) ||
@@ -612,7 +612,7 @@ namespace detail::png {
 }
 /** @brief A size that is always enough for `write_png`. */
 [[nodiscard]] constexpr std::size_t png_bound(const picture &p) noexcept {
-  return deflate_bound(png_scratch(p)) + detail::png::signature.size() + 3 * detail::png::chunk_around + 13;
+  return deflate_bound(png_scratch(p)) + detail::png::file_signature.size() + 3 * detail::png::chunk_around + 13;
 }
 
 namespace detail::png {
@@ -724,22 +724,23 @@ struct RELOCO_POINTER file_header {
   const std::size_t colors = h.palette.size();
   const bool alpha =
       std::any_of(h.palette.begin(), h.palette.end(), [](const reloco::color &c) noexcept { return c.a != 255; });
-  const std::size_t before = signature.size() + 13 + chunk_around + 8 + (colors != 0 ? colors * 3 + chunk_around : 0) +
+  const std::size_t before = file_signature.size() + 13 + chunk_around + 8 +
+                             (colors != 0 ? colors * 3 + chunk_around : 0) +
                              (alpha ? colors + chunk_around : 0); // up to the data of IDAT
   constexpr std::size_t after = 4 + chunk_around;
   if (out.size() < before + after) {
     return reloco::unexpected(error::capacity_exceeded);
   }
-  for (std::size_t i = 0; i < signature.size(); ++i) {
-    out[i] = std::byte{signature[i]};
+  for (std::size_t i = 0; i < file_signature.size(); ++i) {
+    out[i] = std::byte{file_signature[i]};
   }
-  const span<std::byte> header = out.subspan(signature.size() + 8, 13);
+  const span<std::byte> header = out.subspan(file_signature.size() + 8, 13);
   store32(header, h.width);
   store32(header.subspan(4), h.height);
   header[8] = std::byte{h.bits};
   header[9] = std::byte{h.color};
   header[10] = header[11] = header[12] = std::byte{0};
-  std::size_t at = close_chunk(out, signature.size(), ihdr, 13);
+  std::size_t at = close_chunk(out, file_signature.size(), ihdr, 13);
   if (colors != 0) {
     store_pixels(h.palette, out.subspan(at + 8, colors * 3), picture_format::rgb8);
     at = close_chunk(out, at, plte, colors * 3);
@@ -797,7 +798,7 @@ write_png(const picture &p, span<std::byte> out, span<std::byte> scratch, detail
 }
 /** @brief A size that is always enough for `write_png`. */
 [[nodiscard]] constexpr std::size_t png_bound(const indexed_picture &p) noexcept {
-  return deflate_bound(png_scratch(p)) + detail::png::signature.size() + 5 * detail::png::chunk_around + 13 +
+  return deflate_bound(png_scratch(p)) + detail::png::file_signature.size() + 5 * detail::png::chunk_around + 13 +
          p.palette.size() * 4;
 }
 /** @brief The same for a picture with a palette, which stays one. */
