@@ -26,10 +26,14 @@ How to read the tables:
 | `p[i]`, `v[i]`, `*it` without a check | Out-of-bounds access | 125, 787 | [CVE-2021-4034][] (pkexec) | unsafe (C14, S2); `array` and `span` check at run time |
 | `i < 8 ? t[i] : 0` with a signed `i` | A negative index passes | 129, 839 | [CVE-2013-2094][] (Linux perf) | index (C20), also in unsafe code |
 | `for (i = 0; i <= v.size(); ++i)` | One element too many | 193 | [CVE-2021-3156][] (sudo) | surprise (P2); run time |
+| `v[i] != 0 && i < v.size()` | The element is read before the question | 125 | | surprise (P2), also in unsafe code; run time |
+| `for (unsigned i = n; i >= 0; --i)` | Always true: the loop never ends | 835 | | surprise (P2) |
+| `room - used > 0` with unsigned numbers | True also if `used` is larger | 191 | | surprise (P2) |
 | `len > limit - used` | The difference wraps, and any length passes | 191 | [CVE-2022-0185][] (Linux), [CVE-2021-31956][] (NTFS) | surprise (P2), if nothing was compared before |
 | `v.size() - 1` with an empty `v` | A very large number | 191 | | surprise (P2), in a comparison |
 | `if (at + n <= size)`, `size_t end = at + n;` | The sum wraps, and the check passes | 190, 787 | | index (C20), also in unsafe code, unless the values show that it fits |
 | `w * h * 4` in 32 bits, then a size | The buffer is too small | 190, 680 | [CVE-2015-1538][] (Stagefright), [CVE-2018-14634][] (Linux) | index (C20), if it is widened to 64 bits |
+| `at += 4 + len` with a 32-bit `len` | `len` of 0xFFFFFFFC adds 0, and the loop never ends | 190, 835 | | index (C20), also in templates that nothing uses |
 | `malloc(n * sizeof(T))` | The same, in 64 bits | 190, 680 | [CVE-2021-22156][] (QNX `calloc`) | unsafe (C10), and index (C20) also in unsafe code; reloco's containers check the product |
 | `int n = size;`, `uint8_t n = len - 8;` | The value is cut, and the check was of another one | 197, 681 | [CVE-2021-33909][] (Linux seq_file) | surprise (P2) |
 | `static_cast<uint16_t>(size)` that does not fit | As above, but written out | 197 | | index (C20), after a check that lets more pass than fits; `reloco::try_from` checks it |
@@ -39,6 +43,9 @@ How to read the tables:
 | `string_view("abc", 9)`, `string(nullptr)` | Reads past the literal, or at null | 125, 476 | | unsafe (S2) |
 | `reloco::span(p, n)`, `string_view(p, n)` from any pointer | The length is only a claim | 125, 787 | | unsafe (S2), as for the `std` ones |
 | `strcpy`, `sprintf`, C arrays | No length at all | 120, 121, 122 | [CVE-2020-8597][] (pppd) | unsafe (C14) |
+| `at += snprintf(p + at, n - at, ..)` | It returns the length that the text would have had, and the next write is past the end | 787, 252 | [CVE-2018-1000140][] (librelp) | surprise (P3) where it is added at once, also in unsafe code; unsafe (C14) |
+| `string_view::data()` for a function that reads up to a 0 | Reads on to the next 0 in memory | 170, 125 | | unsafe (C14). In unsafe code: nothing yet |
+| `p + n * sizeof(T)` | Scaled twice | 468 | | unsafe (C14); in unsafe code, `bugprone-sizeof-expression` of clang-tidy |
 | Off by some bytes in a parser with raw pointers | Writes past a table | 787, 122 | [CVE-2023-4863][] (libwebp), [CVE-2022-3602][] (OpenSSL), [CVE-2021-22555][] (Linux) | unsafe (C14); run time with `span` |
 
 ## Lifetime and ownership
@@ -53,6 +60,8 @@ How to read the tables:
 | Use after a move | An empty or half-empty object | 416, 664 | | borrow (B5), with `.take()` as advice |
 | A moved optional that a destructor still finds full | The resource is released twice | 415 | | surprise (P1) |
 | `p.release();` | A leak | 401 | | surprise (P3) |
+| `p = realloc(p, n)` | The old block is lost if there is no memory | 401 | | unsafe (C10); in unsafe code, `bugprone-suspicious-realloc-usage` of clang-tidy |
+| An object that is freed, and still in a table | Use after free | 416 | [CVE-2022-2588][] (Linux route4) | borrow (B1) for a table of borrows; unsafe (C10) for one of raw pointers, to be checked by a person |
 | Memory that user space still maps is freed | Use after free across a boundary | 416 | [CVE-2024-0582][] (io_uring) | nothing: no analyzer of one program sees the other side |
 
 ## Types and values
@@ -62,12 +71,15 @@ How to read the tables:
 | `static_cast<derived &>(base)`, `reinterpret_cast`, a union read as another member | Type confusion | 843 | [CVE-2023-0286][] (OpenSSL) | unsafe (C14); `variant` and `any` ask first |
 | `*reinterpret_cast<const uint32_t *>(bytes)` | Alignment and aliasing | 704, 843 | | unsafe (C14); `byte_cursor` reads it byte by byte. In unsafe code: nothing yet |
 | A variable or field that is not set on every path | Old memory is used or sent | 457, 908, 200 | [CVE-2022-0847][] (Dirty Pipe) | uninit (C15) for locals |
+| A struct sent as its bytes, with padding | Old memory goes out between the members | 200 | [CVE-2022-49788][], [CVE-2016-4569][] (Linux) | surprise (P3) for `as_bytes()`; `memcpy` from the struct is unsafe (C14), and not looked at in unsafe code |
 | `p->x` first, `if (!p)` after | The compiler may drop the question | 476 | [CVE-2009-1897][] (Linux tun) | surprise (P3), also in unsafe code |
 | `char r = memcmp(a, b, n);` | A difference becomes 0, which means equal | 197, 697 | [CVE-2012-2122][] (MySQL login) | surprise (P2) |
 | `bool ok = verify(...)` that returns -1 on an error | An error counts as success | 253, 697 | [CVE-2008-5077][] (OpenSSL) | surprise (P2) where a bool is kept or returned; not in `if (verify(...))` |
 | `if (s.find(x))`, `bool same = a.compare(b)` | True means the opposite | 253, 697 | | surprise (P2) |
 | A result that nobody looks at | The failure goes on | 252 | | `result` is `[[nodiscard]]`; surprise (P1) for some of the standard library |
 | `isalpha(c)` with a plain `char` | Reads before a table | 125 | | surprise (P3) |
+| `static_cast<uint32_t>(c) << 8` with a plain `char` | From 0x80 on it is 0xFFFFFF.. | 194 | [CVE-2003-0161][] (Sendmail) | surprise (P2), also in unsafe code |
+| `char c = getchar()`, then `c == EOF` | The end is missed, or found in the middle | 197 | | surprise (P2) for the conversion that nobody wrote |
 | `sort` with `<=` | The algorithm runs off the end | 125, 787 | | surprise (P3) |
 
 ## Threads
@@ -90,6 +102,8 @@ How to read the tables:
 | `char b[n];` and `alloca(n)` | The stack pointer jumps over the guard page | 770, 789 | [CVE-2018-16864][] (journald) | unsafe (C10, C12). In unsafe code: `-Wvla` of the compiler, for the array |
 | `printf(text)` with a text from outside | Reads and writes through `%n` | 134 | [CVE-2012-0809][] (sudo) | unsafe (C14); microfmt has no `%n`, and checks its format strings |
 | `system(command)` | Runs what the input says | 78 | | unsafe (C14); a command line is not checked |
+| A size from the message, passed to `reserve` | All memory is taken by a few bytes | 789 | | nothing: compare it with what is left of the input; an allocator with a limit stops it |
+| A loop that moves on by a length from the message, which is 0 | It never ends | 835 | | nothing: ask for progress in each step, and [fuzz](fuzzing.md) the reader |
 
 ## What no memory checker sees
 
@@ -97,6 +111,17 @@ The four leading entries of the CWE Top 25 are cross-site scripting, SQL injecti
 forgery and missing authorization. They are mistakes of meaning, and code in Rust has them, too. So has
 the copied line that skipped the signature check in [CVE-2014-1266][]. Tests, reviews and
 [fuzzing](fuzzing.md) are for those.
+
+Some more that no check here finds:
+
+| Pattern | What goes wrong | CWE | Example | What to use |
+|---|---|---|---|---|
+| An error code of a check that its caller does not tell from another answer | The check counts as passed | 390, 697 | [CVE-2025-26465][] (OpenSSH) | `result<T>`, which has no number for an error |
+| Two passes that count differently | The second one writes past what the first has asked for | 787 | [CVE-2024-53104][] (Linux uvcvideo) | One pass, or a container that grows; at run time `span` stops it |
+| A number read with `rand()` for a key | It can be guessed | 338 | [CVE-2008-0166][] (Debian OpenSSL) | The system's random numbers; `misc-predictable-rand` of clang-tidy |
+| A secret compared by `==` or `memcmp` | The time tells how much was right | 208 | | `secret::ct_eq` |
+| An index that is checked, and used before the check has ended | The processor reads ahead | 1037 | [CVE-2017-5753][] (Spectre) | `nospec::sanitize` after the check |
+| Names from the input as keys of a table with a known hash | All of them land in one bucket | 407 | | `basic_siphash_hasher` with a random key |
 
 ## Sizes: which function to use
 
@@ -121,6 +146,8 @@ range.
 
 [top25]: https://cwe.mitre.org/top25/archive/2025/2025_top25_list.html
 [kev]: https://cwe.mitre.org/top25/archive/2025/2025_kev_list.html
+[CVE-2003-0161]: https://www.cve.org/CVERecord?id=CVE-2003-0161
+[CVE-2008-0166]: https://www.cve.org/CVERecord?id=CVE-2008-0166
 [CVE-2008-5077]: https://www.cve.org/CVERecord?id=CVE-2008-5077
 [CVE-2009-1897]: https://www.cve.org/CVERecord?id=CVE-2009-1897
 [CVE-2012-0809]: https://www.cve.org/CVERecord?id=CVE-2012-0809
@@ -130,8 +157,11 @@ range.
 [CVE-2014-1266]: https://www.cve.org/CVERecord?id=CVE-2014-1266
 [CVE-2015-1538]: https://www.cve.org/CVERecord?id=CVE-2015-1538
 [CVE-2016-0728]: https://www.cve.org/CVERecord?id=CVE-2016-0728
+[CVE-2016-4569]: https://www.cve.org/CVERecord?id=CVE-2016-4569
 [CVE-2016-5195]: https://www.cve.org/CVERecord?id=CVE-2016-5195
 [CVE-2016-6516]: https://www.cve.org/CVERecord?id=CVE-2016-6516
+[CVE-2017-5753]: https://www.cve.org/CVERecord?id=CVE-2017-5753
+[CVE-2018-1000140]: https://www.cve.org/CVERecord?id=CVE-2018-1000140
 [CVE-2018-14634]: https://www.cve.org/CVERecord?id=CVE-2018-14634
 [CVE-2018-16864]: https://www.cve.org/CVERecord?id=CVE-2018-16864
 [CVE-2019-11932]: https://www.cve.org/CVERecord?id=CVE-2019-11932
@@ -147,9 +177,13 @@ range.
 [CVE-2022-0847]: https://www.cve.org/CVERecord?id=CVE-2022-0847
 [CVE-2022-23093]: https://www.cve.org/CVERecord?id=CVE-2022-23093
 [CVE-2022-25313]: https://www.cve.org/CVERecord?id=CVE-2022-25313
+[CVE-2022-2588]: https://www.cve.org/CVERecord?id=CVE-2022-2588
 [CVE-2022-3602]: https://www.cve.org/CVERecord?id=CVE-2022-3602
+[CVE-2022-49788]: https://www.cve.org/CVERecord?id=CVE-2022-49788
 [CVE-2023-0286]: https://www.cve.org/CVERecord?id=CVE-2023-0286
 [CVE-2023-4863]: https://www.cve.org/CVERecord?id=CVE-2023-4863
 [CVE-2024-0582]: https://www.cve.org/CVERecord?id=CVE-2024-0582
 [CVE-2024-1086]: https://www.cve.org/CVERecord?id=CVE-2024-1086
+[CVE-2024-53104]: https://www.cve.org/CVERecord?id=CVE-2024-53104
 [CVE-2024-6387]: https://www.cve.org/CVERecord?id=CVE-2024-6387
+[CVE-2025-26465]: https://www.cve.org/CVERecord?id=CVE-2025-26465
