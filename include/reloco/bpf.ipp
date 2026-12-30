@@ -390,8 +390,9 @@ RELOCO_API expected<void, bpf_problem> verify(span<const std::byte> code, span<s
 }
 
 [[nodiscard]] inline bool holds(unsigned operation, bool wide, std::uint64_t a, std::uint64_t b) noexcept {
-  constexpr std::uint64_t top = std::uint64_t{1} << 63U;
-  const auto ordered = [wide](std::uint64_t v) noexcept { return (wide ? v : extend(v, 32)) ^ top; };
+  const auto ordered = [wide](std::uint64_t v) noexcept {
+    return (wide ? v : extend(v, 32)) ^ (std::uint64_t{1} << 63U); // the order of signed numbers
+  };
   switch (operation) {
   case jeq:
     return a == b;
