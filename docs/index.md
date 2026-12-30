@@ -42,6 +42,7 @@ reported. Then pick the container or primitive you need.
 - [Lock-free MPMC queue](mpmc-queue.md)
 - [Compression and checksums](compression.md): deflate and inflate (zlib, gzip), LZ4, heatshrink, Adler-32, base64, hex
 - [CBOR, MessagePack and JSON](cbor-json.md): streaming readers and writers, an nlohmann-style `json` value, and class serialization
+- [Plugins](plugins.md): modules loaded at run time, with dependencies, versions and services, also in a kernel
 - [Firmware updates](firmware-update.md): two images in flash with a way back, and signed manifests (IETF SUIT)
 - [I/O reactor](io-reactor.md): an event loop over readiness, timers and posted work, on epoll, kqueue, poll, select, `io_uring`, IOCP or a kernel's own primitives, with sockets, HTTP servers and clients ([FreeBSD and Haiku kernel ports](io-kernel-ports.md))
 - [Balanced containers](balanced-containers.md), [tree containers](tree-containers.md), [B-tree containers](btree.md),

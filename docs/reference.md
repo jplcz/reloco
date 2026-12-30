@@ -108,6 +108,8 @@ where, not a tutorial.
 | `posix/confined_directory.hpp` | `posix::confined_directory` | Opens, lists, creates, renames and removes files below one directory only: a path or symbolic link that leads out is `error::security_violation` (Rust's `cap_std::fs::Dir`) |
 | `posix/dynamic_library.hpp` | `posix::dynamic_library`, `library_symbol<R(Args...)>` | A library opened at run time, whose symbols borrow it (Rust's `libloading`). Needs `RELOCO_HAS_DYNAMIC_LIBRARY` |
 | `dynamic_library.hpp`, `windows/dynamic_library.hpp` | `dynamic_library`, `library_symbol<R(Args...)>` | The one of the system being built for, or that of Windows |
+| `plugin.hpp`, `plugin_abi.h` | `plugin_manager<Tag>`, `plugin_loader_traits<Tag>`, `static_plugins`, `RELOCO_PLUGIN`, `RELOCO_PLUGIN_INTERFACE` | Plugins with dependencies, versions and services, in C or C++; the system defines how modules are loaded. See [Plugins](plugins.md) |
+| `plugin_directory.hpp` | `plugin_directories` | Plugins from files in a set of directories |
 | `posix/file_lock.hpp` | `posix::file_lock` | Advisory whole-file lock (`flock`) held while the object lives |
 | `posix/filesystem.hpp` | `posix::directory`, `open_at`, `open_directory`, `metadata`, `symlink_metadata`, `create_directory`, `remove_directory`, `remove_file`, `rename` | Directories and paths, each with an `_at` form relative to an open directory |
 | `posix/locked_memory.hpp` | `posix::locked_memory` | Memory for secrets: kept out of swap, wiped at the end |

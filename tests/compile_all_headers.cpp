@@ -256,6 +256,9 @@
 #include <reloco/picture.hpp>
 #include <reloco/pin_list.hpp>
 #include <reloco/pixel_convert.hpp>
+#include <reloco/plugin.hpp>
+#include <reloco/plugin_abi.h>
+#include <reloco/plugin_directory.hpp>
 #include <reloco/png.hpp>
 #include <reloco/poll.hpp>
 #include <reloco/poll_task.hpp>

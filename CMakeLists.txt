@@ -731,6 +731,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_ip_network.cpp
         tests/test_text_tables.cpp
         tests/test_semver.cpp
+        tests/test_plugin.cpp
         tests/test_hpke.cpp
         tests/test_sse.cpp
         tests/test_smtp.cpp
@@ -1237,6 +1238,44 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
             add_jplcz_reloco_shared_objects_test(pthread
                 RELOCO_TLS_MODEL_PTHREAD RELOCO_PER_CPU_MODEL_SINGLE)
         endif()
+    endif()
+
+    # tests/plugins: modules that plugin_directory.hpp loads; two versions of one of them, in two directories.
+    if((UNIX OR WIN32) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
+        enable_language(C)
+        set(JPLCZ_RELOCO_PLUGIN_TEST_DIR ${CMAKE_CURRENT_BINARY_DIR}/plugin_tests)
+        function(add_jplcz_reloco_test_plugin TARGET NAME DIRECTORY SOURCE)
+            add_library(${TARGET} MODULE ${SOURCE})
+            target_include_directories(${TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+            # The $<1:> keeps generators with several configurations from adding a directory of their own.
+            set_target_properties(${TARGET} PROPERTIES PREFIX "" OUTPUT_NAME ${NAME} DEBUG_POSTFIX ""
+                LIBRARY_OUTPUT_DIRECTORY $<1:${JPLCZ_RELOCO_PLUGIN_TEST_DIR}/${DIRECTORY}>
+                C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+            if(APPLE)
+                set_target_properties(${TARGET} PROPERTIES SUFFIX ".dylib")
+            endif()
+        endfunction()
+        add_jplcz_reloco_test_plugin(jplcz_reloco_plugin_tone tone new tests/plugins/tone.c)
+        add_jplcz_reloco_test_plugin(jplcz_reloco_plugin_none not_a_plugin new tests/plugins/not_a_plugin.c)
+        foreach(version old:1.0.0 new:2.1.0)
+            string(REPLACE ":" ";" version ${version})
+            list(GET version 0 directory)
+            list(GET version 1 number)
+            set(plugin jplcz_reloco_plugin_greeter_${directory})
+            add_jplcz_reloco_test_plugin(${plugin} greeter ${directory} tests/plugins/greeter.cpp)
+            target_link_libraries(${plugin} PRIVATE jplcz_reloco)
+            target_compile_definitions(${plugin} PRIVATE PLUGIN_TEST_VERSION="${number}")
+            jplcz_reloco_enable_warnings(${plugin})
+        endforeach()
+        add_executable(jplcz_reloco_plugin_directory_tests tests/test_plugin_directory.cpp)
+        target_link_libraries(jplcz_reloco_plugin_directory_tests PRIVATE jplcz_reloco GTest::gtest_main
+            ${CMAKE_DL_LIBS})
+        target_compile_definitions(jplcz_reloco_plugin_directory_tests PRIVATE
+            PLUGIN_TEST_DIRECTORY="${JPLCZ_RELOCO_PLUGIN_TEST_DIR}")
+        jplcz_reloco_enable_warnings(jplcz_reloco_plugin_directory_tests)
+        add_dependencies(jplcz_reloco_plugin_directory_tests jplcz_reloco_plugin_tone jplcz_reloco_plugin_none
+            jplcz_reloco_plugin_greeter_old jplcz_reloco_plugin_greeter_new)
+        gtest_discover_tests(jplcz_reloco_plugin_directory_tests)
     endif()
 
     # boost_intrusive_adapter.hpp itself has no hard Boost dependency (see
