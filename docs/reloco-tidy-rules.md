@@ -52,7 +52,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [C17](#core-c17-invalid-values) | A value is made only from what its type holds. | unsafe | 5 bad, 4 good |
 | [C18](#core-c18-promises-and-escapes) | A promise to the optimizer and a way out of the language's rules are unsafe code. | unsafe | 9 bad, 5 good |
 | [C19](#core-c19-interior-mutability) | A `mutable` field is unsafe code. | unsafe | 3 bad, 4 good |
-| [C20](#core-c20-wrong-index-checks) | A check of an index has to be right. | index | 25 bad, 26 good |
+| [C20](#core-c20-wrong-index-checks) | A check of an index has to be right. | index | 27 bad, 28 good |
 | [D1](#core-d1-hints) | The lifetime hints other tools read say what the code does. | annotation | 28 bad, 39 good |
 | [D2](#core-d2-shared-owner) | A class declared a shared owner (RELOCO_SHARED_OWNER) co-owns what it points to, as Rust's Rc does: its raw pointer carries no lifetime, and a shared owner built or assigned from another is another owner, not a borrow of it. | borrow, annotation | 2 bad, 3 good |
 | [D3](#core-d3-frees) | A function whose body the analyzer cannot see has the signature its declaration states, as an extern function's does in Rust. | borrow, annotation | 11 bad, 7 good |
@@ -60,7 +60,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [D5](#core-d5-phantom-borrow) | A class declared a phantom borrow (RELOCO_PHANTOM_BORROW) stores nothing, yet borrows what its constructor takes by reference, as Rust's PhantomData<&'a T> does. | borrow, annotation | 2 bad, 2 good |
 | [F1](#core-f1-facts) | Code reloco-tidy does not check (a third-party header) is held to what its facts entries say, or, where it has none, to what its visible bodies do, as Rust holds callers to an extern block's signatures. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 3 good |
 | [P1](#core-p1-surprises) | Code does what it says. | surprise | 13 bad, 13 good |
-| [P2](#core-p2-numbers) | A number keeps its value. | surprise | 15 bad, 13 good |
+| [P2](#core-p2-numbers) | A number keeps its value. | surprise | 17 bad, 15 good |
 | [P3](#core-p3-habits) | Known traps of the library and the language. | surprise | 17 bad, 12 good |
 | [S1](#core-s1-std-model) | The standard library follows the same rules as user code, from stated facts instead of derived ones: its headers cannot carry reloco's tags, and their bodies differ between implementations. | borrow, send-sync, static-string, uninit, unsafe | 33 bad, 16 good |
 | [S2](#core-s2-std-unchecked) | The standard library's unchecked operations are unsafe functions, stated in reloco-tidy's std model as Rust's standard library declares its own (get_unchecked, from_raw_parts, Box::from_raw). | unsafe | 10 bad, 8 good |
@@ -979,7 +979,7 @@ int both_checked(int i) {
 void good_both_checked() { sink = both_checked(from_outside); }
 ```
 
-All cases: bad: `half_checked`, `half_checked_early_return`, `half_checked_assertion`, `half_checked_cast`, `wide_mask`, `one_too_many`, `wide_shift`, `wide_limit_of_array`, `wide_limit_of_instantiation`, `starts_at_the_end`, `widened_product`, `widened_index`, `widened_check`, `widened_shorts`, `checked_too_little`, `changed_after_check`, `widened_step`, `widened_in_a_template`, `allocation_that_may_wrap`, `read_twice`, `cast_after_a_wider_limit`, `sum_in_a_check`, `sum_with_npos`, `as_many_of_another_size`, `sum_that_has_a_name`; good: `both_checked`, `both_checked_apart`, `checked_as_unsigned`, `never_negative`, `unchecked`, `right_limits`, `changed_since`, `widened_sum_first`, `widened_small`, `widened_first`, `written_out`, `fits_by_type`, `fits_by_check`, `only_low_bits`, `constants`, `limits_of_instantiations`, `allocation_that_fits`, `read_once`, `cast_after_a_limit`, `taken_apart`, `sum_that_fits`, `sum_of_what_functions_return`, `checked_for_wrapping_by_hand`, `as_many_as_there_is_room_for`, `named_sum_checked_by_hand`, `each_side_has_its_condition`.
+All cases: bad: `half_checked`, `half_checked_early_return`, `half_checked_assertion`, `half_checked_cast`, `wide_mask`, `one_too_many`, `wide_shift`, `wide_limit_of_array`, `wide_limit_of_instantiation`, `starts_at_the_end`, `widened_product`, `widened_index`, `widened_check`, `widened_shorts`, `checked_too_little`, `changed_after_check`, `widened_step`, `widened_in_a_template`, `rounded_up`, `rounded_up_by_division`, `allocation_that_may_wrap`, `read_twice`, `cast_after_a_wider_limit`, `sum_in_a_check`, `sum_with_npos`, `as_many_of_another_size`, `sum_that_has_a_name`; good: `both_checked`, `both_checked_apart`, `checked_as_unsigned`, `never_negative`, `unchecked`, `right_limits`, `changed_since`, `widened_sum_first`, `widened_small`, `rounded_up_checked`, `rounded_down`, `widened_first`, `written_out`, `fits_by_type`, `fits_by_check`, `only_low_bits`, `constants`, `limits_of_instantiations`, `allocation_that_fits`, `read_once`, `cast_after_a_limit`, `taken_apart`, `sum_that_fits`, `sum_of_what_functions_return`, `checked_for_wrapping_by_hand`, `as_many_as_there_is_room_for`, `named_sum_checked_by_hand`, `each_side_has_its_condition`.
 
 ## Core rules: Declarations and hints
 
@@ -1271,6 +1271,7 @@ A number keeps its value. C++ converts between number types without a word, and 
 - A number asked for being true: `if (s.find(x))`, `bool same = a.compare(b)`, an error code of -1.
 - A check that passes when it should not: `len > limit - used` with a `used` that nobody has compared, and `v.size() - 1` where v may be empty. A loop up to `i <= v.size()`.
 - A question with one answer: an unsigned `i >= 0`, `a - b > 0`; and one asked too late: `v[i] && i < v.size()`.
+- A loop that ends only at `at == size` while `at` moves by more than one: a step over the end goes on behind it.
 - A plain char that is put together with other numbers: from 0x80 on it is negative on most processors.
 
 Optional:  `reloco-surprise.Strict: true` reports every unsigned difference in a comparison that may wrap, and every shift widened afterwards. Mostly these are right, as a class or a loop keeps `at <= size`.
@@ -1306,7 +1307,7 @@ void good_shown_to_fit(std::size_t n, std::uint8_t length) {
 }
 ```
 
-All cases: bad: `cut_to_a_smaller_type`, `comparison_cut_to_a_char`, `comparison_kept_as_a_bool`, `error_as_true`, `position_as_a_question`, `end_of_input_as_a_character`, `widened_after_the_shift`, `whole_division`, `limit_less_something_unchecked`, `size_less_one`, `loop_past_the_end`, `counts_down_for_ever`, `difference_above_zero`, `index_checked_late`, `character_with_a_sign`; good: `shown_to_fit`, `comparison_with_zero`, `question_with_any_number`, `position_compared`, `widened_before_the_shift`, `division`, `differences`, `loop_with_a_step_at_the_end`, `counts_down`, `compared_with_each_other`, `index_checked_first`, `character_as_a_byte`, `character_as_a_digit`.
+All cases: bad: `cut_to_a_smaller_type`, `comparison_cut_to_a_char`, `comparison_kept_as_a_bool`, `error_as_true`, `position_as_a_question`, `end_of_input_as_a_character`, `widened_after_the_shift`, `whole_division`, `limit_less_something_unchecked`, `size_less_one`, `loop_past_the_end`, `counts_down_for_ever`, `difference_above_zero`, `index_checked_late`, `character_with_a_sign`, `end_stepped_over`, `end_stepped_over_inside`; good: `shown_to_fit`, `comparison_with_zero`, `question_with_any_number`, `position_compared`, `widened_before_the_shift`, `division`, `differences`, `loop_with_a_step_at_the_end`, `counts_down`, `compared_with_each_other`, `index_checked_first`, `character_as_a_byte`, `character_as_a_digit`, `end_reached_or_passed`, `steps_of_one_and_down_to_zero`.
 
 <a id="core-p3-habits"></a>
 

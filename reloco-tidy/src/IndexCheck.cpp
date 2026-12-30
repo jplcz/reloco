@@ -10,6 +10,7 @@
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 
+#include <functional>
 #include <string>
 
 using namespace clang;
@@ -211,6 +212,8 @@ bool fromOutside(const Expr *e, Ranges &ranges, Changes &changes, ASTContext &ct
 
 void IndexCheck::registerMatchers(MatchFinder *finder) {
   // In instantiations: only there are the types and the constants known.
+  finder->addMatcher(binaryOperator(hasAnyOperatorName("&", "*"), unless(isExpansionInSystemHeader())).bind("rounded"),
+                     this);
   finder->addMatcher(arraySubscriptExpr().bind("subscript"), this);
   finder->addMatcher(cxxMemberCallExpr(callee(cxxMethodDecl(hasName("unchecked_at"))), argumentCountIs(1)).bind("at"),
                      this);
@@ -252,6 +255,9 @@ void IndexCheck::check(const MatchFinder::MatchResult &result) {
   } else if (const auto *b = result.Nodes.getNodeAs<BinaryOperator>("compared")) {
     if (!outside(b))
       sizeCompared(b, ctx);
+  } else if (const auto *up = result.Nodes.getNodeAs<BinaryOperator>("rounded")) {
+    if (!outside(up))
+      roundedUp(up, ctx);
   } else if (const auto *read = result.Nodes.getNodeAs<ImplicitCastExpr>("read")) {
     if (read->getSubExpr()->getType().isVolatileQualified() && !outside(read) && read->getType()->isIntegerType())
       readAgain(read, ctx);
@@ -389,6 +395,78 @@ void IndexCheck::computed(const Expr *size, ASTContext &ctx) {
     return;
   diag(b->getOperatorLoc(), "nothing shows that this size fits %0, and once it has wrapped it is small: use %1")
       << b->getType() << (b->getOpcode() == BO_Mul ? "checked_mul" : "checked_add");
+}
+
+// `(n + a - 1) / a * a`, `(n + a - 1) & ~(a - 1)`: rounded up to the next multiple, which may not fit. It is then 0.
+void IndexCheck::roundedUp(const BinaryOperator *b, ASTContext &ctx) {
+  if (b->isValueDependent())
+    return;
+  const auto same = [&ctx](const Expr *x, const Expr *y) {
+    llvm::FoldingSetNodeID a;
+    llvm::FoldingSetNodeID c;
+    withoutCasts(x, ctx)->Profile(a, ctx, true);
+    withoutCasts(y, ctx)->Profile(c, ctx, true);
+    return a == c;
+  };
+  const auto number = [&ctx](const Expr *e) -> std::optional<std::uint64_t> {
+    Expr::EvalResult r;
+    if (!e->getType()->isIntegerType() || !e->EvaluateAsInt(r, ctx) || r.Val.getInt().getBitWidth() > 64)
+      return std::nullopt;
+    return static_cast<std::uint64_t>(r.Val.getInt().getExtValue());
+  };
+  // What a sum adds, and the numbers in it: `n + a - 1`, `n + (a - 1)`.
+  struct Terms {
+    llvm::SmallVector<const Expr *, 4> added;
+    std::uint64_t constant = 0;
+  };
+  const std::function<void(const Expr *, Terms &)> split = [&](const Expr *e, Terms &out) {
+    const auto *s = llvm::dyn_cast<BinaryOperator>(withoutCasts(e, ctx));
+    if (const auto k = number(e)) {
+      out.constant += *k;
+    } else if (s && s->getOpcode() == BO_Add) {
+      split(s->getLHS(), out);
+      split(s->getRHS(), out);
+    } else if (const auto k = s && s->getOpcode() == BO_Sub ? number(s->getRHS()) : std::nullopt) {
+      split(s->getLHS(), out);
+      out.constant -= *k;
+    } else {
+      out.added.push_back(e);
+    }
+  };
+  // Whether @p sum adds @p less less than @p multiple.
+  const auto addsRest = [&](const Expr *sum, const Expr *multiple, std::uint64_t less) {
+    Terms t;
+    split(sum, t);
+    if (t.added.empty())
+      return false;
+    if (const auto m = number(multiple))
+      return t.constant != 0 && t.constant == *m - less;
+    Terms of;
+    split(multiple, of);
+    return of.added.size() == 1 && t.constant + less == of.constant &&
+           llvm::any_of(t.added, [&](const Expr *e) { return same(e, of.added[0]); });
+  };
+  const auto rounds = [&](const Expr *by, const Expr *other) {
+    if (b->getOpcode() == BO_And) {
+      const auto *n = llvm::dyn_cast<UnaryOperator>(withoutCasts(by, ctx));
+      if (const auto k = number(by)) { // `& ~7`, already worked out
+        const unsigned bits = static_cast<unsigned>(ctx.getTypeSize(b->getType()));
+        const std::uint64_t rest = ~*k & (bits >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1);
+        Terms t;
+        split(other, t);
+        if (rest != 0 && !t.added.empty() && t.constant == rest)
+          computed(other, ctx);
+      } else if (n && n->getOpcode() == UO_Not && addsRest(other, n->getSubExpr(), 0)) {
+        computed(other, ctx);
+      }
+      return;
+    }
+    const auto *d = llvm::dyn_cast<BinaryOperator>(withoutCasts(other, ctx));
+    if (d && d->getOpcode() == BO_Div && same(by, d->getRHS()) && addsRest(d->getLHS(), by, 1))
+      computed(d->getLHS(), ctx);
+  };
+  rounds(b->getRHS(), b->getLHS());
+  rounds(b->getLHS(), b->getRHS());
 }
 
 void IndexCheck::sizeCompared(const BinaryOperator *b, ASTContext &ctx) {

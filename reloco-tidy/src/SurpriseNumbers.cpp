@@ -108,6 +108,20 @@ const Expr *unsignedDifference(const Expr *e) {
   return b;
 }
 
+const Stmt *bodyOf(const Stmt *loop) {
+  if (const auto *f = llvm::dyn_cast<ForStmt>(loop))
+    return f->getBody();
+  if (const auto *w = llvm::dyn_cast<WhileStmt>(loop))
+    return w->getBody();
+  const auto *d = llvm::dyn_cast<DoStmt>(loop);
+  return d ? d->getBody() : nullptr;
+}
+bool leavesLoop(const Stmt *then) {
+  if (const auto *c = llvm::dyn_cast<CompoundStmt>(then))
+    then = c->body_empty() ? nullptr : c->body_back();
+  return then && llvm::isa<BreakStmt, ReturnStmt>(then);
+}
+
 } // namespace
 
 // A conversion between numbers that nobody wrote.
@@ -227,6 +241,87 @@ void SurpriseCheck::oneAnswer(const BinaryOperator *b, ASTContext &ctx) {
     diag(b->getOperatorLoc(),
          "an unsigned difference is above 0 for every two different numbers, also if the right one "
          "is larger: compare the two");
+}
+
+// `for (at = 0; at != size; at += 4 + length)`: a step over the end goes on behind it. `<` ends the loop there, too.
+void SurpriseCheck::steppedOver(const Stmt *loop, ASTContext &ctx) {
+  const Expr *cond = nullptr;
+  if (const auto *f = llvm::dyn_cast<ForStmt>(loop))
+    cond = f->getCond();
+  else if (const auto *w = llvm::dyn_cast<WhileStmt>(loop))
+    cond = w->getCond();
+  else if (const auto *d = llvm::dyn_cast<DoStmt>(loop))
+    cond = d->getCond();
+  // Each part of `x != end && ...` by itself, and of `if (x == end || ...) break;` at the top of the loop's body.
+  llvm::SmallVector<std::pair<const Expr *, BinaryOperatorKind>, 4> parts;
+  if (cond)
+    parts.push_back({cond, BO_NE});
+  bool always = false;
+  // Where nothing else ends the loop.
+  const bool forever = !cond || (!cond->isValueDependent() && cond->EvaluateAsBooleanCondition(always, ctx) && always);
+  if (const auto *body = llvm::dyn_cast_or_null<CompoundStmt>(bodyOf(loop)); body && forever)
+    for (const Stmt *one : body->body())
+      if (const auto *i = llvm::dyn_cast<IfStmt>(one); i && leavesLoop(i->getThen()))
+        parts.push_back({i->getCond(), BO_EQ});
+  while (!parts.empty()) {
+    const auto [part, ends] = parts.pop_back_val();
+    const auto *b = llvm::dyn_cast<BinaryOperator>(part->IgnoreParenImpCasts());
+    if (!b)
+      continue;
+    if (b->getOpcode() == (ends == BO_NE ? BO_LAnd : BO_LOr)) {
+      parts.push_back({b->getLHS(), ends});
+      parts.push_back({b->getRHS(), ends});
+      continue;
+    }
+    if (b->getOpcode() != ends || b->isTypeDependent())
+      continue;
+    for (const auto &[one, limit] : {std::pair(b->getLHS(), b->getRHS()), std::pair(b->getRHS(), b->getLHS())}) {
+      const ValueDecl *x = llvm::isa<CallExpr>(one->IgnoreParenImpCasts()) ? nullptr : namedIn(one);
+      Expr::EvalResult k;
+      if (!x || !(x->getType().getNonReferenceType()->isIntegerType() || x->getType()->isPointerType()))
+        continue;
+      const bool constant = !limit->isValueDependent() && limit->EvaluateAsInt(k, ctx);
+      struct V : RecursiveASTVisitor<V> {
+        ASTContext *ctx = nullptr;
+        const ValueDecl *x = nullptr;
+        const BinaryOperator *step = nullptr;
+        bool other = false;
+        bool is(const Expr *e) const {
+          e = e->IgnoreParenImpCasts();
+          return !llvm::isa<CallExpr>(e) && namedIn(e) == x;
+        }
+        bool VisitBinaryOperator(BinaryOperator *s) {
+          if ((s->getOpcode() == BO_AddAssign || s->getOpcode() == BO_SubAssign) && is(s->getLHS())) {
+            Expr::EvalResult by;
+            if (!s->getRHS()->isValueDependent() && s->getRHS()->EvaluateAsInt(by, *ctx) &&
+                by.Val.getInt().getExtValue() == 1)
+              return true;
+            step = s;
+          } else if (s->getOpcode() == BO_Assign && is(s->getLHS())) {
+            const auto *sum = llvm::dyn_cast<BinaryOperator>(s->getRHS()->IgnoreParenImpCasts());
+            if (sum && sum->isAdditiveOp() && (is(sum->getLHS()) || is(sum->getRHS())))
+              step = s;
+            else
+              other = true;
+          }
+          return true;
+        }
+      } v;
+      v.ctx = &ctx;
+      v.x = x;
+      v.TraverseStmt(const_cast<Stmt *>(loop));
+      // `left != 0` is `left > 0` of an unsigned number.
+      if (!v.step || v.other || (constant && k.Val.isInt() && k.Val.getInt() == 0) ||
+          limit->isNullPointerConstant(ctx, Expr::NPC_ValueDependentIsNotNull))
+        continue;
+      if (once(b->getOperatorLoc())) {
+        diag(b->getOperatorLoc(), "%0 moves by more than one, and once it has stepped over the end this loop goes on: "
+                                  "compare with %select{<|>|>=|<=}1")
+            << x << (v.step->getOpcode() == BO_SubAssign ? 1 : 0) + (ends == BO_NE ? 0 : 2);
+      }
+      break;
+    }
+  }
 }
 
 // `a[i] != 0 && i < n`: the element is read before the index is checked.

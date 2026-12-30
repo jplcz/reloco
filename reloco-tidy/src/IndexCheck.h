@@ -46,6 +46,7 @@ private:
   void widened(const clang::ImplicitCastExpr *cast, clang::ASTContext &ctx);
 
   void sizeArgument(const clang::CallExpr *call, clang::ASTContext &ctx);
+  void roundedUp(const clang::BinaryOperator *b, clang::ASTContext &ctx);
   void sizeCompared(const clang::BinaryOperator *b, clang::ASTContext &ctx);
   void computed(const clang::Expr *size, clang::ASTContext &ctx);
   void readAgain(const clang::Expr *read, clang::ASTContext &ctx);

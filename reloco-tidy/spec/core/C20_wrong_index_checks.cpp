@@ -292,6 +292,20 @@ std::uint64_t widened_sum_first(std::uint64_t at, std::uint32_t length) { return
 // case: good widened_small
 std::uint64_t widened_small(std::uint8_t length) { return 4U + length; }
 
+// Rounded up to a multiple: near the greatest number the result is 0, and the block that is allocated is empty.
+// case: bad rounded_up
+std::size_t rounded_up(std::size_t n, std::size_t alignment) {
+  return (n + alignment - 1) & ~(alignment - 1); // expect: reloco-index
+}
+// case: bad rounded_up_by_division
+std::size_t rounded_up_by_division(std::size_t n) {
+  return (n + 15) / 16 * 16; // expect: reloco-index
+}
+// case: good rounded_up_checked
+std::size_t rounded_up_checked(std::size_t n) { return n > 4096 ? 0 : (n + 15) & ~std::size_t{15}; }
+// case: good rounded_down
+std::size_t rounded_down(std::size_t n, std::size_t alignment) { return n & ~(alignment - 1); }
+
 // case: good widened_first
 std::size_t widened_first(const header &h) { return std::size_t{h.width} * h.height; }
 

@@ -13,6 +13,7 @@
 //  * A check that passes when it should not: `len > limit - used` with a `used` that nobody has compared, and
 //    `v.size() - 1` where v may be empty. A loop up to `i <= v.size()`.
 //  * A question with one answer: an unsigned `i >= 0`, `a - b > 0`; and one asked too late: `v[i] && i < v.size()`.
+//  * A loop that ends only at `at == size` while `at` moves by more than one: a step over the end goes on behind it.
 //  * A plain char that is put together with other numbers: from 0x80 on it is negative on most processors.
 //
 // Rust:      no implicit conversions (`as`, `try_from`), `Option<usize>` from find, overflow checks, `for x in v`.
@@ -186,4 +187,37 @@ std::uint32_t good_character_as_a_byte(const std::string &s) {
 }
 // case: good character_as_a_digit
 unsigned good_character_as_a_digit(char c) { return c >= '0' && c <= '9' ? static_cast<unsigned>(c - '0') : 0U; }
+
+// case: bad end_stepped_over
+std::size_t bad_end_stepped_over(const std::vector<unsigned char> &v) {
+  std::size_t records = 0;
+  for (std::size_t at = 0; at != v.size(); at += 1U + v[at]) // expect: reloco-surprise
+    ++records;
+  return records;
+}
+// case: bad end_stepped_over_inside
+std::size_t bad_end_stepped_over_inside(const std::vector<unsigned char> &v) {
+  std::size_t at = 0;
+  for (;;) {
+    if (at == v.size()) // expect: reloco-surprise
+      return at;
+    at += 1U + v[at];
+  }
+}
+// case: good end_reached_or_passed
+std::size_t good_end_reached_or_passed(const std::vector<unsigned char> &v) {
+  std::size_t records = 0;
+  for (std::size_t at = 0; at < v.size(); at += 1U + v[at])
+    ++records;
+  return records;
+}
+// case: good steps_of_one_and_down_to_zero
+std::size_t good_steps_of_one_and_down_to_zero(const std::vector<unsigned char> &v, std::size_t left) {
+  std::size_t at = 0;
+  for (; at != v.size(); ++at)
+    use(v[at]);
+  while (left != 0)
+    left -= left < 8 ? left : 8;
+  return left;
+}
 } // namespace p2

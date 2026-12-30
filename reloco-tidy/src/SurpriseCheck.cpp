@@ -180,6 +180,7 @@ void SurpriseCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(implicitCastExpr(here).bind("cast"), this);
   finder->addMatcher(binaryOperator(isComparisonOperator(), here).bind("compare"), this);
   finder->addMatcher(binaryOperator(hasOperatorName("&&"), here).bind("both"), this);
+  finder->addMatcher(stmt(anyOf(forStmt(), whileStmt(), doStmt()), here).bind("until"), this);
   finder->addMatcher(binaryOperator(hasOperatorName("+="), here).bind("added"), this);
   finder->addMatcher(castExpr(hasCastKind(CK_IntegralCast), here).bind("character"), this);
   finder->addMatcher(cxxOperatorCallExpr(here).bind("operator"), this);
@@ -213,6 +214,8 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
     compare(b, ctx);
   else if (const auto *w = result.Nodes.getNodeAs<BinaryOperator>("both"))
     askedLate(w, ctx);
+  else if (const auto *u = result.Nodes.getNodeAs<Stmt>("until"))
+    steppedOver(u, ctx);
   else if (const auto *p = result.Nodes.getNodeAs<BinaryOperator>("added"))
     addedUp(p);
   else if (const auto *x = result.Nodes.getNodeAs<CastExpr>("character"))

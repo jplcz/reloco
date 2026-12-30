@@ -28,6 +28,7 @@ How to read the tables:
 | `for (i = 0; i <= v.size(); ++i)` | One element too many | 193 | [CVE-2021-3156][] (sudo) | surprise (P2); run time |
 | `v[i] != 0 && i < v.size()` | The element is read before the question | 125 | | surprise (P2), also in unsafe code; run time |
 | `for (unsigned i = n; i >= 0; --i)` | Always true: the loop never ends | 835 | | surprise (P2) |
+| `for (at = 0; at != size; at += n)`, `if (at == size) break;` | A step over the end, and the loop goes on behind it | 835, 125 | | surprise (P2), also in unsafe code; write `<` |
 | `room - used > 0` with unsigned numbers | True also if `used` is larger | 191 | | surprise (P2) |
 | `len > limit - used` | The difference wraps, and any length passes | 191 | [CVE-2022-0185][] (Linux), [CVE-2021-31956][] (NTFS) | surprise (P2), if nothing was compared before |
 | `v.size() - 1` with an empty `v` | A very large number | 191 | | surprise (P2), in a comparison |
@@ -35,6 +36,7 @@ How to read the tables:
 | `w * h * 4` in 32 bits, then a size | The buffer is too small | 190, 680 | [CVE-2015-1538][] (Stagefright), [CVE-2018-14634][] (Linux) | index (C20), if it is widened to 64 bits |
 | `at += 4 + len` with a 32-bit `len` | `len` of 0xFFFFFFFC adds 0, and the loop never ends | 190, 835 | | index (C20), also in templates that nothing uses |
 | `malloc(n * sizeof(T))` | The same, in 64 bits | 190, 680 | [CVE-2021-22156][] (QNX `calloc`) | unsafe (C10), and index (C20) also in unsafe code; reloco's containers check the product |
+| `(n + a - 1) & ~(a - 1)`, `(n + a - 1) / a * a` | Near the greatest number it is 0: a tiny block for a huge request | 190, 131 | | index (C20), also in unsafe code; `checked_next_multiple_of` |
 | `int n = size;`, `uint8_t n = len - 8;` | The value is cut, and the check was of another one | 197, 681 | [CVE-2021-33909][] (Linux seq_file) | surprise (P2) |
 | `static_cast<uint16_t>(size)` that does not fit | As above, but written out | 197 | | index (C20), after a check that lets more pass than fits; `reloco::try_from` checks it |
 | `uint64_t mask = 1 << n` | The shift is done in 32 bits | 190 | | surprise (P2) |
@@ -133,6 +135,7 @@ before limits what comes after. Where it cannot, `reloco-index` asks for one of 
 | the size of an allocation, or an offset | `checked_add`, `checked_mul`, and return the error |
 | compared with a limit, and nothing else | `saturating_sum(at, n) <= size`, `saturating_product(w, h)` |
 | a part of a span | `subspan(at, n)`, `nth_chunk(i, size)`, `skip_chunks(n, size)`, `first_chunks(n, size)`, which check |
+| rounded up to an alignment | `checked_next_multiple_of`; `next_multiple_of` stops the program, `saturating_next_multiple_of` is for comparing |
 | meant to wrap: sequence numbers, checksums, addresses | `wrapping_add`, `wrapping_mul` |
 
 `reloco-index.Strict: true` also reports sums whose parts are the object's own members, which a class usually keeps in
