@@ -52,9 +52,17 @@ public:
     s.type_ = type;
     return s;
   }
+  // What a structured binding names in a tuple or an array: unlike what an index names, it is known to be another
+  // part than its neighbours (Rust: the parts of a pattern, `let (a, b) = &mut pair;`).
+  static PathStep part(uint64_t index, clang::QualType type) {
+    PathStep s = element(index, type);
+    s.part_ = true;
+    return s;
+  }
   // The member, or null for an element.
   const clang::FieldDecl *field() const { return field_; }
   bool isElement() const { return field_ == nullptr; }
+  bool isPart() const { return part_; }
   uint64_t index() const { return index_; }
   clang::QualType type() const { return field_ ? field_->getType() : type_; }
   // A `mutable` member (Rust: an `UnsafeCell` inside the object).
@@ -65,15 +73,18 @@ public:
   }
   // A closure's capture member.
   bool isCapture() const;
-  friend bool operator==(const PathStep &a, const PathStep &b) { return a.field_ == b.field_ && a.index_ == b.index_; }
+  friend bool operator==(const PathStep &a, const PathStep &b) { return a.field_ == b.field_ && a.index_ == b.index_ && a.part_ == b.part_; }
   friend bool operator!=(const PathStep &a, const PathStep &b) { return !(a == b); }
   friend bool operator<(const PathStep &a, const PathStep &b) {
-    return a.field_ != b.field_ ? std::less<const clang::FieldDecl *>()(a.field_, b.field_) : a.index_ < b.index_;
+    if (a.field_ != b.field_)
+      return std::less<const clang::FieldDecl *>()(a.field_, b.field_);
+    return a.index_ != b.index_ ? a.index_ < b.index_ : a.part_ < b.part_;
   }
 
 private:
   const clang::FieldDecl *field_ = nullptr;
   uint64_t index_ = 0;
+  bool part_ = false;
   clang::QualType type_;
 };
 

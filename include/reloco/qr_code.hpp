@@ -317,8 +317,8 @@ private:
     for (std::size_t block = 0; block < l.blocks; ++block) {
       const span<std::byte> parity = all_parity.subspan(block * l.parity, l.parity);
       const std::size_t start = l.start_of(block);
-      for (const std::byte b : data.subspan(start, l.size_of(block))) {
-        const std::byte factor = b ^ parity[0];
+      for (std::size_t i = start; i < start + l.size_of(block); ++i) {
+        const std::byte factor = data[i] ^ parity[0];
         for (std::size_t k = 0; k + 1 < l.parity; ++k) {
           parity[k] = parity[k + 1];
         }

@@ -446,6 +446,10 @@ private:
   Locals locals_;
 };
 
+// What a structured binding names: for `auto [a, b] = f();` a use of `a` is one of the first field of the hidden
+// object, or for tuples of the hidden reference to it (`std::get<0>`). Null for anything else.
+const clang::Expr *boundExpr(const clang::Expr *e);
+
 // The expression with parentheses, implicit casts, temporaries and cleanups looked through.
 const clang::Expr *strip(const clang::Expr *e);
 

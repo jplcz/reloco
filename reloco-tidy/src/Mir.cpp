@@ -17,6 +17,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 
@@ -34,6 +35,12 @@ std::string Local::name() const {
     return "*this";
   if (!label.empty())
     return label;
+  if (const auto *dd = llvm::dyn_cast_or_null<DecompositionDecl>(decl)) { // the hidden object of `auto [a, b]`
+    std::string all = "[";
+    for (const BindingDecl *b : dd->bindings())
+      all += (all.size() > 1 ? ", " : "") + b->getNameAsString();
+    return all + "]";
+  }
   if (decl)
     return decl->getNameAsString();
   return "a temporary";
@@ -103,6 +110,16 @@ public:
           l->rangeLoopVar_[f->getLoopVariable()] = *bl;
           if (auto v = l->varLocal(f->getLoopVariable()))
             l->body_.rangeElement[*v] = *bl;
+        }
+        return true;
+      }
+      // `auto [a, b] = tuple`: each hidden reference is a part of the hidden object of its own.
+      bool VisitDecompositionDecl(DecompositionDecl *d) {
+        uint64_t i = 0;
+        for (const BindingDecl *b : d->bindings()) {
+          if (const VarDecl *v = b->getHoldingVar())
+            l->tupleParts_.insert({v, {d, PathStep::part(i, b->getType())}});
+          ++i;
         }
         return true;
       }
@@ -197,6 +214,12 @@ private:
   // A variable as a place: a local, or in a closure's body a variable the closure captured, which is a member of
   // the closure object (`this`), behind a reference when captured by reference (Rust's closure environment).
   std::optional<Place> varPlace(const ValueDecl *d) {
+    if (auto part = tupleParts_.find(d); part != tupleParts_.end()) {
+      auto p = varPlace(part->second.first);
+      if (p)
+        p->path.push_back(part->second.second);
+      return p;
+    }
     if (auto id = varLocal(d)) {
       Place p;
       p.root = *id;
@@ -339,6 +362,16 @@ private:
       default:
         return std::nullopt;
       }
+    }
+    if (const Expr *bound = boundExpr(e)) {
+      const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(bound->IgnoreParenImpCasts());
+      const auto index = as ? constIndex(as) : std::nullopt;
+      if (!index)
+        return placeOf(bound);
+      auto p = placeOf(as->getBase()->IgnoreParenImpCasts()); // `auto &[a, b] = array;`
+      if (p)
+        p->path.push_back(PathStep::part(*index, as->getType()));
+      return p;
     }
     if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e))
       return varPlace(dre->getDecl());
@@ -2345,6 +2378,17 @@ private:
       return;
     }
     if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(s)) {
+      if (boundExpr(dre)) { // of the part of the hidden object that the binding names
+        if (auto place = placeOf(dre); place && !assignedWhole(dre)) {
+          Op op{Op::use};
+          op.local = place->root;
+          op.loc = dre->getLocation();
+          op.place = std::move(*place);
+          usedPath(dre, op.place.path);
+          emit(std::move(op));
+        }
+        return;
+      }
       if (auto id = varLocal(dre->getDecl()); id && !assignedWhole(dre)) {
         Op op{Op::use};
         op.local = *id;
@@ -2360,7 +2404,7 @@ private:
     if (const auto *ds = llvm::dyn_cast<DeclStmt>(s)) {
       for (const Decl *d : ds->decls()) {
         const auto *vd = llvm::dyn_cast<VarDecl>(d);
-        auto id = vd ? varLocal(vd) : std::nullopt;
+        auto id = vd && !tupleParts_.count(vd) ? varLocal(vd) : std::nullopt;
         if (!id)
           continue;
         Sources src;
@@ -3157,6 +3201,7 @@ private:
   LocalId thisLocal_ = 0;
   LocalId resultLocal_ = 0, outLocal_ = 0, globalLocal_ = 0, staticLocal_ = 0;
   llvm::DenseMap<const ValueDecl *, LocalId> varLocal_;
+  std::map<const ValueDecl *, std::pair<const DecompositionDecl *, PathStep>> tupleParts_;
   // A range-for's loop variable, to the local of its hidden begin iterator.
   llvm::DenseMap<const VarDecl *, LocalId> rangeLoopVar_;
   llvm::DenseMap<const Expr *, LocalId> tempLocal_;

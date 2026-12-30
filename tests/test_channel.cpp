@@ -446,7 +446,7 @@ TEST(SyncChannelTest, SyncSenderIsSendAndSyncWhenTIsSend) {
 TEST(ChannelTest, IterEndsWhenEverySenderIsDropped) {
   auto ends = reloco::channel<int>();
   ASSERT_TRUE(ends);
-  auto &[tx, rx] = *ends;
+  auto [tx, rx] = std::move(ends).value();
   ASSERT_TRUE(tx.try_send(1));
   ASSERT_TRUE(tx.try_send(2));
   { const auto gone = std::move(tx); }

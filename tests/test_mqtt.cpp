@@ -677,9 +677,9 @@ TEST_F(IoMqttTest, Conversation) {
 TEST_F(IoMqttTest, Ends) {
   const client_type client;
   const test_cell<log> l{};
-  run_type run(r, client);
   { // the server hangs up
     auto [s, server] = connection();
+    run_type run(r, client);
     start(run, s, l);
     expect(server, hello);
     {
@@ -690,6 +690,7 @@ TEST_F(IoMqttTest, Ends) {
   }
   { // it does not let us in
     const auto [s, server] = connection();
+    run_type run(r, client);
     start(run, s, l);
     put(server, "\x20\x02\x00\x05"s);
     ASSERT_TRUE(r.run());
@@ -697,6 +698,7 @@ TEST_F(IoMqttTest, Ends) {
   }
   { // we do not want to any more
     const auto [s, server] = connection();
+    run_type run(r, client);
     start(run, s, l);
     run.cancel();
     ASSERT_TRUE(r.run());
@@ -709,6 +711,7 @@ TEST_F(IoMqttTest, Ends) {
   }
   { // options that make no sense
     const auto [s, server] = connection();
+    run_type run(r, client);
     mqtt::connect_options o;
     o.clean_session = false;
     start(run, s, l, o);
@@ -719,6 +722,7 @@ TEST_F(IoMqttTest, Ends) {
   { // a second run of the same client, and one that is destroyed
     const auto [s, server] = connection();
     const auto [s2, server2] = connection();
+    run_type run(r, client);
     start(run, s, l);
     {
       run_type other(r, client);
@@ -749,15 +753,15 @@ TEST_F(IoMqttTest, Silence) {
     io::mqtt_client_options co;
     co.connect_timeout = reloco::duration::from_millis(20);
     const client_type client(co);
-    run_type run(r, client);
     const auto [s, server] = connection();
+    run_type run(r, client);
     start(run, s, l);
     ASSERT_TRUE(r.run());
     EXPECT_EQ(l->end, error::timed_out);
   }
   const client_type client(io::mqtt_client_options{});
-  run_type run(r, client);
   const auto [s, server] = connection();
+  run_type run(r, client);
   mqtt::connect_options o;
   o.keep_alive = 1;
   start(run, s, l, o);
@@ -779,8 +783,8 @@ TEST_F(IoMqttTest, FullBuffers) {
   co.receive_buffer = 64;
   const client_type client(co);
   const test_cell<log> l{};
-  run_type run(r, client);
   const auto [s, server] = connection();
+  run_type run(r, client);
   start(run, s, l);
   expect(server, hello);
   // More answers than fit at once: none is lost.

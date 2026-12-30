@@ -14,7 +14,7 @@
 TEST(OneshotTest, SendThenRecv) {
   auto ends = reloco::oneshot_channel<int>();
   ASSERT_TRUE(ends.has_value());
-  auto &[tx, rx] = *ends;
+  auto [tx, rx] = std::move(ends).value();
 
   ASSERT_TRUE(std::move(tx).send(7).has_value());
   auto value = rx.recv();
@@ -29,7 +29,7 @@ TEST(OneshotTest, SendThenRecv) {
 TEST(OneshotTest, TryRecvBeforeSendIsTryAgain) {
   auto ends = reloco::oneshot_channel<int>();
   ASSERT_TRUE(ends.has_value());
-  auto &[tx, rx] = *ends;
+  auto [tx, rx] = std::move(ends).value();
 
   auto early = rx.try_recv();
   ASSERT_FALSE(early.has_value());

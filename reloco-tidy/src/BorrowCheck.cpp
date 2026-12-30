@@ -94,10 +94,10 @@ static bool behindSharedReference(const Place &loan, size_t m) {
 
 // Two different steps at one point of two paths that still name the same storage: two members of one union
 // (Rust: `&u.a` and `u.b` conflict), or two elements of one array (Rust's indexing borrows the whole array:
-// `&mut a[0]` and `&mut a[1]` conflict, E0499).
+// `&mut a[0]` and `&mut a[1]` conflict, E0499), unless both are parts of a pattern.
 static bool sameStorage(const PathStep &a, const PathStep &b) {
   if (a.isElement() && b.isElement())
-    return true;
+    return !(a.isPart() && b.isPart());
   return a.unionOf() && a.unionOf() == b.unionOf();
 }
 

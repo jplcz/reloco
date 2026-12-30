@@ -54,6 +54,12 @@ const FunctionDecl *definitionOf(const FunctionDecl *fd) {
 
 } // namespace
 
+const Expr *boundExpr(const Expr *e) {
+  const auto *dre = llvm::dyn_cast_or_null<DeclRefExpr>(e);
+  const auto *bd = dre ? llvm::dyn_cast<BindingDecl>(dre->getDecl()) : nullptr;
+  return bd ? bd->getBinding() : nullptr;
+}
+
 const Expr *strip(const Expr *e) {
   for (;;) {
     if (!e)
@@ -68,6 +74,8 @@ const Expr *strip(const Expr *e) {
     else if (const auto *fc = llvm::dyn_cast<CXXFunctionalCastExpr>(next);
              fc && (fc->getCastKind() == CK_NoOp || fc->getCastKind() == CK_ConstructorConversion))
       next = fc->getSubExpr();
+    else if (const Expr *bound = boundExpr(next))
+      next = bound;
     if (next == e)
       return e;
     e = next;
