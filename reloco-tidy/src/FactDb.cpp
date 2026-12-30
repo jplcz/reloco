@@ -556,6 +556,9 @@ void FactDb::bind(ASTContext &ctx) {
   if (bound_ == &ctx)
     return;
   bound_ = &ctx;
+  // One process may analyze many files, and the next context may get the address of this one: what is remembered about
+  // this one's declarations ends with it.
+  ctx.AddDeallocation([](void *) { get().bound_ = nullptr; }, nullptr);
   classCache_.clear();
   fnCache_.clear();
   classStore_.clear();
