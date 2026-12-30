@@ -12,6 +12,7 @@
 #include <reloco/vector.hpp>
 
 #include <cstdio>
+#include <random>
 #include <string>
 #include <utility>
 
@@ -107,7 +108,8 @@ TEST(CFile, StandardStreamsAreOpen) {
 }
 
 TEST(OwnedCFile, OpensWritesAndReopensAPath) {
-  const std::string name = ::testing::TempDir() + "reloco_c_file_test.bin";
+  const std::string name =
+      ::testing::TempDir() + "reloco_c_file_test" + std::to_string(std::random_device{}()) + ".bin";
   auto path = reloco::string::try_create(name);
   ASSERT_TRUE(path);
   {

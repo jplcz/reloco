@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <map>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -451,7 +452,7 @@ TEST(DatabaseTest, NoticesDamage) {
 
 #if RELOCO_HAS_POSIX_FD
 TEST(DatabaseTest, InAFile) {
-  const std::string name = ::testing::TempDir() + "reloco_test_database";
+  const std::string name = ::testing::TempDir() + "reloco_test_database" + std::to_string(std::random_device{}());
   auto path = reloco::string::try_create(sv(name));
   ASSERT_TRUE(path);
   using file_database = reloco::database<reloco::database_file>;

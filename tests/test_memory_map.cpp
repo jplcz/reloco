@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <limits>
 #include <new>
+#include <random>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -203,7 +204,8 @@ TEST(BasicMemoryMap, FailuresNeitherLeakNorUnmapTwice) {
 // A file that is removed when the test ends.
 class temp_file {
 public:
-  temp_file(const char *name, reloco::string_view contents) : path_(::testing::TempDir() + name) {
+  temp_file(const char *name, reloco::string_view contents)
+      : path_(::testing::TempDir() + name + std::to_string(std::random_device{}())) {
     reloco::fd_open_options options = reloco::fd_open_options::create_truncate();
     options.read = true;
     auto file = reloco::owned_c_fd::open(path(), options);

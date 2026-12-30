@@ -13,6 +13,7 @@
 #include <reloco/vector.hpp>
 
 #include <cstddef>
+#include <random>
 #include <string>
 #include <utility>
 
@@ -143,7 +144,7 @@ std::string read_all(reloco::c_fd fd) {
 }
 
 TEST(CFd, WritesAndReadsAFile) {
-  const std::string name = ::testing::TempDir() + "reloco_c_fd_test.bin";
+  const std::string name = ::testing::TempDir() + "reloco_c_fd_test" + std::to_string(std::random_device{}()) + ".bin";
   auto path = reloco::string::try_create(name);
   ASSERT_TRUE(path);
   {
@@ -166,7 +167,8 @@ TEST(CFd, WritesAndReadsAFile) {
 }
 
 TEST(CFd, ReadsAndWritesAtOffsets) {
-  const std::string name = ::testing::TempDir() + "reloco_c_fd_offsets.bin";
+  const std::string name =
+      ::testing::TempDir() + "reloco_c_fd_offsets" + std::to_string(std::random_device{}()) + ".bin";
   auto path = reloco::string::try_create(name);
   ASSERT_TRUE(path);
   fd_open_options options = fd_open_options::create_truncate();
