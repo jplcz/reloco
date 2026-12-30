@@ -76,3 +76,13 @@ TEST(BitOpsTest, CheckedPowAndShifts) {
   EXPECT_EQ(checked_shr(1, 32).error(), error::integer_overflow);
   EXPECT_EQ(checked_shr(-8, 1).value(), -4);
 }
+
+TEST(BitOpsTest, LowBitsOfNoneAndAll) {
+  EXPECT_EQ(reloco::low_bits<std::uint8_t>(0), 0U);
+  EXPECT_EQ(reloco::low_bits<std::uint8_t>(3), 7U);
+  EXPECT_EQ(reloco::low_bits<std::uint8_t>(8), 0xFFU);
+  EXPECT_EQ(reloco::low_bits<std::uint8_t>(9), 0xFFU);
+  EXPECT_EQ(reloco::low_bits<std::uint64_t>(0), 0U);
+  EXPECT_EQ(reloco::low_bits<std::uint64_t>(33), 0x1FFFFFFFFULL);
+  static_assert(reloco::low_bits<std::uint32_t>(32) == 0xFFFFFFFFU);
+}

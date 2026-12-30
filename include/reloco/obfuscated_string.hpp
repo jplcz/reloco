@@ -299,7 +299,7 @@ public:
    * public API -- this is still ciphertext, not plaintext, so exposing
    * the pointer discloses nothing beyond what `decrypt()` already does.
    */
-  [[nodiscard]] constexpr const uint8_t *data() const & noexcept { return data_; }
+  [[nodiscard]] constexpr const uint8_t *data() const & noexcept RELOCO_LIFETIMEBOUND { return data_; }
 
   [[nodiscard]] constexpr const uint8_t *data() const && = delete;
 

@@ -735,7 +735,7 @@ TEST(IteratorRustTest, PositionPartitionReduceMinMaxBy) {
     std::vector<int> v{3, 1, 4, 1, 5};
     EXPECT_EQ(reloco::iter(v).position([](const int &x) { return x == 4; }), optional<std::size_t>(2));
     EXPECT_FALSE(reloco::iter(v).position([](const int &x) { return x == 9; }).has_value());
-    auto parts = reloco::iter(v).cloned().partition<reloco::vector<int>>([](const int &x) { return x % 2 == 1; });
+    auto parts = reloco::iter(v).cloned().partition<reloco::vector<int>>([](const int &x) { return x % 2 != 0; });
     ASSERT_TRUE(parts);
     EXPECT_EQ(parts->first.size(), 4u);
     EXPECT_EQ(parts->second.size(), 1u);

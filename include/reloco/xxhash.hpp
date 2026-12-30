@@ -27,6 +27,7 @@
  */
 
 #include "array.hpp"
+#include "bit_ops.hpp"
 #include "hash.hpp"
 #include "span.hpp"
 
@@ -113,7 +114,7 @@ private:
   static constexpr std::uint64_t P4 = 0x85EBCA77C2B2AE63ULL;
   static constexpr std::uint64_t P5 = 0x27D4EB2F165667C5ULL;
 
-  static constexpr std::uint64_t rotl(std::uint64_t x, unsigned r) noexcept { return (x << r) | (x >> (64U - r)); }
+  static constexpr std::uint64_t rotl(std::uint64_t x, unsigned r) noexcept { return reloco::rotate_left(x, r); }
   static constexpr std::uint64_t round(std::uint64_t acc, std::uint64_t input) noexcept {
     acc += input * P2;
     acc = rotl(acc, 31);
@@ -230,7 +231,7 @@ private:
   static constexpr std::uint32_t P4 = 0x27D4EB2FU;
   static constexpr std::uint32_t P5 = 0x165667B1U;
 
-  static constexpr std::uint32_t rotl(std::uint32_t x, unsigned r) noexcept { return (x << r) | (x >> (32U - r)); }
+  static constexpr std::uint32_t rotl(std::uint32_t x, unsigned r) noexcept { return reloco::rotate_left(x, r); }
   static constexpr std::uint32_t round(std::uint32_t acc, std::uint32_t input) noexcept {
     acc += input * P2;
     acc = rotl(acc, 13);

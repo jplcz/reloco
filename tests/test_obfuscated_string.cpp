@@ -56,7 +56,7 @@ TEST(ObfuscatedStringTest, DifferentSeedsProduceDifferentCiphertext) {
       "This file compares raw byte contents with std::search/std::memcmp, which clang flags as "
       "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp's tests do. "
       "std::search is used instead of the non-portable (GNU/BSD-only) memmem() so this also builds with MSVC.") {
-    EXPECT_NE(std::memcmp(&obf_a, &obf_b, sizeof(obf_a)), 0);
+    EXPECT_NE(std::memcmp(obf_a.data(), obf_b.data(), sizeof("same-plaintext")), 0);
   }
 }
 

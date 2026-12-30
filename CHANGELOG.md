@@ -30,6 +30,7 @@
 - `dynamic_library.hpp`: opens modules at run time, on Windows too.
 - `saturating_sum` and `saturating_product`, for sizes that are compared with a limit, and `span::nth_chunk`, `skip_chunks` and `first_chunks`.
 - `checked_next_multiple_of`, `next_multiple_of` and `saturating_next_multiple_of` round sizes up to an alignment.
+- `low_bits<T>(n)`: a number with its lowest `n` bits set, also for 0 and for all.
 
 ### Changed
 
@@ -45,6 +46,7 @@
 - With libgcrypt, secret keys go through its secure memory if the program has set that up, so it wipes its copies.
 - Counts and capacities near the greatest number are refused. `boxed_slice`, `string`, `sso_string` and `heap_spsc_ring_buffer` calculated a size that wrapped around, allocated too little and wrote past its end.
 - `heap_allocator` and `malloc_allocator` refuse sizes near the greatest number. Rounded up to the alignment they wrapped around, and a request for nearly all memory got a block of a few bytes.
+- Moving an iterator of `masked_byte_region` by the least number does not overflow.
 
 ## v0.14.0
 

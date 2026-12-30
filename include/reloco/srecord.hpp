@@ -30,6 +30,7 @@
  * - Pieces come in the order of the file, which need not be that of the addresses, and may overlap.
  */
 
+#include "bit_ops.hpp"
 #include "detail/image_file.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -190,7 +191,9 @@ public:
   }
 
 private:
-  [[nodiscard]] std::uint32_t last() const noexcept { return 0xFFFFFFFFU >> (32U - 8U * width_); }
+  [[nodiscard]] std::uint32_t last() const noexcept {
+    return low_bits<std::uint32_t>(static_cast<unsigned>(8U * width_));
+  }
   void line(unsigned kind, std::uint32_t address, std::size_t width, span<const std::byte> data) noexcept {
     out_.put('S');
     out_.put(static_cast<char>('0' + kind));

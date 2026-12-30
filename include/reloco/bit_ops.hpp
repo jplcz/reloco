@@ -281,6 +281,16 @@ template <typename T> [[nodiscard]] constexpr T rotate_right(T value, unsigned i
   return rotate_left(value, width - (n % width));
 }
 
+/**
+ * @brief A number whose lowest @p n bits are set: 0 for an @p n of 0, and every bit from the width of `T` on. Unsigned
+ * types only. `~T{0} >> (width - n)` is undefined for an @p n of 0, and `(T{1} << n) - 1` for the width.
+ */
+template <typename T> [[nodiscard]] constexpr T low_bits(unsigned int n) noexcept {
+  static_assert(std::is_unsigned_v<T> && !std::is_same_v<T, bool>, "low_bits requires an unsigned integer");
+  constexpr unsigned int width = detail::bit_width_of<T>;
+  return n == 0 ? T{0} : static_cast<T>(static_cast<T>(~T{0}) >> (n < width ? width - n : 0U));
+}
+
 /** @brief `true` for 1, 2, 4, 8...; `false` for zero. Unsigned types only. */
 template <typename T> [[nodiscard]] constexpr bool is_power_of_two(T value) noexcept {
   static_assert(std::is_unsigned_v<T> && !std::is_same_v<T, bool>, "is_power_of_two requires an unsigned integer");

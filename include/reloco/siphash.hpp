@@ -33,6 +33,7 @@
  * @endcode
  */
 
+#include "bit_ops.hpp"
 #include "hash.hpp"
 #include "span.hpp"
 
@@ -101,7 +102,7 @@ public:
   }
 
 private:
-  static constexpr std::uint64_t rotl(std::uint64_t x, unsigned r) noexcept { return (x << r) | (x >> (64U - r)); }
+  static constexpr std::uint64_t rotl(std::uint64_t x, unsigned r) noexcept { return reloco::rotate_left(x, r); }
 
   constexpr void round() noexcept {
     v0_ += v1_;

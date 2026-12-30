@@ -395,12 +395,19 @@ private:
       if (n >= 0) {
         idx_ += static_cast<size_t>(n);
       } else {
-        idx_ -= static_cast<size_t>(-n);
+        idx_ -= size_t{0} - static_cast<size_t>(n);
       }
       return *this;
     }
 
-    byte_iterator &operator-=(difference_type n) & noexcept { return *this += -n; }
+    byte_iterator &operator-=(difference_type n) & noexcept {
+      if (n >= 0) {
+        idx_ -= static_cast<size_t>(n);
+      } else {
+        idx_ += size_t{0} - static_cast<size_t>(n);
+      }
+      return *this;
+    }
 
     [[nodiscard]] friend byte_iterator operator+(byte_iterator it, difference_type n) noexcept { return it += n; }
     [[nodiscard]] friend byte_iterator operator+(difference_type n, byte_iterator it) noexcept { return it += n; }

@@ -15,6 +15,7 @@
  */
 
 #include "../../array.hpp"
+#include "../../bit_ops.hpp"
 #include "../../constant_time.hpp"
 #include "../../secure_wipe.hpp"
 #include "../../span.hpp"
@@ -92,7 +93,7 @@ public:
 
 private:
   [[nodiscard]] static constexpr std::uint32_t turn(std::uint32_t v, unsigned n) noexcept {
-    return v << n | v >> (32U - n);
+    return reloco::rotate_left(v, n);
   }
   static constexpr void quarter(array<std::uint32_t, 16> &x, std::size_t a, std::size_t b, std::size_t c,
                                 std::size_t d) noexcept {

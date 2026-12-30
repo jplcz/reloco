@@ -143,6 +143,9 @@ TEST(MaskedByteRegionTest, RandomAccessArithmeticOnIterators) {
 
   it3 -= 3;
   EXPECT_EQ(it3, it);
+  it3 -= -3;
+  it3 += -3;
+  EXPECT_EQ(it3, it);
 
   auto end_minus_one = region->end() - 1;
   EXPECT_LT(it, end_minus_one);

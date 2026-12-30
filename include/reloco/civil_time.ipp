@@ -117,7 +117,7 @@ RELOCO_API result<civil_time> civil_time::parse_rfc3339(string_view text) noexce
     return reloco::unexpected(local.error());
   }
   const std::int64_t utc = local->seconds_ - offset;
-  if (leap && (utc - min_seconds) % 86'400 != 86'399) {
+  if (leap && (utc - min_seconds + 1) % 86'400 != 0) {
     return reloco::unexpected(error::invalid_argument); // leap seconds end a day in UTC
   }
   return from_unix(utc + (leap ? 1 : 0), local->nanos_);

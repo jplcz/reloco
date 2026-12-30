@@ -202,8 +202,7 @@ private:
     while (first < last) {
       const std::size_t at = first % bit_set_word_bits;
       const std::size_t n = last - first < bit_set_word_bits - at ? last - first : bit_set_word_bits - at;
-      change(w[first / bit_set_word_bits],
-             static_cast<word>(static_cast<word>(~word{0}) >> (bit_set_word_bits - n) << at));
+      change(w[first / bit_set_word_bits], static_cast<word>(reloco::low_bits<word>(static_cast<unsigned>(n)) << at));
       first += n;
     }
   }

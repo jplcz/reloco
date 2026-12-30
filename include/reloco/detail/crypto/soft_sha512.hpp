@@ -14,6 +14,7 @@
  */
 
 #include "../../array.hpp"
+#include "../../bit_ops.hpp"
 #include "../../secure_wipe.hpp"
 #include "../../span.hpp"
 #include "../compat.hpp"
@@ -93,7 +94,7 @@ private:
       0x431D67C49C100D4CU, 0x4CC5D4BECB3E42B6U, 0x597F299CFC657E2AU, 0x5FCB6FAB3AD6FAECU, 0x6C44198C4A475817U};
 
   [[nodiscard]] static constexpr std::uint64_t turn(std::uint64_t v, unsigned n) noexcept {
-    return v >> n | v << (64U - n);
+    return reloco::rotate_right(v, n);
   }
   void put(std::byte b) noexcept {
     const std::size_t at = static_cast<std::size_t>(size_ % 128U);

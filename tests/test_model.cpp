@@ -186,7 +186,7 @@ TEST(Model, ReadModifyWriteKeepsTheRelease) {
         },
         [&] { (void)flag.fetch_add(10, order::relaxed); },
         [&] {
-          if (flag.load(order::acquire) % 10 == 1) {
+          if (flag.load(order::acquire) % 10 != 0) {
             RELOCO_ASSERT(data.get() == 1, "not published");
           }
         });

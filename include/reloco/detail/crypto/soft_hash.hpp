@@ -15,6 +15,7 @@
  */
 
 #include "../../array.hpp"
+#include "../../bit_ops.hpp"
 #include "../../secure_wipe.hpp"
 #include "../../span.hpp"
 #include "hash_kind.hpp"
@@ -27,7 +28,7 @@
 namespace reloco::detail {
 
 [[nodiscard]] constexpr std::uint32_t rotate_left(std::uint32_t v, unsigned by) noexcept {
-  return v << by | v >> (32U - by);
+  return reloco::rotate_left(v, by);
 }
 
 inline constexpr array<std::uint32_t, 64> sha256_constants{
