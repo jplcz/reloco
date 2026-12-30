@@ -21,6 +21,9 @@
  * (0, 1, 2, ... in interning order), so they can index a plain array of
  * per-string data.
  *
+ * The strings may come from anyone: the table is keyed (`keyed_hash.hpp`), so nobody can choose strings that all land
+ * in one place. Without an operating system, give the program a random key at startup with `set_table_hash_key`.
+ *
  * There is no removal of single strings: an interner only grows until
  * `clear()`.
  *
@@ -39,6 +42,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "flat_hash_map.hpp"
+#include "keyed_hash.hpp"
 #include "optional.hpp"
 #include "string_view.hpp"
 #include "vector.hpp"
@@ -65,7 +69,11 @@ public:
   /** @brief An empty interner; @p alloc backs the tables and, in blocks of @p text_block_size bytes, the text. */
   explicit string_interner(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
                            std::size_t text_block_size = arena_allocator_context::default_block_size) noexcept
-      : text_(text_block_size, alloc), strings_(alloc), index_(alloc) {}
+      : string_interner(table_hash_key(), alloc, text_block_size) {}
+  /** @brief The same, and @p key keeps whoever chooses the strings from making them collide. */
+  explicit string_interner(siphash_key key, allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
+                           std::size_t text_block_size = arena_allocator_context::default_block_size) noexcept
+      : text_(text_block_size, alloc), strings_(alloc), index_(keyed_hash<string_view>(key), alloc) {}
 
   string_interner(const string_interner &) = delete;
   string_interner &operator=(const string_interner &) = delete;
@@ -160,7 +168,7 @@ private:
 
   arena_allocator_context text_;
   vector<string_view> strings_;
-  flat_hash_map<string_view, std::uint32_t> index_;
+  flat_hash_map<string_view, std::uint32_t, keyed_hash<string_view>> index_;
 };
 
 } // namespace reloco

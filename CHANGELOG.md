@@ -30,6 +30,7 @@
 - `dynamic_library.hpp`: opens modules at run time, on Windows too.
 - `saturating_sum` and `saturating_product`, for sizes that are compared with a limit, and `span::nth_chunk`, `skip_chunks` and `first_chunks`.
 - `checked_next_multiple_of`, `next_multiple_of` and `saturating_next_multiple_of` round sizes up to an alignment.
+- `keyed_hash.hpp`: a hash functor with a random key, for tables whose keys come from outside. `flat_hash_map`, `flat_hash_set` and `lru_cache` take functors with a key.
 - `low_bits<T>(n)`: a number with its lowest `n` bits set, also for 0 and for all.
 
 ### Changed
@@ -41,6 +42,7 @@
 
 ### Fixed
 
+- `string_interner` hashes with a random key: nobody can choose strings that make it slow.
 - `io/dtls.hpp`: a client that connects again from the same address is not confused by late answers to its last attempt.
 - On Windows, headers can be used after `<ole2.h>` and others that define `small` or `far` as macros.
 - With libgcrypt, secret keys go through its secure memory if the program has set that up, so it wipes its copies.

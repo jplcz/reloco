@@ -5,7 +5,11 @@
 #include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/flat_hash_map.hpp>
+#include <reloco/flat_hash_set.hpp>
+#include <reloco/keyed_hash.hpp>
+#include <reloco/lru_cache.hpp>
 #include <reloco/siphash.hpp>
+#include <reloco/string_interner.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/xxhash.hpp>
 
@@ -123,4 +127,73 @@ TEST(SipHashTest, WorksAsHashContainerFunctor) {
   auto two = map.try_at("two");
   ASSERT_TRUE(two.has_value());
   EXPECT_EQ(2, two.value());
+}
+
+TEST(KeyedHashTest, TheKeyDecidesWhereANameGoes) {
+  using name_hash = reloco::keyed_hash<reloco::string_view>;
+  const name_hash a(reloco::siphash_key{1, 2});
+  const name_hash b(reloco::siphash_key{1, 3});
+  EXPECT_EQ(a("name"), a("name"));
+  EXPECT_NE(a("name"), b("name"));
+  EXPECT_EQ(a("name"), static_cast<std::size_t>(reloco::hash_with(reloco::siphash13_hasher(reloco::siphash_key{1, 2}),
+                                                                  reloco::string_view("name"))));
+}
+
+TEST(KeyedHashTest, TheProgramsKeyIsRandomUntilItIsSet) {
+  const reloco::siphash_key first = reloco::table_hash_key();
+  const reloco::siphash_key again = reloco::table_hash_key();
+  EXPECT_EQ(first.k0, again.k0);
+  EXPECT_EQ(first.k1, again.k1);
+#if RELOCO_HAS_POSIX_OS
+  EXPECT_FALSE(first.k0 == 0 && first.k1 == 0);
+#endif
+
+  // A table keeps the key that it was made with, whatever the program's key is later.
+  using table = reloco::flat_hash_map<reloco::string_view, int, reloco::keyed_hash<reloco::string_view>>;
+  table names;
+  ASSERT_TRUE(names.try_insert("one", 1));
+  ASSERT_TRUE(names.try_insert("two", 2));
+  reloco::set_table_hash_key({0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL});
+  const reloco::siphash_key now = reloco::table_hash_key();
+  EXPECT_EQ(0x0123456789ABCDEFULL, now.k0);
+  EXPECT_EQ(0xFEDCBA9876543210ULL, now.k1);
+  EXPECT_TRUE(names.contains("one"));
+
+  auto copy = names.try_clone();
+  ASSERT_TRUE(copy);
+  EXPECT_TRUE(copy->contains("two"));
+  EXPECT_EQ(names.hash_function()("two"), copy->hash_function()("two"));
+  const std::size_t where = names.hash_function()("two");
+  table moved = std::move(names);
+  EXPECT_TRUE(moved.contains("two"));
+  EXPECT_EQ(where, moved.hash_function()("two"));
+  table assigned;
+  EXPECT_NE(where, assigned.hash_function()("two"));
+  assigned = std::move(moved);
+  EXPECT_TRUE(assigned.contains("one"));
+  EXPECT_EQ(where, assigned.hash_function()("two"));
+  reloco::set_table_hash_key(first);
+}
+
+TEST(KeyedHashTest, TablesTakeAKeyOfTheirOwn) {
+  using name_hash = reloco::keyed_hash<reloco::string_view>;
+  const name_hash mine(reloco::siphash_key{7, 8});
+  reloco::flat_hash_set<reloco::string_view, name_hash> set(mine);
+  ASSERT_TRUE(set.try_insert("a"));
+  EXPECT_TRUE(set.contains("a"));
+  EXPECT_EQ(mine("a"), set.hash_function()("a"));
+
+  auto cache = reloco::lru_cache<reloco::string_view, int, name_hash>::try_create(2, reloco::default_allocator(), mine);
+  ASSERT_TRUE(cache);
+  ASSERT_TRUE(cache->try_put("a", 1));
+  ASSERT_TRUE(cache->try_put("b", 2));
+  auto copy = cache->try_clone();
+  ASSERT_TRUE(copy);
+  EXPECT_TRUE(copy->contains("a"));
+
+  reloco::string_interner names(reloco::siphash_key{9, 10});
+  const auto a = names.try_intern("a");
+  ASSERT_TRUE(a);
+  EXPECT_TRUE(names.find("a").has_value());
+  EXPECT_FALSE(names.find("b").has_value());
 }

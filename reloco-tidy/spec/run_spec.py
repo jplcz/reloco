@@ -30,6 +30,8 @@ from pathlib import Path
 # against it. A file that specifies another check names it in a `// checks: a,b` line, which replaces the default.
 MEMORY_CHECKS = "reloco-borrow,reloco-send-sync,reloco-static-string,reloco-uninit,reloco-unsafe"
 CHECKS_LINE = re.compile(r"^// checks: (?P<checks>[\w,-]+)\s*$", re.M)
+# Options of the checks, in an `// options: check.Option=value,..` line.
+OPTIONS_LINE = re.compile(r"^// options: (?P<options>[\w.,=-]+)\s*$", re.M)
 # `// facts: NAME.rfacts`: the facts files (relative to the spec, `;`-separated) that describe the code it uses but
 # reloco-tidy does not check (a stand-in third-party header).
 FACTS_LINE = re.compile(r"^// facts: (?P<files>\S+)\s*$", re.M)
@@ -137,11 +139,16 @@ def owner(cases, line):
 
 
 def facts_config(path):
-    m = FACTS_LINE.search(path.read_text())
-    if not m:
+    text = path.read_text()
+    options = {}
+    if m := FACTS_LINE.search(text):
+        options["reloco.FactFiles"] = ";".join(
+            str((path.parent / f).resolve()) for f in m.group("files").split(";"))
+    if m := OPTIONS_LINE.search(text):
+        options.update(o.split("=", 1) for o in m.group("options").split(","))
+    if not options:
         return ["--config={}"]  # not the repository's .clang-tidy, which makes every report an error
-    files = ";".join(str((path.parent / f).resolve()) for f in m.group("files").split(";"))
-    return ["--config={CheckOptions: {reloco.FactFiles: '%s'}}" % files]
+    return ["--config={CheckOptions: {%s}}" % ", ".join(f"{k}: '{v}'" for k, v in options.items())]
 
 
 def static_check(path, cases, args):

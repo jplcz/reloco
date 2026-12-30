@@ -115,6 +115,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [E4](#library-e4-allocators) | Memory is returned to the allocator that handed it out. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 3 good |
 | [F1](#library-f1-third-party) | A third-party library reloco-tidy does not check (a system header) is brought into the safe model by a facts file, without editing it. | borrow, send-sync, static-string, uninit, unsafe | 18 bad, 17 good |
 | [F2](#library-f2-bounded-calls) | A C function a facts entry declares safe over raw pointers is safe to call where each pointer argument shows what its parameter's form promises: a pointer and count from one bounded object (`&[T; n]`), a NUL-terminated string (`&CStr`), an object the code names (`&T`, `Out<T>`), or null (`Option<&T>`), and a handle the code holds (`Owned<T>`), which the call takes. | borrow, send-sync, static-string, uninit, unsafe | 13 bad, 9 good |
+| [P6](#library-p6-predictable-hash) | A table of names from outside hashes them with a key that nobody knows. | surprise | 1 bad, 1 good |
 | [S2](#library-s2-raw-views) |  | unsafe | 4 bad, 2 good |
 | [X1](#library-x1-exemptions) | The one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good |
 | [X2](#library-x2-raw-pointers) | Making a raw pointer is safe; using one is unsafe code. | borrow, send-sync, static-string, uninit, unsafe, annotation | 3 bad, 4 good |
@@ -3419,6 +3420,50 @@ void good_bytes_of_one_vector() {
 ```
 
 All cases: bad: `count_of_another_vector`, `count_not_from_the_object`, `fill_more_than_the_object`, `elements_counted_as_bytes`, `unterminated_buffer`, `pointer_from_elsewhere`, `null_for_a_reference`, `handle_used_untested`, `handle_used_after_close`, `handle_closed_twice`, `handle_reassigned`, `lent_handle_used_untested`, `lent_handle_released`; good: `bytes_of_one_vector`, `bytes_of_a_subspan`, `bytes_of_a_c_array`, `fill_an_object_by_its_size`, `literal_and_c_str`, `address_of_a_local`, `out_initializes`, `handle_tested_used_closed`, `lent_handle_tested_and_used`.
+
+<a id="library-p6-predictable-hash"></a>
+
+### P6: Predictable hash
+
+A table of names from outside hashes them with a key that nobody knows.
+
+`std::hash` and `reloco::hash` give the same number on every machine. Whoever chooses the names in a file or a request can choose thousands that land in one place, and then every lookup looks at all of them.
+
+Optional:  only `reloco-surprise.Strict: true` reports it, as a table of the program's own names is fine. options: reloco-surprise.Strict=true
+
+- **Rust:** `HashMap` hashes with SipHash and random keys, unless another hasher is named.
+- **Prevents:** CWE-407, CWE-328.
+- **Derived:** from the type of the table: its keys are text, and its hash functor has no key.
+- **Checks:** `reloco-surprise`
+- **Spec:** `reloco-tidy/spec/library/P6_predictable_hash.cpp`
+
+Reported (`names_with_a_known_hash`):
+
+```cpp
+struct request {
+  std::unordered_map<std::string, int> headers;                                       // expect: reloco-surprise
+  reloco::flat_hash_map<reloco::string_view, int> fields;                             // expect: reloco-surprise
+  reloco::flat_hash_set<reloco::string_view, reloco::hash<reloco::string_view>> seen; // expect: reloco-surprise
+};
+int locals() {
+  std::unordered_set<std::string> names; // expect: reloco-surprise
+  return static_cast<int>(names.size());
+}
+```
+
+Accepted (`names_with_a_key_and_other_keys`):
+
+```cpp
+struct good_request {
+  reloco::flat_hash_map<reloco::string_view, int, reloco::keyed_hash<reloco::string_view>> fields;
+  reloco::flat_hash_set<reloco::string_view, reloco::keyed_hash<reloco::string_view>> seen;
+  std::unordered_map<int, std::string> by_number;
+};
+
+} // namespace p6
+```
+
+All cases: bad: `names_with_a_known_hash`; good: `names_with_a_key_and_other_keys`.
 
 <a id="library-s2-raw-views"></a>
 

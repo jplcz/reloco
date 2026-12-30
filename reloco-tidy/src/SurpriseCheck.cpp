@@ -186,6 +186,11 @@ void SurpriseCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(cxxOperatorCallExpr(here).bind("operator"), this);
   finder->addMatcher(cxxCatchStmt(here).bind("catch"), this);
   finder->addMatcher(cxxMethodDecl(isOverride(), unless(isExpansionInSystemHeader())).bind("override"), this);
+  if (strict_)
+    finder->addMatcher(
+        declaratorDecl(anyOf(fieldDecl(), varDecl(unless(parmVarDecl()))), unless(isExpansionInSystemHeader()))
+            .bind("table"),
+        this);
   finder->addMatcher(fieldDecl(isBitField(), unless(isExpansionInSystemHeader())).bind("bits"), this);
   finder->addMatcher(unaryExprOrTypeTraitExpr(here).bind("sizeof"), this);
   finder->addMatcher(ifStmt(here).bind("if"), this);
@@ -245,6 +250,8 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
     caught(s);
   else if (const auto *m = result.Nodes.getNodeAs<CXXMethodDecl>("override"))
     overrides(m);
+  else if (const auto *d = result.Nodes.getNodeAs<DeclaratorDecl>("table"))
+    predictable(d);
   else if (const auto *f = result.Nodes.getNodeAs<FieldDecl>("bits"))
     bitField(f);
   else if (const auto *u = result.Nodes.getNodeAs<UnaryExprOrTypeTraitExpr>("sizeof"))

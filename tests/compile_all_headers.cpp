@@ -210,6 +210,7 @@
 #include <reloco/json_stream.hpp>
 #include <reloco/kalman.hpp>
 #include <reloco/key_exchange.hpp>
+#include <reloco/keyed_hash.hpp>
 #include <reloco/keyed_intrusive_registry.hpp>
 #include <reloco/latch.hpp>
 #include <reloco/lazy_cell.hpp>

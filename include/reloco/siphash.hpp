@@ -13,23 +13,15 @@
  * uses) is the faster choice for tables; `siphash24_hasher` is the original, more conservative variant.
  *
  * SipHash is a keyed pseudo-random function, not a cryptographic hash: do not use it for signatures or passwords.
- * Its protection needs a key the attacker does not know, so pick it randomly at startup from an OS source (reloco
- * has no entropy source of its own). A default-constructed hasher uses key 0: well mixed and deterministic, but
- * offering no protection.
+ * Its protection needs a key the attacker does not know, so pick it randomly at startup from an OS source. A
+ * default-constructed hasher uses key 0: well mixed and deterministic, but offering no protection.
  *
  * Both implement the reloco hasher interface (`hash.hpp`); integers are fed least significant byte first, so
  * results match across machines.
  *
- * reloco's hash containers default-construct their hash functor, so to give one a secret key, write a small
- * functor that builds the hasher from your process-wide key:
+ * For a table, `keyed_hash.hpp` has the functor and the key:
  * @code
- * reloco::siphash_key g_table_key; // filled from the OS at startup
- * struct name_hash {
- *   std::size_t operator()(reloco::string_view s) const noexcept {
- *     return static_cast<std::size_t>(reloco::hash_with(reloco::siphash13_hasher(g_table_key), s));
- *   }
- * };
- * reloco::flat_hash_map<reloco::string_view, int, name_hash> table;
+ * reloco::flat_hash_map<reloco::string_view, int, reloco::keyed_hash<reloco::string_view>> table;
  * @endcode
  */
 

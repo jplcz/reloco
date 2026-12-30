@@ -183,18 +183,24 @@ public:
 
   constexpr explicit flat_hash_base(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : slots_(alloc) {}
+  /** @brief A table that hashes with @p hash, which may hold a key (`keyed_hash`). A move or a clone keeps it. */
+  constexpr explicit flat_hash_base(Hash hash, allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
+      : slots_(alloc), hash_(std::move(hash)) {}
 
   flat_hash_base(const flat_hash_base &) = delete;
   flat_hash_base &operator=(const flat_hash_base &) = delete;
 
   flat_hash_base(flat_hash_base &&other) noexcept
-      : slots_(std::move(other.slots_)), size_(std::exchange(other.size_, 0)), mask_(std::exchange(other.mask_, 0)) {}
+      : slots_(std::move(other.slots_)), size_(std::exchange(other.size_, 0)), mask_(std::exchange(other.mask_, 0)),
+        hash_(other.hash_), eq_(other.eq_) {}
 
   flat_hash_base &operator=(flat_hash_base &&other) noexcept {
     if (this != &other) {
       slots_ = std::move(other.slots_);
       size_ = std::exchange(other.size_, 0);
       mask_ = std::exchange(other.mask_, 0);
+      hash_ = other.hash_;
+      eq_ = other.eq_;
     }
     return *this;
   }
@@ -213,26 +219,28 @@ public:
    * degenerate probe-length history from the source.
    */
   [[nodiscard]] result<flat_hash_base> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
-    auto cloned = try_allocate(alloc);
-    if (!cloned)
-      return reloco::unexpected(cloned.error());
-    auto reserve_res = cloned->try_reserve(size_);
+    flat_hash_base cloned(hash_, alloc);
+    cloned.eq_ = eq_;
+    auto reserve_res = cloned.try_reserve(size_);
     if (!reserve_res)
       return reloco::unexpected(reserve_res.error());
     for (const auto &value : *this) {
       auto value_copy = construction_helpers::try_clone(alloc, value);
       if (!value_copy)
         return reloco::unexpected(value_copy.error());
-      auto insert_res = cloned->try_insert(std::move(*value_copy));
+      auto insert_res = cloned.try_insert(std::move(*value_copy));
       if (!insert_res)
         return reloco::unexpected(insert_res.error());
     }
-    return std::move(*cloned);
+    return cloned;
   }
 
   [[nodiscard]] result<flat_hash_base> try_clone() const noexcept { return try_clone(slots_.get_allocator()); }
 
   [[nodiscard]] allocator_ref get_allocator() const noexcept { return slots_.get_allocator(); }
+
+  /** @brief A copy of the functor that hashes the keys. */
+  [[nodiscard]] Hash hash_function() const noexcept { return hash_; }
 
   [[nodiscard]] size_type size() const noexcept { return size_; }
   [[nodiscard]] bool empty() const noexcept { return size_ == 0; }

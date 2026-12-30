@@ -25,6 +25,13 @@ const ValueDecl *variableOf(const Expr *e) {
   return d ? llvm::dyn_cast<VarDecl>(d->getDecl()) : nullptr;
 }
 
+bool inReloco(const Decl *d) {
+  for (const DeclContext *c = d->getDeclContext(); c; c = c->getParent())
+    if (const auto *ns = llvm::dyn_cast<NamespaceDecl>(c); ns && ns->getName() == "reloco")
+      return true;
+  return false;
+}
+
 bool sameObject(const Expr *a, const Expr *b) {
   a = a->IgnoreParenImpCasts();
   b = b->IgnoreParenImpCasts();
@@ -355,6 +362,35 @@ void SurpriseCheck::overrides(const CXXMethodDecl *m) {
       if (once(p->getLocation()))
         diag(p->getLocation(), "a call through the base uses the base's default, not this one: use the same");
     }
+}
+
+// A table with names for keys and a hash without a key of its own: whoever chooses the names can choose ones that all
+// land in one place. Where they come from is not to be seen here, so only Strict asks.
+void SurpriseCheck::predictable(const DeclaratorDecl *d) {
+  const QualType t = d->getType().getNonReferenceType();
+  if (!strict_ || t->isDependentType())
+    return;
+  const auto *table = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+  if (!table)
+    return;
+  const llvm::StringRef name = table->getName();
+  const bool standard =
+      stdClass(t, {"unordered_map", "unordered_set", "unordered_multimap", "unordered_multiset"}) != nullptr;
+  if (!standard && (!inReloco(table) || (name != "flat_hash_map" && name != "flat_hash_set" && name != "lru_cache")))
+    return;
+  const TemplateArgumentList &args = table->getTemplateArgs();
+  const unsigned at = name.contains("set") ? 1 : 2;
+  if (args.size() <= at || args[0].getKind() != TemplateArgument::Type || args[at].getKind() != TemplateArgument::Type)
+    return;
+  const auto *key = args[0].getAsType()->getAsCXXRecordDecl();
+  const auto *hash = args[at].getAsType()->getAsCXXRecordDecl();
+  if (!key || !hash || !key->getIdentifier() || !key->getName().contains("string") || !hash->getIdentifier() ||
+      hash->getName() != "hash" || !(hash->isInStdNamespace() || inReloco(hash)))
+    return;
+  if (once(d->getLocation()))
+    diag(d->getLocation(), "whoever chooses the names in %0 can choose ones that all land in one place, which makes "
+                           "every lookup slow: hash names from outside with reloco::keyed_hash")
+        << d;
 }
 
 void SurpriseCheck::bitField(const FieldDecl *f) {

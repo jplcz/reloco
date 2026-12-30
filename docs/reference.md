@@ -256,6 +256,7 @@ where, not a tutorial.
 | `suit.hpp` | `suit_open`, `suit_manifest`, `suit_processor`, `suit_device`, `suit_sign`, `write_suit_update` | Signed manifests for updates (IETF SUIT): which image for which device, from where, how to check it; [guide](firmware-update.md) (reloco's own cryptography is not for security) |
 | `cbor_item.hpp` | `cbor_item_reader`, `cbor_item_writer`, `cbor_find` | CBOR in memory, item by item, with hardly any state: for formats built on it; for documents see `cbor.hpp` |
 | `random.hpp` | `splitmix64`, `xoshiro256ss`, `pcg32`, `next_u64`, `uniform_below`, `uniform_in`, `uniform_unit`, `bernoulli`, `shuffle` | Small deterministic non-cryptographic generators (UniformRandomBitGenerator-compatible) and unbiased range helpers |
+| `keyed_hash.hpp` | `keyed_hash<T>`, `table_hash_key`, `set_table_hash_key` | Hash functor for tables whose keys come from outside: SipHash with a random key |
 | `siphash.hpp` | `siphash13_hasher`, `siphash24_hasher`, `basic_siphash_hasher<C, D>`, `siphash_key` | Keyed SipHash hashers for hash tables fed untrusted keys (HashDoS resistance) |
 | `xxhash.hpp` | `xxh64_hasher`, `xxh64(bytes, seed)` | XXH64, bit-identical to the reference xxHash; fast on long inputs |
 | `utf.hpp` | `utf_errors`, `decode_utf8`/`decode_utf16`, `encode_utf8`/`encode_utf16`, `utf16_chars`, `is_valid_utf16`, `utf8_to_utf16`/`utf16_to_utf8` and their `_length` | UTF-8/UTF-16 over plain views and spans (`char16_t`, `uint16_t`, 16-bit `wchar_t`), strict or U+FFFD-replacing |
@@ -4467,16 +4468,23 @@ use them for tables fed untrusted input. Without a key they offer no
 protection. `xxh64_hasher`/`xxh64(bytes, seed)` produce the reference XXH64
 value and are fast on long inputs, but are not keyed. `xxh32_hasher`/`xxh32(bytes,
 seed)` are the 32-bit variant, the checksum of LZ4 frames. `hash_with(hasher,
-value)` hashes with a configured hasher. Hash containers default-construct
-their functor, so pass a key through a small functor:
+value)` hashes with a configured hasher.
+
+## `keyed_hash.hpp`
+
+`include/reloco/keyed_hash.hpp`
+
+`keyed_hash<T>` is the hash functor for tables whose keys come from outside:
 
 ```cpp
-struct name_hash {
-  std::size_t operator()(reloco::string_view s) const noexcept {
-    return static_cast<std::size_t>(reloco::hash_with(reloco::siphash13_hasher(g_table_key), s));
-  }
-};
+reloco::flat_hash_map<reloco::string_view, int, reloco::keyed_hash<reloco::string_view>> table;
 ```
+
+`table_hash_key()` gives the program's key: random where reloco can ask the
+system (`posix/entropy.hpp`), otherwise 0 until `set_table_hash_key(key)` is
+called with 16 random bytes. A table keeps the key it was made with, also when
+moved or cloned. `flat_hash_map`, `flat_hash_set` and `lru_cache::try_create`
+also take a functor with a key of its own. `string_interner` is always keyed.
 
 ## `utf.hpp`
 

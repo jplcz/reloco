@@ -47,6 +47,6 @@ template <> struct reloco::hash_traits<point> {
 
 The first three give the same result on every run and machine, which makes tests simple. The flip side: they do
 **not** defend against an attacker choosing keys that all collide (HashDoS, "hash denial of service"). For untrusted
-keys, use SipHash with a key picked randomly at startup, through `hash_with(siphash13_hasher(key), x)`; see the
-reference's `siphash.hpp` section for plugging it into a hash container. Any class with
+keys, give the table `keyed_hash<T>` (`keyed_hash.hpp`): SipHash with the program's key, random where the system has
+random numbers. Kernels, bare metal and Windows call `set_table_hash_key` once at startup. Any class with
 `write(span<const std::byte>)`, `write_u8/16/32/64` and `std::uint64_t finish() const` works as a hasher.

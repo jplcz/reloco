@@ -206,10 +206,11 @@ public:
   /**
    * @brief Allocates a cache holding at most @p capacity entries. Fails
    * with `error::invalid_argument` if @p capacity is `0`, or with
-   * whatever the allocator itself fails with.
+   * whatever the allocator itself fails with. @p hash may hold a key (`keyed_hash`), which clones keep.
    */
-  [[nodiscard]] static result<lru_cache>
-  try_create(size_type capacity, allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
+  [[nodiscard]] static result<lru_cache> try_create(size_type capacity,
+                                                    allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
+                                                    Hash hash = Hash{}) noexcept {
     if (capacity == 0)
       return reloco::unexpected(error::invalid_argument);
 
@@ -230,10 +231,7 @@ public:
     for (size_type i = capacity; i-- > 0;)
       std::ignore = cache.free_.try_push_back(i);
 
-    auto index_res = flat_hash_map<Key, size_type, Hash, KeyEqual>::try_allocate(alloc);
-    if (!index_res)
-      return reloco::unexpected(index_res.error());
-    cache.index_ = std::move(*index_res);
+    cache.index_ = flat_hash_map<Key, size_type, Hash, KeyEqual>(std::move(hash), alloc);
     if (auto reserve_res = cache.index_.try_reserve(capacity); !reserve_res)
       return reloco::unexpected(reserve_res.error());
 
@@ -248,7 +246,7 @@ public:
    * meaningful in the first place).
    */
   [[nodiscard]] result<lru_cache> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
-    auto cloned = try_create(capacity_, alloc);
+    auto cloned = try_create(capacity_, alloc, index_.hash_function());
     if (!cloned)
       return reloco::unexpected(cloned.error());
 

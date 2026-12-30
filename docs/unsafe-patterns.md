@@ -145,7 +145,7 @@ Some more that no check here finds:
 | A number read with `rand()` for a key | It can be guessed | 338 | [CVE-2008-0166][] (Debian OpenSSL) | The system's random numbers; `misc-predictable-rand` of clang-tidy |
 | A secret compared by `==` or `memcmp` | The time tells how much was right | 208 | | `secret::ct_eq` |
 | An index that is checked, and used before the check has ended | The processor reads ahead | 1037 | [CVE-2017-5753][] (Spectre) | `nospec::sanitize` after the check |
-| Names from the input as keys of a table with a known hash | All of them land in one bucket | 407 | | `basic_siphash_hasher` with a random key |
+| Names from the input as keys of a table with a known hash | All of them land in one bucket | 407 | | `keyed_hash<T>` as the hash functor |
 
 ## Sizes: which function to use
 

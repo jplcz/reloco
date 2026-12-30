@@ -13,7 +13,8 @@
 //  * copies that look like references: `const pair<K, V> &` over a map, `auto` of a vector<bool>'s element;
 //  * a std::thread that nobody joins, which ends the program.
 //
-// Option reloco-surprise.Strict (off): also `map[key]` that is only read, and an optional ordered against a value.
+// Option reloco-surprise.Strict (off): also `map[key]` that is only read, an optional ordered against a value, and
+// tables of names whose hash everyone can compute.
 #pragma once
 
 #include "Ranges.h"
@@ -85,6 +86,7 @@ private:
   void forwarding(const clang::CallExpr *c, clang::ASTContext &ctx);
   void caught(const clang::CXXCatchStmt *s);
   void overrides(const clang::CXXMethodDecl *m);
+  void predictable(const clang::DeclaratorDecl *d);
   void bitField(const clang::FieldDecl *f);
   void sizeOf(const clang::UnaryExprOrTypeTraitExpr *e);
   void lateQuestion(const clang::IfStmt *s, clang::ASTContext &ctx);
