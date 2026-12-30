@@ -46,7 +46,8 @@
  * |                                | `crypto_custom_pk_engine` (`pk_engine.hpp`), and for       |
  * |                                | `password.hpp` `crypto_custom_kdf_engine`                  |
  * |                                | (`kdf_engine.hpp`), and for `ml_kem.hpp` and `ml_dsa.hpp`  |
- * |                                | those of `pq_engine.hpp`                                   |
+ * |                                | those of `pq_engine.hpp`, and for `xts.hpp`                |
+ * |                                | `crypto_custom_xts_engine` (`xts_engine.hpp`)              |
  */
 
 #include "array.hpp"

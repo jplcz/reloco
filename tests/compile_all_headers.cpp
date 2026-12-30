@@ -441,6 +441,7 @@
 #include <reloco/unique_lock.hpp>
 #include <reloco/vec_deque.hpp>
 #include <reloco/wrapping.hpp>
+#include <reloco/xts.hpp>
 #include <reloco/xz.hpp>
 #include <reloco/yaml.hpp>
 #include <reloco/zip.hpp>

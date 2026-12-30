@@ -662,6 +662,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_json_serialize.cpp
         tests/test_error_codes.cpp
         tests/test_aead.cpp
+        tests/test_xts.cpp
         tests/test_serial_link.cpp
         tests/test_serial_port.cpp
         tests/test_interval_map.cpp
@@ -792,7 +793,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     # finds or links a library, which is up to the program that wants it.
     function(jplcz_reloco_add_digest_tests macro name includes libraries)
         string(TOLOWER "jplcz_reloco_digest_${macro}_tests" target)
-        add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_signature.cpp
+        add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_xts.cpp tests/test_signature.cpp
             tests/test_websocket.cpp tests/test_cose.cpp tests/test_hpke.cpp
             tests/test_suit.cpp tests/test_merkle_tree.cpp tests/test_rsa.cpp tests/test_password.cpp tests/test_x509.cpp
             tests/test_cms.cpp tests/test_post_quantum.cpp tests/test_lms.cpp

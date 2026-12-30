@@ -245,6 +245,7 @@ where, not a tutorial.
 | `bch.hpp` | `bch<M, T>` | Corrects up to `T` wrong bits, as for NAND flash |
 | `digest.hpp` | `sha256`, `sha384`, `sha512`, `sha1`, `hmac_sha256`… and their hashers, `crypto_library` | Digests and HMAC, by your crypto library (reloco's own code is not for security) |
 | `aead.hpp` | `aes_128_gcm`, `aes_256_gcm`, `chacha20_poly1305`, `nonce_sequence` | Encryption that notices changes, by your crypto library (reloco's own code is not for security) |
+| `xts.hpp` | `aes_128_xts`, `aes_256_xts` | Encrypts the sectors of a disk (AES-XTS), by your crypto library only |
 | `hkdf.hpp` | `hkdf_sha256`, `hkdf_extract`, `hkdf_expand` | Keys from a shared secret (RFC 5869) |
 | `password.hpp` | `hash_password`, `verify_password`, `needs_rehash`, `scrypt`, `pbkdf2_sha256` | Stores passwords so that a thief of the list cannot read them, and makes keys from passwords, by the crypto library of your choice; the built-in code is **not meant for security** |
 | `cose.hpp` | `cose_sign1`, `cose_verify1`, `cose_mac0`, `cose_verify_mac0`, `cose_encrypt0`, `cose_decrypt0`, `cose_message`, `cose_key` | Signed, authenticated and encrypted messages in CBOR (RFC 9052), by your crypto library (reloco's own code is not for security) |
@@ -4634,6 +4635,20 @@ auto ok = cipher.open(nonce, message, header, *tag);          // or an error, an
 - The library is the one of `digest.hpp`. reloco itself has ChaCha20-Poly1305 only, and not for security: AES without the processor's help
   leaks its key through timing.
 - `hkdf_sha256(salt, secret, purpose, out)` makes a key from a shared secret; use another `purpose` for each key.
+
+## `xts.hpp`
+
+`include/reloco/xts.hpp`
+
+```cpp
+reloco::aes_256_xts disk(key);                                // 64 bytes: two independent keys
+auto ok = disk.encrypt(sector, number);                       // in place; or decrypt
+```
+
+AES-XTS, as dm-crypt's `aes-xts-plain64`, for sectors of whole blocks of 16 bytes. It takes no more room than the data, so
+it cannot notice changes: messages belong in `aead.hpp`.
+
+It needs a crypto library (see `digest.hpp`), as reloco has no AES of its own. Without one, using it does not compile.
 
 ## `url.hpp`
 
