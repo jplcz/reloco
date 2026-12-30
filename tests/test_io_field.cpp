@@ -201,7 +201,7 @@ TEST_F(IoCoap, SendsAgain) {
   EXPECT_EQ(o->ends, 1);
   EXPECT_EQ(o->payload, "late");
   std::vector<std::byte> last;
-  for (auto got = next(theirs); !got.first.empty() && got.first != last; got = next(theirs)) { // skips the repeats
+  for (auto got = next(theirs); !got.first.empty(); got = next(theirs)) { // skips the repeats
     last = got.first;
     if (got.first.size() == 4) {
       break;
