@@ -333,6 +333,7 @@ where, not a tutorial.
 | `xxhash.hpp` | `xxh64_hasher`, `xxh64(bytes, seed)` | XXH64, bit-identical to the reference xxHash; fast on long inputs |
 | `utf.hpp` | `utf_errors`, `decode_utf8`/`decode_utf16`, `encode_utf8`/`encode_utf16`, `utf16_chars`, `is_valid_utf16`, `utf8_to_utf16`/`utf16_to_utf8` and their `_length` | UTF-8/UTF-16 over plain views and spans (`char16_t`, `uint16_t`, 16-bit `wchar_t`), strict or U+FFFD-replacing |
 | `unicode_graphemes.hpp` | `graphemes`, `next_grapheme`, `previous_grapheme`, `grapheme_count`, `grapheme_breaker`, `text_columns`, `first_columns` | What people see as one character (UAX #29), and the columns that text takes on a terminal |
+| `unicode_lines.hpp` | `line_breaker`, `wrapped_lines` | Where lines of text may end (UAX #14), and text cut into lines that fit |
 | `bit_stream.hpp` | `bit_reader<Order>`, `bit_writer<Order>`, `bit_order` | Bounds-checked bit fields of 1-64 bits over a byte span, MSB-first (network, JPEG) or LSB-first (DEFLATE) |
 | `flag_set.hpp` | `flag_set<E>`, `flag_set_traits<E>`, `RELOCO_FLAG_SET_OPERATORS(E)` | Rust `bitflags`: type-safe flag sets over a scoped enum with a declared valid-bit mask, see [flag-set.md](flag-set.md) |
 | `error_context.hpp` | `error_chain<Depth>`, `chained_result<T, D>`, `with_context(result, note)` | Rust `anyhow::Context`: a heap-free error code plus static-string notes added by each layer, see [error-context.md](error-context.md) |
@@ -4477,6 +4478,22 @@ begins, `grapheme_count` counts them, and `grapheme_breaker` takes code points o
 
 UTF-8, of Unicode 17.0, checked with all cases of its `GraphemeBreakTest.txt`. Nothing is allocated, and all of it is
 `constexpr`. The tables are made by `scripts/gen-unicode-tables.py`.
+
+## `unicode_lines.hpp`
+
+`include/reloco/unicode_lines.hpp`
+
+```cpp
+for (const reloco::string_view line : reloco::wrapped_lines(text, 72)) print(line);
+```
+
+`wrapped_lines` gives lines of so many columns at most, without the spaces at their ends; a word that is too long for a
+line is cut between characters. `line_breaker` gives all places where a line may or must end, for text that is measured
+in another way, such as in pixels. It follows the rules of Unicode for all scripts, but Thai, Lao, Khmer and Burmese
+would need a dictionary: they are only cut where there are spaces, or if they are too long.
+
+UTF-8, of Unicode 17.0, checked with all cases of its `LineBreakTest.txt`. The table takes 16 KB; that of
+`unicode_graphemes.hpp` comes with `wrapped_lines`.
 
 ## `text_map<T>`
 

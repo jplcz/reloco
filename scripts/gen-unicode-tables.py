@@ -186,6 +186,40 @@ def graphemes(data):
           + table("unicode_width_table", width, "How many columns a code point takes on a terminal: 0 to 2."))
 
 
+# ---- line breaks -----------------------------------------------------------------------------------------------------
+
+LINE = ["AL", "BK", "CR", "LF", "NL", "SP", "ZW", "WJ", "GL", "CM", "ZWJ", "CL", "CP", "EX", "SY", "IS", "OP", "QU",
+        "QU_Pi", "QU_Pf", "NS", "B2", "CB", "HY", "HH", "BA", "BB", "HL", "IN", "NU", "PO", "PR", "ID", "ID_picture",
+        "EB", "EM", "JL", "JV", "JT", "H2", "H3", "RI", "AP", "AK", "AS", "VF", "VI", "AL_circle", "AL_picture"]  # as line_class
+
+
+def lines(data):
+    classes = data.spread("LineBreak.txt", "XX")
+    category = data.categories()
+    east = data.spread("EastAsianWidth.txt", "N")
+    pictures = data.spread("emoji/emoji-data.txt", False, lambda f: True if f[0] == "Extended_Pictographic" else None)
+    values = []
+    for p in range(LAST):
+        c = classes[p]
+        if c in ("AI", "SG", "XX"):  # LB1
+            c = "AL"
+        elif c == "SA":
+            c = "CM" if category[p] in ("Mn", "Mc") else "AL"
+        elif c == "CJ":
+            c = "NS"
+        elif c == "QU" and category[p] in ("Pi", "Pf"):
+            c = "QU_" + category[p]
+        if p == 0x25CC:
+            c = "AL_circle"
+        if pictures[p] and category[p] == "Cn":
+            c = {"ID": "ID_picture", "AL": "AL_picture"}[c]
+        values.append(LINE.index(c) | (64 if east[p] in "FWH" else 0))
+    write(data, "unicode_line_table.hpp", "Where lines may end.",
+          table("unicode_line_table", values,
+                "The class of `Line_Break` after LB1 in the low 6 bits, in the order of `line_class`; 64 is added for "
+                "East Asian ones."))
+
+
 # ---- what the tests check -------------------------------------------------------------------------------------------
 
 
@@ -218,12 +252,24 @@ def grapheme_tests(data):
                + ";\n")
 
 
+def line_tests(data):
+    """The whole test has 19000 cases and 3 MB: here those of the longest kind, and some of all others."""
+    cases = list(break_cases(data, "LineBreakTest.txt"))
+    long = [c for c in cases if len(c[0]) > 4]
+    short = [c for c in cases if len(c[0]) <= 4]
+    write_test(data, "unicode_line_cases.hpp", "Cases of LineBreakTest.txt: / is where a line may end.",
+               "#include <reloco/string_view.hpp>\n\ninline constexpr reloco::string_view line_cases =\n"
+               + packed(long + short[::23]) + ";\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--data", type=pathlib.Path, default=pathlib.Path("/usr/share/unicode"))
     data = Data(parser.parse_args().data)
     graphemes(data)
     grapheme_tests(data)
+    lines(data)
+    line_tests(data)
 
 
 if __name__ == "__main__":

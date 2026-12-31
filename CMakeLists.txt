@@ -761,6 +761,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_field.cpp
         tests/test_text_map.cpp
         tests/test_unicode_graphemes.cpp
+        tests/test_unicode_lines.cpp
         tests/test_zstd.cpp
         tests/test_zstd_compress.cpp
         tests/test_big_uint.cpp
