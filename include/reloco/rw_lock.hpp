@@ -115,7 +115,6 @@ public:
       }
     }
 
-
   private:
     friend class rw_lock;
     explicit read_guard(const rw_lock *cell RELOCO_LIFETIMEBOUND) noexcept : cell_(cell) {}
@@ -167,7 +166,6 @@ public:
       }
     }
 
-
     /** @brief Mutable access to the protected value; equivalent to `*this`, spelled out for parity with `get()`. */
     [[nodiscard]] T &get_mut() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "write_guard used after being moved from");
@@ -177,15 +175,14 @@ public:
       }
     }
 
-
   private:
     friend class rw_lock;
     explicit write_guard(const rw_lock *cell RELOCO_LIFETIMEBOUND) noexcept : cell_(cell) {}
     const rw_lock *cell_;
   };
 
-  rw_lock() noexcept(std::is_nothrow_default_constructible_v<T>) : value_() {}
-  explicit rw_lock(T value) noexcept(std::is_nothrow_move_constructible_v<T>) : value_(std::move(value)) {}
+  constexpr rw_lock() noexcept(std::is_nothrow_default_constructible_v<T>) : value_() {}
+  constexpr explicit rw_lock(T value) noexcept(std::is_nothrow_move_constructible_v<T>) : value_(std::move(value)) {}
 
   rw_lock(const rw_lock &) = delete;
   rw_lock &operator=(const rw_lock &) = delete;

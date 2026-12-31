@@ -103,7 +103,8 @@ public:
   pin_list_base &operator=(pin_list_base &&) = delete;
 
 protected:
-  pin_list_base() noexcept {
+  // constexpr: a global list needs no code to run at the start.
+  constexpr pin_list_base() noexcept {
     root_.next_.set(&root_);
     root_.prev_.set(&root_);
     root_.list_.set(this);
@@ -203,7 +204,7 @@ template <typename T, auto Hook> class pin_list : private detail::pin_list_base 
   static_assert(std::is_base_of_v<member_owner_t<Hook>, T>, "pin_list: Hook must be a member of T or of its base");
 
 public:
-  pin_list() noexcept = default;
+  constexpr pin_list() noexcept = default;
   ~pin_list() = default;
   pin_list(const pin_list &) = delete;
   pin_list &operator=(const pin_list &) = delete;

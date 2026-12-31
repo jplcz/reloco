@@ -176,7 +176,6 @@ public:
       }
     }
 
-
     /** @brief Mutable access to the protected value; equivalent to `*this`, spelled out for parity with `get()`. */
     [[nodiscard]] T &get_mut() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
@@ -185,7 +184,6 @@ public:
         return cell_->value_.get();
       }
     }
-
 
     /**
      * @brief Narrows this guard to a part of the protected value (Rust's
@@ -218,12 +216,15 @@ public:
     const guarded_mutex *cell_;
   };
 
-  guarded_mutex() noexcept(std::is_nothrow_default_constructible_v<T>) : value_() {}
-  explicit guarded_mutex(T value) noexcept(std::is_nothrow_move_constructible_v<T>) : value_(std::move(value)) {}
+  // constexpr, as far as T and MutexT are: a global one behind a spin_lock needs no code to run at the start.
+  constexpr guarded_mutex() noexcept(std::is_nothrow_default_constructible_v<T>) : value_() {}
+  constexpr explicit guarded_mutex(T value) noexcept(std::is_nothrow_move_constructible_v<T>)
+      : value_(std::move(value)) {}
 
   /** @brief Constructs `T` in place from `args...`, with a default-constructed mutex. */
   template <typename... Args, typename = std::enable_if_t<std::is_constructible_v<T, Args...>>>
-  explicit guarded_mutex(std::in_place_t, Args &&...args) noexcept(std::is_nothrow_constructible_v<T, Args...>)
+  constexpr explicit guarded_mutex(std::in_place_t,
+                                   Args &&...args) noexcept(std::is_nothrow_constructible_v<T, Args...>)
       : value_(std::in_place, std::forward<Args>(args)...) {}
 
   /**
@@ -231,9 +232,9 @@ public:
    * (like `std::pair`'s piecewise constructor). Use `reloco::forward_as_tuple(...)` to pass arguments by reference.
    */
   template <typename... VArgs, typename... MArgs>
-  guarded_mutex(std::piecewise_construct_t, tuple<VArgs...> value_args,
-                tuple<MArgs...> mutex_args) noexcept(std::is_nothrow_constructible_v<T, VArgs...> &&
-                                                     std::is_nothrow_constructible_v<MutexT, MArgs...>)
+  constexpr guarded_mutex(std::piecewise_construct_t, tuple<VArgs...> value_args,
+                          tuple<MArgs...> mutex_args) noexcept(std::is_nothrow_constructible_v<T, VArgs...> &&
+                                                               std::is_nothrow_constructible_v<MutexT, MArgs...>)
       : guarded_mutex(std::move(value_args), std::index_sequence_for<VArgs...>{}, std::move(mutex_args),
                       std::index_sequence_for<MArgs...>{}) {}
 
@@ -287,9 +288,9 @@ private:
   friend class condvar;
 
   template <typename... VArgs, std::size_t... VI, typename... MArgs, std::size_t... MI>
-  guarded_mutex(tuple<VArgs...> &&vt, std::index_sequence<VI...>, tuple<MArgs...> &&mt,
-                std::index_sequence<MI...>) noexcept(std::is_nothrow_constructible_v<T, VArgs...> &&
-                                                     std::is_nothrow_constructible_v<MutexT, MArgs...>)
+  constexpr guarded_mutex(tuple<VArgs...> &&vt, std::index_sequence<VI...>, tuple<MArgs...> &&mt,
+                          std::index_sequence<MI...>) noexcept(std::is_nothrow_constructible_v<T, VArgs...> &&
+                                                               std::is_nothrow_constructible_v<MutexT, MArgs...>)
       : value_(std::in_place, std::move(vt).template get<VI>()...), mutex_(std::move(mt).template get<MI>()...) {}
 
   // Changed through shared access only under the lock, which the guards hold (Rust's Mutex<T> holds an
