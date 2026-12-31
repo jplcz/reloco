@@ -530,6 +530,125 @@ QUIC_TEST(Http3, UnusualButRight) {
   EXPECT_TRUE(e.kind == event_kind::request && e.end && e.stream == slow);
 }
 
+TEST(HttpPriority, ReadsAndWrites) {
+  const auto is = [](string_view text, int urgency, bool incremental) {
+    const auto p = http::read_priority(text);
+    return p && p->urgency == urgency && p->incremental == incremental;
+  };
+  EXPECT_TRUE(is("", 3, false));
+  EXPECT_TRUE(is("u=0", 0, false));
+  EXPECT_TRUE(is("  u=5 ,\t i  ", 5, true));
+  EXPECT_TRUE(is("i=?0, u=7", 7, false));
+  EXPECT_TRUE(is("i=?1", 3, true));
+  EXPECT_TRUE(is("u=8, i=1", 3, false)); // these make no sense
+  EXPECT_TRUE(is("u=-1", 3, false));
+  EXPECT_TRUE(is("u=1.5", 3, false));
+  EXPECT_TRUE(is("u=2, u=1", 1, false));
+  EXPECT_TRUE(is("u", 3, false));
+  EXPECT_TRUE(is("a=\"x,\\\"u=1\", b=:YQ==:, c=(1 \"a\";q to/k);z, d=@12, *e.f=*x;y=1.5, u=4;v", 4, false));
+  for (const string_view bad : {"u=", "u=1,", "U=1", "u=1 i", "=1", "u=1;", "a=\"x", "a=(1", "a=(1\"b\")", "i=?2",
+                                "u=1,,i", "a=@1.5", "a=1.", "a=\"\\", "u=12345678901234567"}) {
+    std::string name;
+    add(name, bad);
+    EXPECT_FALSE(http::read_priority(bad)) << name;
+  }
+  EXPECT_EQ(http::priority_text({9, true}).view(), "u=7, i");
+  EXPECT_EQ(http::priority_text({0, false}).view(), "u=0");
+  EXPECT_TRUE(http::read_priority("i", {1, false})->urgency == 1);
+}
+
+/** @brief Asks for three things of 3000 bytes, and gives the order in which they came to their end. */
+template <typename Block>
+std::string order_of(http::priority a, http::priority b, http::priority c, bool change, bool by_server = false) {
+  world<Block> w;
+  (void)wait(w, true, 10);
+  reloco::array<http3::stream_id, 3> ids{};
+  const reloco::array<http::priority, 3> all{{a, b, c}};
+  for (std::size_t i = 0; i < 3; ++i) {
+    http3::request_head head;
+    if (!change) {
+      head.priority = all[i];
+    }
+    ids[i] = w.client.request(head, true).value_or(99);
+    EXPECT_TRUE(!change || by_server || w.client.prioritize(ids[i], all[i]));
+  }
+  for (int i = 0; i < 3; ++i) {
+    const auto e = w.server.next(w.net.time());
+    if (!e || e->kind != event_kind::request) {
+      w.step();
+      --i;
+      continue;
+    }
+    EXPECT_TRUE(change || e->priority.urgency == all[e->stream / 4].urgency);
+  }
+  for (int i = 0; i < 5; ++i) { // so that changes have come, and the window of the network is all there
+    w.step();
+    const auto e = w.server.next(w.net.time());
+    EXPECT_TRUE(e && e->kind == event_kind::none);
+  }
+  const reloco::array<std::byte, 3000> body{};
+  for (const http3::stream_id id : ids) {
+    EXPECT_TRUE(!by_server || w.server.prioritize(id, all[id / 4]));
+    EXPECT_TRUE(w.server.respond(id, 200, {}, false));
+    EXPECT_EQ(w.server.write(id, body.as_span(), true).value_or(0), body.size());
+  }
+  std::string order;
+  while (w.net.now < 5000 && order.size() < 3) {
+    // One datagram at a time.
+    const std::size_t n = w.server.quic().poll(w.net.room.as_span(), w.net.time());
+    if (n == 0) {
+      w.step();
+    } else {
+      EXPECT_TRUE(w.client.quic().handle(w.net.room.as_span().first(n), w.net.time()));
+    }
+    for (;;) {
+      const auto e = w.client.next(w.net.time());
+      EXPECT_TRUE(e);
+      if (!e || e->kind == event_kind::none) {
+        break;
+      }
+      if (e->end) {
+        order.push_back(static_cast<char>('a' + e->stream / 4));
+      }
+    }
+  }
+  return order;
+}
+
+QUIC_TEST(Http3, WhatIsUrgentComesFirst) {
+  EXPECT_EQ(order_of<Block>({}, {}, {}, false), "abc");
+  EXPECT_EQ(order_of<Block>({5, false}, {3, false}, {0, false}, false), "cba");
+  EXPECT_EQ(order_of<Block>({3, false}, {1, true}, {2, true}, true), "bca");
+  EXPECT_EQ(order_of<Block>({3, false}, {7, false}, {3, false}, true), "acb");
+  EXPECT_EQ(order_of<Block>({3, false}, {2, false}, {1, false}, true, true), "cba");
+}
+
+QUIC_TEST(Http3, PrioritiesThatComeEarly) {
+  against<Block> w(true);
+  const auto control = w.send(one_way, these(0, 4, 0), false);
+  // PRIORITY_UPDATE of the first request, twice, and of the second: "u=1", then "u=6", and nonsense.
+  w.send_on(control, these(0x80, 0x0F, 0x07, 0x00, 4, 0, 'u', '=', '1', 0x80, 0x0F, 0x07, 0x00, 4, 0, 'u', '=', '6'),
+            false);
+  w.send_on(control, these(0x80, 0x0F, 0x07, 0x00, 3, 4, 'u', '='), false);
+  EXPECT_EQ(w.event().kind, event_kind::none);
+  const auto id = w.send(both, these(1, 5, 0, 0, 0xD1, 0xD7, 0xC1), true);
+  for (int i = 0; i < 20; ++i) {
+    const auto e = w.session.next(w.net.time());
+    ASSERT_TRUE(e);
+    if (e->kind == event_kind::request) {
+      EXPECT_EQ(e->stream, id);
+      EXPECT_EQ(e->priority.urgency, 6);
+      break;
+    }
+    w.step();
+  }
+  EXPECT_EQ(w.session.open(), 1U);
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 0x80, 0x0F, 0x07, 0x00, 1, 2)), 0x108U); // no request
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 0x80, 0x0F, 0x07, 0x00, 0)), 0x106U);
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 0x80, 0x0F, 0x07, 0x01, 1, 0)), 0x108U); // a push
+  EXPECT_EQ(code_for<Block>(false, one_way, these(0, 4, 0, 0x80, 0x0F, 0x07, 0x00, 1, 0)), 0x105U);
+}
+
 QUIC_TEST(Http3, TakingBackAllTheTime) {
   against<Block> w(true);
   for (int i = 0; i < 1000; ++i) {

@@ -154,6 +154,7 @@ where, not a tutorial.
 | `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier`, `ecdsa_p384_signer`, `ecdsa_p384_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
 | `quic_packet.hpp` | `quic::packet_head`, `quic::packet_keys`, `quic::initial_secrets`, `quic::connection_id` | The packets of QUIC version 1 and their protection, by your crypto library |
 | `http3.hpp`, `qpack.hpp` | `http3::session`, `http3::storage`, `qpack::encode`, `qpack::decode` | HTTP/3 for servers and clients on a QUIC connection, without I/O or allocation |
+| `http_priority.hpp` | `http::priority`, `http::read_priority`, `http::priority_text` | How urgent a request is, as the header `priority` says it |
 | `quic.hpp`, `io/quic_openssl.hpp` | `quic::connection`, `quic::storage`, `quic::handshake_link`, `io::openssl_quic` | Connections of QUIC version 1 with streams, for clients and servers; without I/O or allocation |
 | `tpm2.hpp` | `tpm2::client`, `tpm2::policy`, `tpm2::session`, `tpm2::key_template` | A TPM 2.0: sealed secrets, keys, quotes, measurements, non-volatile memory; without I/O or allocation |
 | `rsa.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
@@ -5492,6 +5493,7 @@ for (auto e = c.next(); e.kind != quic::event_kind::none; e = c.next()) ...   //
 | `next` | What has happened: `ready`, `readable`, `writable`, `reset`, `stopped`, `closed` |
 | `open`, `write`, `read`, `consume` | Streams. `write` takes what fits, `read` shows what came, `consume` makes room for more |
 | `reset`, `stop` | Give up sending on a stream; do not want what comes on it |
+| `prioritize` | Which streams send first if not all can |
 | `close`, `finished` | The end, with a code of your protocol |
 | `quic::storage<Streams, Window, Packets>` | The memory: twice `Window` bytes for each stream, and records of what is on its way |
 
@@ -5536,7 +5538,10 @@ the end of the connection. `e->data` lies in the memory of the connection until 
   is thrown out with `security_violation`.
 - A browser asks by HTTP/3 only once it was told so: by the header `alt-svc: h3=":443"` of an answer by HTTP/2 or 1.1.
 
-Not there: server push and priorities.
+What is more urgent is sent first (RFC 9218): a client says so with `request_head::priority`, or later with
+`prioritize`; a server keeps to it, and may change it for itself. `http_priority.hpp` reads and writes that header alone.
+
+Not there: server push.
 
 ## `text_search.hpp` / `suffix_array.hpp`
 

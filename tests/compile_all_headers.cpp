@@ -436,6 +436,7 @@
 #include <reloco/io/http2.hpp>
 #include <reloco/http2.hpp>
 #include <reloco/http3.hpp>
+#include <reloco/http_priority.hpp>
 #include <reloco/qpack.hpp>
 #include <reloco/hpack.hpp>
 #include <reloco/raft.hpp>

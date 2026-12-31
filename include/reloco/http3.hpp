@@ -46,7 +46,10 @@
  *   What is wrong in what others send ends that request, or the connection.
  * - Who opens requests and takes them back all the time is thrown out: `security_violation`.
  *
- * Not here: server push, which nobody uses any more, and priorities, which are ignored.
+ * - What is more urgent is sent first (RFC 9218), if a client says so with `request_head::priority` or `prioritize`. Of
+ *   what is as urgent, and that is all if nobody says anything, one goes after the other in the order of the requests.
+ *
+ * Not here: server push, which nobody uses any more.
  */
 
 #include "array.hpp"
@@ -56,6 +59,7 @@
 #include "expected.hpp"
 #include "hpack.hpp"
 #include "http.hpp"
+#include "http_priority.hpp"
 #include "instant.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
@@ -131,6 +135,7 @@ struct RELOCO_POINTER event {
   string_view authority{};
   string_view scheme{};
   http::header_list headers{};
+  http::priority priority{}; ///< What a client said of its `request`.
   span<const std::byte> data{};
 };
 
@@ -140,6 +145,7 @@ struct RELOCO_POINTER request_head {
   string_view authority{};
   string_view scheme{"https"};
   span<const http::header> headers{};
+  optional<http::priority> priority{}; ///< Adds that header.
 };
 
 namespace detail {
@@ -164,8 +170,9 @@ struct stream {
   bool their_end{false};
   bool head_sent{false};
   bool our_end{false};
-  bool unwanted{false}; // the other side does not want what this one sends
-  bool no_body{false};  // a response to HEAD
+  bool unwanted{false};  // the other side does not want what this one sends
+  bool no_body{false};   // a response to HEAD
+  bool reordered{false}; // what is urgent was said again
 };
 
 } // namespace detail
@@ -246,7 +253,8 @@ public:
         (!head.authority.empty() && !http::detail::is_target(head.authority))) {
       return reloco::unexpected(error::invalid_argument);
     }
-    array<http::header, 4> first{};
+    const http::priority_text urgency(head.priority.value_or(http::priority()));
+    array<http::header, 5> first{};
     std::size_t n = 0;
     first[n++] = {":method", head.method};
     if (!connects) {
@@ -255,6 +263,9 @@ public:
     }
     if (!head.authority.empty()) {
       first[n++] = {":authority", head.authority};
+    }
+    if (head.priority) {
+      first[n++] = {"priority", urgency.view()};
     }
     const optional<std::size_t> slot = free_slot();
     if (!control_ || !slot || !quic_.may_open(quic::direction::both)) {
@@ -265,6 +276,7 @@ public:
                             encode(first.as_span().first(n), head.headers)); // before a stream is used up
     RELOCO_ASSIGN_OR_RETURN(const stream_id id, quic_.open(quic::direction::both));
     (void)quic_.write(id, what, end); // the stream is new, and has room for all that `encode` makes
+    order(id, head.priority.value_or(http::priority()));
     detail::stream &s = room_.streams[*slot];
     s = detail::stream();
     s.id = id;
@@ -349,6 +361,32 @@ public:
     }
   }
 
+  /** @brief Changes how urgent a request is. A client tells the server so: `busy` if there is no room for that now. A
+   * server may know better than the client, and changes only what it sends itself. */
+  [[nodiscard]] result<void> prioritize(stream_id id, http::priority p) noexcept {
+    const auto slot = find(id);
+    if (!slot || room_.streams[*slot].is != detail::role::request) {
+      return reloco::unexpected(error::not_found);
+    }
+    if (!server_) {
+      const http::priority_text text(p);
+      array<std::byte, 24> what{};
+      quic::writer w(what.as_span());
+      w.varint(static_cast<std::uint64_t>(frame::priority_of_request));
+      w.varint(saturating_sum(quic::varint_size(id), text.view().size()));
+      w.varint(id);
+      w.raw(text.view().as_bytes());
+      if (!control_ || quic_.room(*control_) < w.size()) {
+        return reloco::unexpected(error::busy);
+      }
+      const std::size_t size = w.size();
+      (void)quic_.write(*control_, what.as_span().first(size), false);
+    }
+    room_.streams[*slot].reordered = true;
+    order(id, p);
+    return {};
+  }
+
   /** @brief Leaves what comes on a stream where it is until `resume`; the other side stops once there is no room. */
   void pause(stream_id id) noexcept {
     if (const auto slot = find(id)) {
@@ -385,6 +423,8 @@ private:
     push_promise = 5,
     go_away = 7,
     max_push_id = 0xD,
+    priority_of_request = 0xF0700,
+    priority_of_push = 0xF0701,
   };
   static constexpr std::size_t frame_head = 16;
 
@@ -448,6 +488,11 @@ private:
 
   // ---- What this side sends ----
 
+  /** @brief The connection's own streams go before all requests. */
+  void order(stream_id id, http::priority p) noexcept {
+    quic_.prioritize(id, static_cast<std::uint8_t>((p.urgency < 7U ? p.urgency : 7U) + 1U), p.incremental);
+  }
+
   /** @brief A frame with these headers, in `rooms::out`. */
   [[nodiscard]] result<span<const std::byte>> encode(span<const http::header> first,
                                                      span<const http::header> rest) noexcept RELOCO_LIFETIMEBOUND {
@@ -484,6 +529,7 @@ private:
     if (!control_ && quic_.may_open(quic::direction::send_only)) {
       if (const auto id = quic_.open(quic::direction::send_only)) {
         control_ = *id;
+        quic_.prioritize(*id, 0, true);
         array<std::byte, 32> what{};
         quic::writer w(what.as_span());
         w.varint(0); // a control stream
@@ -891,6 +937,9 @@ private:
     if (!ok) {
       return wrong(slot, reason::message);
     }
+    if (!trailers && server_) {
+      e.priority = priority_of(slot, e.headers);
+    }
     s.told = true;
     s.trailers_came = trailers;
     if (ends) {
@@ -899,6 +948,52 @@ private:
       free_if_done(slot);
     }
     return e;
+  }
+
+  /** @brief What the client wants for a new request, which is then so. */
+  [[nodiscard]] http::priority priority_of(std::size_t slot, http::header_list headers) noexcept {
+    const stream_id id = room_.streams[slot].id;
+    http::priority p;
+    for (const http::header &h : headers.all()) {
+      if (h.name == "priority") {
+        p = http::read_priority(h.value, p).value_or(p);
+      }
+    }
+    for (early_priority &one : early_) { // what was said on its own is newer
+      if (one.used && one.id == id) {
+        one.used = false;
+        p = one.what;
+      }
+    }
+    order(id, p);
+    return p;
+  }
+  void take_priority(std::size_t control, std::size_t at_byte, std::size_t size) noexcept {
+    const span<const std::byte> in = quic_.read(room_.streams[control].id).data.subspan(at_byte).first(size);
+    const type_start of = read_type(in);
+    const auto p = http::read_priority(string_view::from_bytes(in.subspan(of.bytes)));
+    if (of.bytes == 0 || of.type % 4U != 0) {
+      fail(of.bytes == 0 ? reason::frame : reason::id);
+      return;
+    }
+    if (!p) {
+      return;
+    }
+    if (const auto slot = find(of.type); slot && room_.streams[*slot].told) {
+      if (room_.streams[*slot].is == detail::role::request && !room_.streams[*slot].reordered) {
+        order(of.type, *p);
+      }
+      return;
+    }
+    if (of.type / 4U < next_theirs_[0] && !find(of.type)) {
+      return; // it is over
+    }
+    std::size_t at = early_turn_;
+    for (std::size_t i = 0; i < early_.size(); ++i) {
+      at = early_[i].used && early_[i].id == of.type ? i : at;
+    }
+    early_[at] = {true, of.type, *p};
+    early_turn_ = (early_turn_ + 1U) % early_.size();
   }
 
   /** @brief Reads a stream that is about the connection. */
@@ -1017,12 +1112,18 @@ private:
     const bool number = h.type == static_cast<std::uint64_t>(frame::go_away) ||
                         h.type == static_cast<std::uint64_t>(frame::max_push_id) ||
                         h.type == static_cast<std::uint64_t>(frame::cancel_push);
+    const bool urgent = h.type == static_cast<std::uint64_t>(frame::priority_of_request);
+    const bool of_push = h.type == static_cast<std::uint64_t>(frame::priority_of_push);
     if (h.type == 0 || h.type == 1 || h.type == 2 || h.type == 5 || h.type == 6 || h.type == 8 || h.type == 9 ||
-        (h.type == static_cast<std::uint64_t>(frame::max_push_id) && !server_)) {
+        ((urgent || of_push || h.type == static_cast<std::uint64_t>(frame::max_push_id)) && !server_)) {
       fail(reason::frame_unexpected);
       return 0;
     }
-    if (!settings && !number) {
+    if (of_push) {
+      fail(reason::id); // there was none
+      return 0;
+    }
+    if (!settings && !number && !urgent) {
       room_.streams[slot].left = h.size;
       return h.bytes;
     }
@@ -1041,6 +1142,8 @@ private:
       if (what.wrong != reason::none) {
         fail(what.wrong);
       }
+    } else if (urgent) {
+      take_priority(slot, h.bytes, size);
     } else {
       const type_start v = read_type(quic_.read(room_.streams[slot].id).data.subspan(h.bytes).first(size));
       if (v.bytes == 0 || v.bytes != size) {
@@ -1094,6 +1197,13 @@ private:
     return all;
   }
 
+  /** @brief Of a request that has not come yet: they are on different streams. */
+  struct early_priority {
+    bool used{false};
+    stream_id id{0};
+    http::priority what{};
+  };
+
   Quic &quic_;
   http3::rooms room_;
   bool server_;
@@ -1116,6 +1226,8 @@ private:
   std::uint64_t pushes_{0};
   array<std::uint64_t, 2> next_theirs_{}; // so many streams it has opened: requests, and in one direction
   std::uint32_t offences_{0};
+  array<early_priority, 4> early_{};
+  std::size_t early_turn_{0};
   std::size_t turn_{0};
   stream_id shown_of_{0};
   std::size_t shown_{0};

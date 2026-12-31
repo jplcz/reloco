@@ -46,7 +46,7 @@
 - `tpm2.hpp`: seals secrets to the state of a machine, signs, quotes and measures with a TPM 2.0, without I/O or allocation.
 - `quic_packet.hpp`: reads, opens and seals the packets of QUIC version 1.
 - `quic.hpp`: connections of QUIC version 1 for clients and servers, without I/O or allocation; `io/quic_openssl.hpp` makes their handshake with OpenSSL.
-- `http3.hpp`, `qpack.hpp`: HTTP/3 for servers and clients, on `quic.hpp`.
+- `http3.hpp`, `qpack.hpp`: HTTP/3 for servers and clients, on `quic.hpp`, with priorities (`http_priority.hpp`).
 - `text_search.hpp`, `suffix_array.hpp`: search for one text or many at once, and an index for many searches.
 - `text_diff.hpp`: the changes between two texts, patches in the unified format, and edit distance.
 - `range_query.hpp`: sums, the least and the like of any part of a sequence (Fenwick tree, segment tree, sparse table).

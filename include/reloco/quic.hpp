@@ -204,6 +204,8 @@ struct RELOCO_POINTER stream {
   optional<std::uint64_t> stop_out{};
   optional<std::uint64_t> reset_in{};
   optional<std::uint64_t> final_size{};
+  std::uint8_t urgency{4};
+  bool shares{true}; // with others that are as urgent
   std::uint64_t stop_code{0};
   std::uint64_t send_limit{0};
   std::uint64_t told_limit{0};
@@ -576,6 +578,16 @@ public:
     const auto &acked = spaces_[2].largest_acked;
     return state_ == state::open && confirmed_ && own_phase_ == their_phase_ && acked && *acked >= phase_began_ &&
            change_keys();
+  }
+
+  /** @brief Which streams send first if not all can: those with the smallest @p urgency, 4 at first. Of these, each has
+   * its turn with those that share, as all do at first; the others go one after another, in the order of their numbers.
+   */
+  void prioritize(stream_id id, std::uint8_t urgency, bool shares) noexcept {
+    if (const auto s = find(id)) {
+      rooms_.streams[*s].urgency = urgency;
+      rooms_.streams[*s].shares = shares;
+    }
   }
 
   /** @brief Whether `open` would give a stream now. */
@@ -1803,13 +1815,45 @@ private:
     write_controls(w, made);
     const std::size_t n = rooms_.streams.size();
     for (std::size_t i = 0; i < n && made.chunk_count < 4 && w.room() > 40; ++i) {
-      const std::size_t slot = (turn_ + i) % n; // each has its turn
+      const std::size_t slot = (turn_ + i) % n;
       detail::stream &one = rooms_.streams[slot];
       if (one.used) {
-        write_stream(w, one, static_cast<std::uint8_t>(slot), made);
+        write_state(w, one, static_cast<std::uint8_t>(slot), made);
       }
     }
-    turn_ = (turn_ + 1U) % n;
+    while (made.chunk_count < 4 && w.room() > 40) {
+      const optional<std::size_t> slot = most_urgent();
+      if (!slot) {
+        break;
+      }
+      write_data(w, rooms_.streams[*slot], static_cast<std::uint8_t>(*slot), made);
+    }
+  }
+  /** @brief The stream that sends now, if one has something. */
+  [[nodiscard]] optional<std::size_t> most_urgent() noexcept {
+    const std::size_t n = rooms_.streams.size();
+    optional<std::size_t> best;
+    for (std::size_t i = 0; i < n; ++i) { // each has its turn
+      const std::size_t slot = (turn_ + i) % n;
+      const detail::stream &one = rooms_.streams[slot];
+      if (one.used && (!best || one.urgency < rooms_.streams[*best].urgency) && wants_data(one)) {
+        best = slot;
+      }
+    }
+    if (!best) {
+      return best;
+    }
+    turn_ = (*best + 1U) % n;
+    const std::uint8_t urgency = rooms_.streams[*best].urgency;
+    if (!rooms_.streams[*best].shares) { // it was the turn of one of those that go one after another
+      for (std::size_t i = 0; i < n; ++i) {
+        const detail::stream &one = rooms_.streams[i];
+        if (one.used && !one.shares && one.urgency == urgency && one.id < rooms_.streams[*best].id && wants_data(one)) {
+          best = i;
+        }
+      }
+    }
+    return best;
   }
   void write_controls(writer &w, detail::sent_packet &made) noexcept {
     if ((controls_ & detail::handshake_done) != 0) {
@@ -1841,7 +1885,7 @@ private:
       challenge_.reset();
     }
   }
-  void write_stream(writer &w, detail::stream &s, std::uint8_t slot, detail::sent_packet &made) noexcept {
+  void write_state(writer &w, detail::stream &s, std::uint8_t slot, detail::sent_packet &made) noexcept {
     if (s.window_due && made.chunk_count < 4) {
       s.window_due = false;
       s.told_limit = s.in.limit();
@@ -1865,17 +1909,17 @@ private:
       w.varint(s.out.sent());
       note(made, {detail::part::reset, slot, false, s.id, {}});
     }
-    if (wants_data(s) && made.chunk_count < 4 && w.room() > 40) {
-      const std::uint64_t before = s.out.sent();
-      const auto p = s.out.take(w.room() - 24U, limit_of(s));
-      data_sent_ += s.out.sent() - before;
-      w.u8(static_cast<std::uint8_t>(0x0EU | (p.end ? 1U : 0U)));
-      w.varint(s.id);
-      w.varint(p.offset);
-      w.varint(p.data.size());
-      w.raw(p.data);
-      note(made, {detail::part::stream, slot, p.end, s.id, {p.offset, p.offset + p.data.size()}});
-    }
+  }
+  void write_data(writer &w, detail::stream &s, std::uint8_t slot, detail::sent_packet &made) noexcept {
+    const std::uint64_t before = s.out.sent();
+    const auto p = s.out.take(w.room() - 24U, limit_of(s));
+    data_sent_ += s.out.sent() - before;
+    w.u8(static_cast<std::uint8_t>(0x0EU | (p.end ? 1U : 0U)));
+    w.varint(s.id);
+    w.varint(p.offset);
+    w.varint(p.data.size());
+    w.raw(p.data);
+    note(made, {detail::part::stream, slot, p.end, s.id, {p.offset, p.offset + p.data.size()}});
   }
 
   // ---- The end ----
