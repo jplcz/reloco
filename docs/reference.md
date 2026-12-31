@@ -241,6 +241,7 @@ where, not a tutorial.
 | `code_buffer.hpp` | `code_buffer`, `code_patch` | Machine code that grows, with labels: distances are filled in, however an instruction set writes them |
 | `int_ops.hpp` | `checked_add/sub/mul/div/rem/neg/abs`, `wrapping_add/sub/mul`, `saturating_add/sub/mul`, `saturating_sum`, `saturating_product`, `overflowing_add/sub/mul`, `overflowing_result<T>`, `checked_cast<To>` | Free-function Rust-style checked/wrapping/saturating/overflowing integer arithmetic and range-checked numeric casts |
 | `big_uint.hpp` | `big_uint<Bits>`, `multiply`, `montgomery<Bits>` | Unsigned integers of any size, exact and in place, with text and bytes; arithmetic modulo an odd number (not for secrets) |
+| `sized_int.hpp` | `sized_int<MaxBits>` | Integers of a width that is known only at run time, to compute with the constants of a program |
 | `convert.hpp` | `try_from<To>(from)`, `try_into<To>(from)`, `try_from_traits<To, From>`, `try_convertible<To, From>` | Rust `TryFrom`/`TryInto`: one fallible-conversion entry point returning `result<To>`; see [convert.md](convert.md) |
 | `conversions.hpp` | `try_from_traits` specializations, `is_borrowing` (in `convert.hpp`) | Built-in conversions between library types (slices, arrays, vectors, strings, numeric wrappers, `optional`, weak pointers); owning results only, see [convert.md](convert.md) |
 | `from.hpp` | `from<To>(x)`, `into<To>(x)`, `from_traits<To, From>`, `from_convertible<To, From>`, `default_value<T>()`, `default_traits<T>` | Rust `From`/`Into`/`Default`: infallible, lossless-only conversions and default values; owning targets only, see [convert.md](convert.md) |
@@ -4624,6 +4625,26 @@ A `code_patch` says which bytes hold a distance, from where it is counted, and h
 in a `split_field`, or by a function of your own, as for the two instructions of a far call. `try_bind` changes nothing
 if one of the references cannot reach, so the caller can put a jump in between and try again. The reference section of
 `executable_memory.hpp` tells how to run the result.
+
+## `sized_int<MaxBits>`
+
+`include/reloco/sized_int.hpp`
+
+Computing with the constants of a program that is being compiled needs its widths, not those of the compiler: 1, 7,
+32 or 100 bits, wrapping around where that program would.
+
+```cpp
+using number = reloco::sized_int<128>;
+const number a = number::from_signed(12, -5);
+const number b = number::from_unsigned(12, 4095);     // the same bits as -1
+a + b;                                                // -6, in 12 bits
+a.checked_add_unsigned(b);                            // integer_overflow
+a.divide_signed(b);                                   // result: 5
+a.sign_extended(100).to_signed();                     // result: -5
+```
+
+All widths up to `MaxBits` have the same type, take the same room and need no allocation. The operations for which the
+sign matters are there twice; the lowest number by -1 is `integer_overflow`, not undefined.
 
 ## `slot_map<T>` / `slot_key`
 

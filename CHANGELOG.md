@@ -34,6 +34,7 @@
 - `compact_graph.hpp`: a graph in two arrays, its reverse, and post-orders without recursion.
 - `split_field.hpp`: numbers whose bits are scattered over a word, as the immediates of instructions.
 - `code_buffer.hpp`: machine code with labels, for any instruction set.
+- `sized_int.hpp`: integers of a width that is known only at run time.
 
 ### Changed
 

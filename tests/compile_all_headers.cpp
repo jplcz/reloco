@@ -389,6 +389,7 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/sized_int.hpp>
 #include <reloco/code_buffer.hpp>
 #include <reloco/split_field.hpp>
 #include <reloco/compact_graph.hpp>
