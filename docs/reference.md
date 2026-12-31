@@ -42,6 +42,7 @@ where, not a tutorial.
 | `sparse_set.hpp` | `sparse_set<Index>`, `inline_sparse_set<Universe, Index>`, `sparse_set_erase_result` | Set of small unsigned integers with O(1) insert, erase and lookup, iterable as one gap-free array (heap-grown or fixed inline universe) |
 | `bit_set.hpp` | `bit_set`, `inline_bit_set<Bits>` | One bit for each number: ranges, searching, joining |
 | `string_interner.hpp` | `string_interner`, `string_interner::symbol` | Stores each distinct string once in an internal arena and hands out dense 32-bit symbols; views stay valid until `clear()` |
+| `interner.hpp` | `interner<T, Id>` | Stores each distinct value once and numbers them; equal values have the same number |
 | `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
 | `typed_index.hpp` | `typed_index<Tag>`, `index_vector<Id, T>`, `index_map<Id, T>` | Numbers of things that cannot be mixed up, the vector they index, and further tables about the same things |
 | `list_pool.hpp` | `list_pool<T>`, `pooled_list<T>` | Very many short lists of numbers in one piece of memory; a list is 32 bits |
@@ -4450,6 +4451,25 @@ pool.release(args);                                 // its memory is for other l
 The name of a list is copied like a number: after a change through one copy the others must not be used. They then read
 wrong numbers, but nothing outside of the pool. `edit` lends the elements to be changed, `try_insert`, `remove`,
 `swap_remove` and `truncate` do what they say, `try_copy` makes a list of its own, and `clear` ends all of them at once.
+
+## `interner<T, Id>`
+
+`include/reloco/interner.hpp`
+
+What `string_interner` does for text, for any value: types, constants, expressions. As the parts of a value are numbers
+too, comparing two numbers compares whole structures (hash-consing).
+
+```cpp
+struct expression { op what; expr_id left, right; };             // with == and a std::hash
+reloco::interner<expression, expr_id> all(alloc);
+auto sum = all.try_intern({op::add, x, y});                      // result<expr_id>
+auto same = all.try_intern({op::add, x, y});                     // the same number, and nothing new is stored
+all[*sum].left;
+```
+
+Numbers are given in order from 0 on. `find` looks without storing, `truncate` forgets the newest ones to go back to an
+earlier state. `std::hash` is the same in each run, so values that others choose need a hash with a key
+(`keyed_hash.hpp`), or they may all land in one place.
 
 ## `slot_map<T>` / `slot_key`
 

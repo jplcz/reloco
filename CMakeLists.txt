@@ -686,6 +686,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_uds.cpp
         tests/test_can.cpp
         tests/test_sntp.cpp
+        tests/test_interner.cpp
         tests/test_list_pool.cpp
         tests/test_typed_index.cpp
         tests/test_http2.cpp
