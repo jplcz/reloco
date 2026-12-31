@@ -349,7 +349,7 @@ public:
   template <typename Handler>
   void start_finish(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<reactor_type>)) noexcept {
     on_void_ = std::forward<Handler>(handler);
-    if (sending_ == sending::nothing || (sending_ == sending::sized && left_ != 0)) {
+    if (sending_ == sending::nothing || (sending_ == sending::sized && left_ != 0 && !mute_)) { // HEAD has no body
       fail_void(error::invalid_state);
       return;
     }

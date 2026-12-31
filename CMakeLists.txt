@@ -682,6 +682,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_uds.cpp
         tests/test_can.cpp
         tests/test_sntp.cpp
+        tests/test_http_range.cpp
         tests/test_webauthn.cpp
         tests/test_x509_revocation.cpp
         tests/test_pem.cpp
@@ -982,6 +983,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_http.cpp
         tests/test_io_http_client.cpp
         tests/test_io_http_server.cpp
+        tests/test_io_http_files.cpp
         tests/test_sse.cpp
         tests/test_smtp.cpp
         tests/test_io_blocking.cpp

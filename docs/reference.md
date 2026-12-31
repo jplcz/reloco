@@ -351,6 +351,7 @@ where, not a tutorial.
 | `io/file.hpp` | `io::file`, `async_open`, `async_read_at`, `async_write_at`, `async_sync_all`, `async_sync_data`, `async_file_size`, `async_set_file_size`, `async_read_file` | Files on a reactor: requests on `io_uring` and IOCP, a `blocking_pool` elsewhere |
 | `io/server.hpp` | `io::serve`, `server_options`, `server_signals`, `accept_loop` | Accepts connections up to a limit, pauses when descriptors run out, and lets open connections finish at the end |
 | `io/copy.hpp` | `io::async_copy`, `async_copy_both`, `async_send_file`, `splice_pipe` | Copies between streams, one or both ways, and sends files |
+| `io/http_files.hpp`, `http_range.hpp` | `io::http_files`, `http_file_sender`, `http_download`; `http::answer_for`, `parse_range`, `media_type_of` | Files over HTTP: a server for a directory, with `ETag`s and ranges, and downloads that go on where they stopped |
 | `io/interval.hpp` | `io::interval`, `tick`, `missed_ticks`, `interval_schedule` | Ticks at a steady rate, and what to do about missed ones (tokio's `interval`) |
 | `io/task_group.hpp` | `io::task_group`, `io::try_when_all` | C++20 structured concurrency: tasks that stop at the first error and all end before the group does |
 | `io/posix.hpp` | `io::posix_wakeup`, `io::posix_sync` | Async-signal-safe wakeup (eventfd or pipe) and the pthread locks the user-space platforms give `multi_threaded` |

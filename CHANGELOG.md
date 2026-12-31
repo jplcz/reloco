@@ -12,6 +12,8 @@
 - `x509_revocation.hpp` and `ocsp.hpp`: whether a certificate was revoked, by the list of its issuer (CRL) or by asking
   (OCSP).
 - `webauthn.hpp`: logins with passkeys and security keys (WebAuthn), the server's side.
+- `io/http_files.hpp` and `http_range.hpp`: files over HTTP. A server for a directory, with `ETag`s, conditional
+  requests and ranges, and downloads that go on where they were cut off.
 
 ### Changed
 

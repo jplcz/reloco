@@ -389,6 +389,8 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/http_range.hpp>
+#include <reloco/io/http_files.hpp>
 #include <reloco/webauthn.hpp>
 #include <reloco/x509_revocation.hpp>
 #include <reloco/ocsp.hpp>
