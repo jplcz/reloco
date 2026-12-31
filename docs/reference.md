@@ -131,6 +131,7 @@ where, not a tutorial.
 | `canopen.hpp` | `canopen::node<Objects, MaxObject>`, `object_table`, `value<T>`, `sdo_client` | CANopen: a device with its objects, PDOs and heartbeat, and a client that reads and writes those of others |
 | `posix/can_socket.hpp` | `posix::can_socket`, `can_filter` | A CAN bus on Linux (SocketCAN) |
 | `sntp.hpp` | `sntp::request`, `read_answer`, `clock` | The time from a server (SNTP), without I/O |
+| `snmp.hpp` | `snmp::agent`, `snmp::oid`, `snmp::value`, `key_from_password` | An SNMP agent (versions 1, 2c and 3) with notifications, without I/O or allocation, by your crypto library (reloco's own code is not for security) |
 | `ptp.hpp` | `ptp::port`, `ptp::servo`, `read_message`, `write_message` | Keeps the clocks of a network together, to below a microsecond with stamps from the hardware (PTP, IEEE 1588), without I/O and in integers |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
 | `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size` | Zstandard decompression, at once or in steps with a window of the caller |
@@ -4948,6 +4949,22 @@ the node of `j1939.hpp`. What the PDOs contain is fixed by the program. There ar
 `request(random)` makes the question, and `read_answer` gives the time, when that was, and by how much it may be off.
 `sntp::clock` goes on from there. Nobody signs the answer, so do not base security on it. On a reactor, use
 [`io/sntp.hpp`](io-reactor.md#the-time).
+
+## `snmp.hpp`
+
+`include/reloco/snmp.hpp`
+
+`snmp::agent` turns a datagram of a manager into the answer, with what a MIB of yours has: a class with `next(name)`,
+`get(name)` and, if something can be set, `set(name, value, commit)`. `write_trap` makes notifications.
+
+| Version | Who may ask | |
+|---|---|---|
+| 1, 2c | whoever sends the community | in clear text; off until `read_community` is set |
+| 3 | `options::users` | signed with HMAC-SHA-256, encrypted with AES-128 if `options::cipher` does that |
+
+`net-snmp` asks it so: `snmpwalk -v3 -u name -l authPriv -a SHA-256 -A password -x AES -X other device 1.3.6.1`. Keys come
+from passwords with `key_from_password`; count `boots` up at every start. Signing is by the crypto library that
+`digest.hpp` uses: reloco's own code is not for security.
 
 ## `ptp.hpp`
 

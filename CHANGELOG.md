@@ -17,6 +17,7 @@
 - `resampler::adjust` follows a source whose clock runs a little too fast or too slowly.
 - `io/dns_tls.hpp`: asks DNS servers over TLS (RFC 7858), for `resolve`, `connect_host` and `tcp_dialer`.
 - `ptp.hpp`: keeps the clocks of a network together (PTP, IEEE 1588), as leader or follower.
+- `snmp.hpp`: lets a management system watch and set a device: an SNMP agent, versions 1 to 3, with notifications.
 
 ### Changed
 
