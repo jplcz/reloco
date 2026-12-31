@@ -165,17 +165,12 @@ private:
   [[nodiscard]] RELOCO_NOINLINE bool read_extensions() noexcept {
     bool named = false;
     for (der::reader left = extensions_; !left.at_end();) {
-      auto one = left.enter(der::tag::sequence);
-      const auto oid = one ? one->oid() : result<span<const std::byte>>(reloco::unexpected(one.error()));
-      if (!oid || (one->next_is(der::tag::boolean) && !one->boolean())) {
+      const auto e = x509_extension::read(left);
+      if (!e) {
         return false;
       }
-      const auto value = one->octets();
-      if (!value || !one->at_end()) {
-        return false;
-      }
-      if (der::is_oid(*oid, array<std::uint8_t, 3>{0x55, 0x1D, 0x11})) {
-        der::reader in(*value);
+      if (der::is_oid(e->oid, array<std::uint8_t, 3>{0x55, 0x1D, 0x11})) {
+        der::reader in(e->value);
         const auto names = in.enter(der::tag::sequence);
         if (named || !names || !in.at_end()) {
           return false;

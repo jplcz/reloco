@@ -389,6 +389,8 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/x509_revocation.hpp>
+#include <reloco/ocsp.hpp>
 #include <reloco/x509_request.hpp>
 #include <reloco/pem.hpp>
 #include <reloco/property.hpp>

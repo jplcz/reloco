@@ -71,7 +71,14 @@ enum class x509_usage : std::uint8_t {
   sign_revocations = 6,
 };
 /** @brief What a certificate is for. */
-enum class x509_purpose : std::uint8_t { server = 1, client = 2, code_signing = 3, email = 4, time_stamping = 8 };
+enum class x509_purpose : std::uint8_t {
+  server = 1,
+  client = 2,
+  code_signing = 3,
+  email = 4,
+  time_stamping = 8,
+  ocsp_signing = 9
+};
 
 /** @brief A public key: the SubjectPublicKeyInfo of a certificate, or of a file ("BEGIN PUBLIC KEY"). */
 class RELOCO_POINTER x509_public_key {
@@ -147,6 +154,9 @@ struct RELOCO_POINTER x509_extension {
   span<const std::byte> oid{};
   bool critical{false};
   span<const std::byte> value{}; ///< Itself DER.
+
+  /** @brief The next one of a list of extensions. */
+  [[nodiscard]] static RELOCO_API result<x509_extension> read(der::reader &list) noexcept;
 };
 
 /** @brief A certificate; see the file comment. */
@@ -219,7 +229,6 @@ private:
   [[nodiscard]] RELOCO_API result<void> read_extensions() noexcept;
   [[nodiscard]] RELOCO_API result<bool> read_known(unsigned number,
                                                    span<const std::byte> in RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept;
-  [[nodiscard]] static RELOCO_API result<x509_extension> next_extension(der::reader &all) noexcept;
 
   span<const std::byte> whole_ RELOCO_LT(input){};
   span<const std::byte> signed_part_ RELOCO_LT(input){};

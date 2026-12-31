@@ -66,6 +66,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_password` | `password.hpp` | A stored password from anywhere is refused, or takes no more work than the limits allow |
 | `fuzz_delta` | `delta.hpp` | A patch never writes more than the size that it names; the patch between two versions gives the second one, in any pieces, also from the middle on |
 | `fuzz_sntp` | `sntp.hpp` | Only documented errors; the time is off by at most half of the way there and back; the clock goes on from it exactly |
+| `fuzz_pki` | `pem.hpp`, `x509_request.hpp`, `x509_revocation.hpp`, `ocsp.hpp` | What a message gives lies in its bytes, and its lists end; PEM that was read is written and read as the same |
 | `fuzz_ssh` | `ssh.hpp` | Whatever a client sends, before the keys and after them, ends in events or an error that stays; nobody is in without being allowed |
 | `fuzz_lms` | `lms.hpp` | Any key and signature end in an answer, the same for a message in pieces |
 | `fuzz_cms` | `cms.hpp`, `der::writer` | What a message gives lies in its bytes; a value read as DER is written as the same bytes |

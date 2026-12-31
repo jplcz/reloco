@@ -9,6 +9,8 @@
 - `property.hpp`: tests what should hold for all inputs with random ones, and makes a failing input small.
 - `x509_request.hpp`: asks for certificates for a key of one's own (PKCS #10), and checks such requests.
 - `pem.hpp`: reads and writes PEM.
+- `x509_revocation.hpp` and `ocsp.hpp`: whether a certificate was revoked, by the list of its issuer (CRL) or by asking
+  (OCSP).
 
 ### Changed
 

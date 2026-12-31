@@ -418,8 +418,8 @@ RELOCO_API result<void> x509_certificate::read_rest() noexcept {
   return read_extensions();
 }
 
-RELOCO_API result<x509_extension> x509_certificate::next_extension(der::reader &all) noexcept {
-  auto parts = all.enter(der::tag::sequence);
+RELOCO_API result<x509_extension> x509_extension::read(der::reader &list) noexcept {
+  auto parts = list.enter(der::tag::sequence);
   if (!parts) {
     return reloco::unexpected(parts.error());
   }
@@ -444,7 +444,7 @@ RELOCO_API result<x509_extension> x509_certificate::next_extension(der::reader &
 RELOCO_API result<void> x509_certificate::read_extensions() noexcept {
   std::uint64_t seen = 0;
   for (der::reader left = extensions_; !left.at_end();) {
-    const auto e = next_extension(left);
+    const auto e = x509_extension::read(left);
     if (!e) {
       return reloco::unexpected(e.error());
     }
@@ -570,7 +570,7 @@ RELOCO_API bool x509_certificate::matches_host(string_view host) const noexcept 
 
 RELOCO_API optional<x509_extension> x509_certificate::extension(span<const std::byte> oid) const noexcept {
   der::reader left = extensions_;
-  while (const auto e = next_extension(left)) {
+  while (const auto e = x509_extension::read(left)) {
     if (e->oid.equals(oid)) {
       return *e;
     }

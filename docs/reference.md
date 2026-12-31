@@ -141,6 +141,7 @@ where, not a tutorial.
 | `x509.hpp`, `x509_verify.hpp` | `x509_certificate`, `x509_public_key`, `x509_check_issued` | Certificates: what they say, whom they are for, and who issued them |
 | `pem.hpp` | `pem_reader`, `pem_block`, `pem_write`, `pem_size` | Certificates, requests and keys as PEM text |
 | `x509_request.hpp` | `x509_make_request`, `x509_request`, `x509_check_request` | Requests for certificates (PKCS #10): makes, reads and checks them |
+| `x509_revocation.hpp`, `ocsp.hpp` | `x509_revocation_list`, `x509_check_revoked`, `ocsp_make_request`, `ocsp_response`, `ocsp_check` | Whether a certificate was revoked, by a list (CRL) or by asking (OCSP) |
 | `key_exchange.hpp` | `x25519` | A shared secret with whoever has the other key; the built-in one is not meant for security |
 | `lms.hpp` | `lms_verifier`, `lms_verify` | Checks LMS and HSS signatures, by hashes only: for secure boot |
 | `ml_dsa.hpp` | `ml_dsa_65_signer`, `ml_dsa_65_verifier` | Signatures that quantum computers do not forge, by a crypto library |
