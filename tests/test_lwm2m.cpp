@@ -247,7 +247,8 @@ TEST(Lwm2mContent, TlvOfOneResource) {
   auto write = [&room](const path &base, const path &at, const value &v) -> bytes {
     lwm2m::content_writer w(room.as_span(), content_format::lwm2m_tlv, base);
     w.add(at, v);
-    return room.as_span().first(w.finish().value_or(0));
+    const std::size_t n = w.finish().value_or(0);
+    return room.as_span().first(n);
   };
   EXPECT_TRUE(same(write(path(3, 0, 9), path(3, 0, 9), value::integer(-1)), bytes(raw(0xC1, 9, 0xFF).as_span())));
   EXPECT_TRUE(
@@ -300,7 +301,8 @@ TEST(Lwm2mContent, SenmlJson) {
 
   lwm2m::content_writer one(room.as_span(), content_format::senml_json, path(3, 0, 9));
   one.add(path(3, 0, 9), value::integer(95));
-  EXPECT_EQ(string_view(room.as_span().first(got(one.finish())).as_chars()), R"([{"bn":"/3/0/9","v":95}])");
+  const std::size_t size = got(one.finish());
+  EXPECT_EQ(string_view(room.as_span().first(size).as_chars()), R"([{"bn":"/3/0/9","v":95}])");
 
   auto read = [](string_view text) { return collect(content_format::senml_json, path(3, 0), text.as_bytes()); };
   const collector names = read(R"([{"n":"/3/0/0"},{"bn":"/1/","n":"0/1"},{"n":"0/2","u":"Cel","t":5}])"); // a query
@@ -548,6 +550,17 @@ protected:
     EXPECT_TRUE(whole);
     asked_size = whole->size();
     return again();
+  }
+  /** @brief Writes a part of @p image to the firmware, 256 bytes of it. */
+  coap::code put_block(bytes image, std::uint32_t number) {
+    coap::block_option b;
+    b.number = number;
+    b.exponent = 4; // 256
+    const std::size_t from = static_cast<std::size_t>(b.offset());
+    b.more = number < 3;
+    ask(coap::code::put, "5/0/0").content(content_format::octet_stream);
+    writer.block1(b);
+    return asked(image.subspan(from, b.more ? 256 : image.size() - from)).code();
   }
   /** @brief Sends the last request again. */
   coap::message again() {
@@ -840,23 +853,13 @@ TEST_F(Lwm2mClient, CreatesAndRemoves) {
 TEST_F(Lwm2mClient, FirmwareInBlocks) {
   enter();
   reloco::array<std::byte, 1000> image{};
-  auto block = [&](std::uint32_t number) {
-    coap::block_option b;
-    b.number = number;
-    b.exponent = 4; // 256
-    const std::size_t from = static_cast<std::size_t>(b.offset());
-    b.more = number < 3;
-    ask(coap::code::put, "5/0/0").content(content_format::octet_stream);
-    writer.block1(b);
-    return asked(bytes(image.as_span().subspan(from, b.more ? 256 : image.size() - from))).code();
-  };
-  EXPECT_EQ(block(1), coap::code::request_entity_incomplete);
-  EXPECT_EQ(block(0), coap::code::continue_);
-  EXPECT_EQ(block(1), coap::code::continue_);
+  EXPECT_EQ(put_block(image.as_span(), 1), coap::code::request_entity_incomplete);
+  EXPECT_EQ(put_block(image.as_span(), 0), coap::code::continue_);
+  EXPECT_EQ(put_block(image.as_span(), 1), coap::code::continue_);
   EXPECT_EQ(again().code(), coap::code::continue_); // its answer was lost
-  EXPECT_EQ(block(3), coap::code::request_entity_incomplete);
-  EXPECT_EQ(block(2), coap::code::continue_);
-  EXPECT_EQ(block(3), coap::code::changed);
+  EXPECT_EQ(put_block(image.as_span(), 3), coap::code::request_entity_incomplete);
+  EXPECT_EQ(put_block(image.as_span(), 2), coap::code::continue_);
+  EXPECT_EQ(put_block(image.as_span(), 3), coap::code::changed);
   EXPECT_TRUE(device.complete);
   EXPECT_EQ(device.firmware, 1000U);
 }
@@ -967,25 +970,26 @@ TEST(Lwm2mBootstrap, WritesTheServer) {
   w.begin(coap::type::acknowledgement, coap::code::changed, m->id(), m->token());
   EXPECT_EQ(client.handle(got(w.finish()), out.as_span(), device, now), 0U);
   std::uint16_t id = 0;
-  auto send = [&](coap::code code, string_view to, bytes payload) {
+  auto send = [&w, &out, &id, now](auto &to_client, pump &of, coap::code code, string_view to, bytes payload) {
     w.begin(coap::type::confirmable, code, ++id, coap::token::of(1));
     w.uri_path(to);
     if (!payload.empty()) {
       w.content(content_format::lwm2m_tlv);
     }
-    const std::size_t size = client.handle(got(w.finish(payload)), out.as_span(), device, now);
+    const std::size_t size = to_client.handle(got(w.finish(payload)), out.as_span(), of, now);
     return got(coap::message::parse(out.as_span().first(size))).code();
   };
-  EXPECT_EQ(send(coap::code::remove, "", {}), coap::code::deleted);
+  EXPECT_EQ(send(client, device, coap::code::remove, "", {}), coap::code::deleted);
   EXPECT_FALSE(device.has_server);
-  EXPECT_EQ(send(coap::code::put, "0/0", raw(0xC1, 0, 'x').as_span()), coap::code::changed);
-  EXPECT_EQ(send(coap::code::put, "1/0", raw(0xC1, 1, 90).as_span()), coap::code::changed); // made for that
+  EXPECT_EQ(send(client, device, coap::code::put, "0/0", raw(0xC1, 0, 'x').as_span()), coap::code::changed);
+  EXPECT_EQ(send(client, device, coap::code::put, "1/0", raw(0xC1, 1, 90).as_span()),
+            coap::code::changed); // made for that
   EXPECT_TRUE(device.has_server);
   EXPECT_EQ(device.lifetime, 90);
   EXPECT_EQ(client.state(), lwm2m::state::bootstrapping);
-  EXPECT_EQ(send(coap::code::post, "bs", {}), coap::code::changed);
+  EXPECT_EQ(send(client, device, coap::code::post, "bs", {}), coap::code::changed);
   EXPECT_EQ(client.state(), lwm2m::state::bootstrapped);
-  EXPECT_EQ(send(coap::code::put, "0/0", raw(0xC1, 0, 'y').as_span()), coap::code::unauthorized);
+  EXPECT_EQ(send(client, device, coap::code::put, "0/0", raw(0xC1, 0, 'y').as_span()), coap::code::unauthorized);
   EXPECT_FALSE(client.wake_at());
 }
 
