@@ -131,6 +131,7 @@ where, not a tutorial.
 | `canopen.hpp` | `canopen::node<Objects, MaxObject>`, `object_table`, `value<T>`, `sdo_client` | CANopen: a device with its objects, PDOs and heartbeat, and a client that reads and writes those of others |
 | `posix/can_socket.hpp` | `posix::can_socket`, `can_filter` | A CAN bus on Linux (SocketCAN) |
 | `sntp.hpp` | `sntp::request`, `read_answer`, `clock` | The time from a server (SNTP), without I/O |
+| `ptp.hpp` | `ptp::port`, `ptp::servo`, `read_message`, `write_message` | Keeps the clocks of a network together, to below a microsecond with stamps from the hardware (PTP, IEEE 1588), without I/O and in integers |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
 | `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size` | Zstandard decompression, at once or in steps with a window of the caller |
 | `zstd_compress.hpp` | `zstd_compress`, `basic_zstd_workspace<WindowBits>`, `zstd_bound`, `zstd_level` | Zstandard compression, in memory of the caller: from 19 KiB on |
@@ -4947,6 +4948,18 @@ the node of `j1939.hpp`. What the PDOs contain is fixed by the program. There ar
 `request(random)` makes the question, and `read_answer` gives the time, when that was, and by how much it may be off.
 `sntp::clock` goes on from there. Nobody signs the answer, so do not base security on it. On a reactor, use
 [`io/sntp.hpp`](io-reactor.md#the-time).
+
+## `ptp.hpp`
+
+`include/reloco/ptp.hpp`
+
+A `ptp::port` takes the datagrams of ports 319 and 320 and the times at which the hardware saw them, and says what to
+send. If a better clock is in the network, it measures how far its own is from that one; a `ptp::servo` makes a step
+and a change of speed of it. Otherwise it leads. With stamps from the network hardware clocks agree to some 10 ns, with
+those that a program takes itself to some 10 us. Set `proportional` and `integral` lower for the latter.
+
+Nobody signs the messages, so anybody in the network can lead. Boundary and transparent clocks are not included, nor the
+delay between neighbours that 802.1AS measures.
 
 ## `protobuf.hpp`
 

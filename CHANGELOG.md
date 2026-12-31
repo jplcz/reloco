@@ -16,6 +16,7 @@
   requests and ranges, and downloads that go on where they were cut off.
 - `resampler::adjust` follows a source whose clock runs a little too fast or too slowly.
 - `io/dns_tls.hpp`: asks DNS servers over TLS (RFC 7858), for `resolve`, `connect_host` and `tcp_dialer`.
+- `ptp.hpp`: keeps the clocks of a network together (PTP, IEEE 1588), as leader or follower.
 
 ### Changed
 
