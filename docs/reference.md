@@ -55,6 +55,7 @@ where, not a tutorial.
 | `flash_store.hpp` | `flash_store<Flash>`, `flash_geometry` | Named settings in flash memory that survive a loss of power at any moment, with wear levelling |
 | `id_allocator.hpp` | `inline_id_allocator<Count>`, `id_allocator`, `id_lease` | Small unique integers from a bitmap, lowest first or in turn, lock-free and without allocation (Linux's IDA) |
 | `bloom_filter.hpp` | `bloom_filter<T, H>` | Probabilistic set: exact "not present", ~1% false positives at 10 bits per value; integer-only sizing |
+| `s3_fifo_cache.hpp` | `s3_fifo_cache` | A cache that keeps what is used often, even while a lot is used only once |
 | `optional.hpp` | `optional<T>`, `nullopt_t`, `nullopt` | Zero-allocation, conditionally-present value wrapper with tri-tier access |
 | `optional_ref.hpp` | `optional<T &>`, `optional_ref<T>` | A reference or nothing (Rust's `Option<&T>`): made only from a reference, safe to read, trivially copyable; `optional_ref<T>` is another name for `optional<T &>` |
 | `tuple.hpp` | `tuple<Ts...>`, `make_tuple`, `tie`, `forward_as_tuple` | `std::tuple` with Rust-style `map`/`zip`/`append`/`concat`, runtime `visit_at` and hardened rvalue access (see [tuple.md](tuple.md)) |
@@ -5648,6 +5649,21 @@ reloco::top_n<score> best(room);                               // as many as the
 for (const score &s : scores) best.add(s);
 best.sorted();                                                 // the largest first
 ```
+
+## `s3_fifo_cache.hpp`
+
+`include/reloco/s3_fifo_cache.hpp`
+
+A cache of a fixed size that keeps what is used again and again, even while a lot goes by that is used once (S3-FIFO).
+Used as `lru_cache`, which one long scan empties.
+
+```cpp
+RELOCO_ASSIGN_OR_RETURN(auto blocks, reloco::s3_fifo_cache<block_number, block>::try_create(1000, alloc));
+if (auto hit = blocks.try_get(17)) return hit->data;
+RELOCO_RETURN_IF_ERROR(blocks.try_put(17, read(17)));      // may throw another one out
+```
+
+All memory is taken by `try_create`. A hit only counts, and moves nothing.
 
 ## `snmp.hpp`
 
