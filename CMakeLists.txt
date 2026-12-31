@@ -687,6 +687,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_can.cpp
         tests/test_sntp.cpp
         tests/test_address_map.cpp
+        tests/test_quic.cpp
+        tests/test_quic_buffers.cpp
         tests/test_quic_packet.cpp
         tests/test_tpm2.cpp
         tests/test_lwm2m.cpp
@@ -835,6 +837,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     function(jplcz_reloco_add_digest_tests macro name includes libraries)
         string(TOLOWER "jplcz_reloco_digest_${macro}_tests" target)
         add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_xts.cpp tests/test_quic_packet.cpp tests/test_signature.cpp
+            tests/test_quic.cpp
             tests/test_websocket.cpp tests/test_cose.cpp tests/test_hpke.cpp
             tests/test_suit.cpp tests/test_merkle_tree.cpp tests/test_rsa.cpp tests/test_password.cpp tests/test_x509.cpp
             tests/test_cms.cpp tests/test_x509_request.cpp tests/test_x509_revocation.cpp tests/test_webauthn.cpp tests/test_snmp.cpp
@@ -952,6 +955,15 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
             jplcz_reloco_enable_warnings(${target})
             gtest_discover_tests(${target} TEST_PREFIX "Cxx${variant}.")
         endforeach()
+    endif()
+
+    # quic.hpp against the QUIC of OpenSSL.
+    if(UNIX AND TARGET OpenSSL::SSL AND OPENSSL_VERSION VERSION_GREATER_EQUAL 3.5)
+        add_executable(jplcz_reloco_quic_openssl_tests tests/test_quic_openssl.cpp)
+        target_link_libraries(jplcz_reloco_quic_openssl_tests PRIVATE jplcz_reloco GTest::gtest_main OpenSSL::SSL)
+        target_compile_definitions(jplcz_reloco_quic_openssl_tests PRIVATE RELOCO_CRYPTO_OPENSSL=1)
+        jplcz_reloco_enable_warnings(jplcz_reloco_quic_openssl_tests)
+        gtest_discover_tests(jplcz_reloco_quic_openssl_tests)
     endif()
 
     # What is there only with RELOCO_ENABLE_FLOAT: the macro must be the same in every translation unit, so it gets its

@@ -299,6 +299,10 @@ public:
   explicit basic_packet_keys(const sha256_digest &secret) noexcept
       : basic_packet_keys(expanded<16>(secret, "quic key"), expanded<12>(secret, "quic iv"),
                           expanded<16>(secret, "quic hp")) {}
+  /** @brief After a change of keys: from the next secret, but the heads are masked as with the first, @p head. */
+  basic_packet_keys(const sha256_digest &secret, const sha256_digest &head) noexcept
+      : basic_packet_keys(expanded<16>(secret, "quic key"), expanded<12>(secret, "quic iv"),
+                          expanded<16>(head, "quic hp")) {}
   basic_packet_keys(const basic_packet_keys &) = delete;
   basic_packet_keys &operator=(const basic_packet_keys &) = delete;
   ~basic_packet_keys() { secure_wipe(iv_); }

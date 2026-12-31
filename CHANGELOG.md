@@ -45,6 +45,7 @@
 - `lwm2m.hpp`: lets a server manage a device: an LwM2M 1.1 client over CoAP, without I/O or allocation.
 - `tpm2.hpp`: seals secrets to the state of a machine, signs, quotes and measures with a TPM 2.0, without I/O or allocation.
 - `quic_packet.hpp`: reads, opens and seals the packets of QUIC version 1.
+- `quic.hpp`: connections of QUIC version 1 for clients and servers, without I/O or allocation; `io/quic_openssl.hpp` makes their handshake with OpenSSL.
 
 ### Changed
 

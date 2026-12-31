@@ -390,6 +390,7 @@
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/address_map.hpp>
+#include <reloco/quic.hpp>
 #include <reloco/quic_packet.hpp>
 #include <reloco/tpm2.hpp>
 #include <reloco/lwm2m.hpp>

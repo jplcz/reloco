@@ -150,6 +150,7 @@ where, not a tutorial.
 | `heatshrink.hpp` | `heatshrink_decoder`, `heatshrink_compress`, `heatshrink_format` | Compression for the smallest devices: unpacking needs a window from 16 bytes on, in the format of the heatshrink library |
 | `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier`, `ecdsa_p384_signer`, `ecdsa_p384_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
 | `quic_packet.hpp` | `quic::packet_head`, `quic::packet_keys`, `quic::initial_secrets`, `quic::connection_id` | The packets of QUIC version 1 and their protection, by your crypto library |
+| `quic.hpp`, `io/quic_openssl.hpp` | `quic::connection`, `quic::storage`, `quic::handshake_link`, `io::openssl_quic` | Connections of QUIC version 1 with streams, for clients and servers; without I/O or allocation |
 | `tpm2.hpp` | `tpm2::client`, `tpm2::policy`, `tpm2::session`, `tpm2::key_template` | A TPM 2.0: sealed secrets, keys, quotes, measurements, non-volatile memory; without I/O or allocation |
 | `rsa.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
 | `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256`, and the same for P-384 | ASN.1 DER, read value by value |
@@ -5444,6 +5445,42 @@ auto p = theirs.open(datagram.first(head->size), head->number_at, expected);    
 `packet_keys::seal` is the other way, `next_secret` is for a change of keys, `retry_tag` for retry packets, and `writer`
 and `reader` have the variable-length numbers. Only AES-128-GCM with SHA-256, which every implementation has, by the
 crypto library of a `RELOCO_CRYPTO_*` macro (`digest.hpp`): without one, `packet_keys` does not compile.
+
+## `quic.hpp`
+
+`include/reloco/quic.hpp`, `include/reloco/io/quic_openssl.hpp`
+
+A connection of QUIC version 1 (RFC 9000 to 9002), as client or server: streams that do not wait for one another, over
+datagrams. It does no I/O and allocates nothing: give it the datagrams that come and the time, and send what it makes.
+
+```cpp
+auto context = io::openssl_tls::client();                  // the certificates it trusts, as for TLS
+auto ok = context->set_protocols(names);                   // QUIC needs a protocol name (ALPN)
+auto session = context->client_session("example.org");
+quic::storage<8> memory;                                   // for 8 streams at once
+quic::connection c(quic::side::client, io::openssl_quic(std::move(*session)), memory.rooms(), {}, seed);
+ok = c.start(now());
+while (std::size_t n = c.poll(out, now())) send(out.first(n));   // until 0; again at c.wake_at() or after handle
+ok = c.handle(datagram, now());
+for (auto e = c.next(); e.kind != quic::event_kind::none; e = c.next()) ...   // ready, readable, writable, closed ...
+```
+
+| | |
+|---|---|
+| `start`, `handle`, `poll`, `wake_at` | The network: datagrams in and out, and when to call `poll` if nothing comes |
+| `next` | What has happened: `ready`, `readable`, `writable`, `reset`, `stopped`, `closed` |
+| `open`, `write`, `read`, `consume` | Streams. `write` takes what fits, `read` shows what came, `consume` makes room for more |
+| `reset`, `stop` | Give up sending on a stream; do not want what comes on it |
+| `close`, `finished` | The end, with a code of your protocol |
+| `quic::storage<Streams, Window, Packets>` | The memory: twice `Window` bytes for each stream, and records of what is on its way |
+
+The handshake is made by a TLS library behind a small interface. `io::openssl_quic` is the one of OpenSSL 3.5 or later;
+your own has `begin` and `advance`, and works on a `quic::handshake_link`. Packets are sealed by the crypto library of a
+`RELOCO_CRYPTO_*` macro (`digest.hpp`), with AES-128-GCM only.
+
+A server makes a connection for a first datagram whose `packet_head` is `initial`, and gives it the later ones whose `to`
+is the connection's `id()`. Lost packets come again, the speed follows what the network carries (RFC 9002), and keys
+change by themselves. Not there: 0-RTT, asking a client for a retry, and moving to another address on purpose.
 
 ## `snmp.hpp`
 
