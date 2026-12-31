@@ -337,8 +337,58 @@ private:
     return id;
   }
 
+  // The conditional that decides which place @p e names (`(c ? a : b).f`, `*(c ? p : q)`), if its branch is not taken
+  // yet.
+  const ConditionalOperator *choiceIn(const Expr *e) const {
+    while (e) {
+      e = e->IgnoreParens();
+      if (const auto *co = llvm::dyn_cast<ConditionalOperator>(e)) {
+        const auto it = choices_.find(co);
+        if (it == choices_.end())
+          return co;
+        e = it->second;
+      } else if (const auto *ce = llvm::dyn_cast<CastExpr>(e))
+        e = ce->getSubExpr();
+      else if (const auto *me = llvm::dyn_cast<MemberExpr>(e))
+        e = me->getBase();
+      else if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e))
+        e = as->getBase();
+      else if (const auto *u = llvm::dyn_cast<UnaryOperator>(e);
+               u && (u->getOpcode() == UO_Deref || u->getOpcode() == UO_AddrOf))
+        e = u->getSubExpr();
+      else
+        break;
+    }
+    return nullptr;
+  }
+  // Runs @p what for each place that @p e may name: what is stored may be in any of them, and none of them is known to
+  // have lost what it had (Rust: `*(if c { &mut a } else { &mut b }) = x` stores through one borrow of either).
+  template <typename What> void eachChoice(const Expr *e, const What &what) {
+    const ConditionalOperator *co = choiceIn(e);
+    if (!co) {
+      what();
+      return;
+    }
+    for (const Expr *branch : {co->getTrueExpr(), co->getFalseExpr()}) {
+      choices_[co] = branch;
+      eachChoice(e, what);
+    }
+    choices_.erase(co);
+  }
+  const Expr *branchOf(const Expr *e) const {
+    while (e) {
+      const auto *co = llvm::dyn_cast<ConditionalOperator>(e->IgnoreParens());
+      const auto it = co ? choices_.find(co) : choices_.end();
+      if (it == choices_.end())
+        break;
+      e = it->second;
+    }
+    return e;
+  }
+
   // The place a glvalue designates, if it is rooted in a local, `this` or a temporary.
   std::optional<Place> placeOf(const Expr *e) {
+    e = branchOf(e);
     if (!e)
       return std::nullopt;
     e = e->IgnoreParens();
@@ -513,7 +563,7 @@ private:
   // The place a pointer points to: what its local points to, or, for a pointer a closure captured by copy, what
   // that capture points to (the enclosing function's variable, as for a capture by reference).
   std::optional<Place> derefPlace(const Expr *e) {
-    e = e->IgnoreParens();
+    e = branchOf(e)->IgnoreParens();
     // `box->`: what the owner holds, a part of the owner (placeOf).
     if (const Expr *owner = arrowOwner(e))
       return placeOf(owner);
@@ -1378,6 +1428,9 @@ private:
   }
 
   void access(const Expr *e, AccessKind kind, SourceLocation at) {
+    eachChoice(e, [&] { accessOne(e, kind, at); });
+  }
+  void accessOne(const Expr *e, AccessKind kind, SourceLocation at) {
     if (kind == AccessKind::write)
       writeThroughShared(e, false, at);
     Op::MoveOut out = Op::MoveOut::none;
@@ -1650,6 +1703,9 @@ private:
   // `std::vector<int> &v` in w, `*it = x` on a back_insert_iterator) writes those borrowed places, as Rust's
   // `&mut self` call reaching a `&mut T` field. The object is the place a call returning it names (`*it`, `++it`).
   void writeThroughObject(const CXXMethodDecl *md, const Expr *obj, SourceLocation at) {
+    eachChoice(obj, [&] { writeThroughObjectOne(md, obj, at); });
+  }
+  void writeThroughObjectOne(const CXXMethodDecl *md, const Expr *obj, SourceLocation at) {
     if (!md || !obj || !facts_.writesThroughBorrows(md))
       return;
     auto q = placeOf(objectItself(obj)->IgnoreImplicit());
@@ -2165,6 +2221,9 @@ private:
   }
 
   void assignTo(const Expr *lhs, const Expr *rhs, bool isValue, SourceLocation at) {
+    eachChoice(lhs, [&] { assignToOne(lhs, rhs, isValue, at); });
+  }
+  void assignToOne(const Expr *lhs, const Expr *rhs, bool isValue, SourceLocation at) {
     auto p = placeOf(lhs);
     if (!p && facts_.carrier(lhs->getType()))
       if (auto view = viewOfElement(lhs)) {
@@ -2242,7 +2301,7 @@ private:
     }
     // One element written: the others keep theirs.
     const bool element = llvm::isa<ArraySubscriptExpr>(lhs->IgnoreParenImpCasts());
-    Op op{p->path.empty() && !element ? Op::assign : Op::assignPartial};
+    Op op{p->path.empty() && !element && choices_.empty() ? Op::assign : Op::assignPartial};
     op.local = p->root;
     op.sources = std::move(src);
     op.rawMember = rawMember;
@@ -2765,6 +2824,9 @@ private:
 
   // A member function that stores an argument's borrow into its object (rule A2): the object now holds it too.
   void stores(const CXXMethodDecl *md, const Expr *obj, llvm::ArrayRef<const Expr *> args) {
+    eachChoice(obj, [&] { storesOne(md, obj, args); });
+  }
+  void storesOne(const CXXMethodDecl *md, const Expr *obj, llvm::ArrayRef<const Expr *> args) {
     if (!md || !obj)
       return;
     auto p = placeOf(obj);
@@ -3209,6 +3271,7 @@ private:
   llvm::DenseMap<const VarDecl *, LocalId> rangeLoopVar_;
   llvm::DenseMap<const Expr *, LocalId> tempLocal_;
   llvm::DenseMap<LocalId, const LambdaExpr *> closures_;
+  llvm::DenseMap<const ConditionalOperator *, const Expr *> choices_; // the branch eachChoice is at
   llvm::DenseMap<const ValueDecl *, FieldDecl *> captureFields_;
   bool captureFieldsBuilt_ = false;
   const FieldDecl *thisCaptureField_ = nullptr; // a lambda's captured `this`

@@ -1005,3 +1005,27 @@ inline d1::view none(const d1p::store &s [[clang::lifetimebound]]) { // expect: 
   return count(s) > 0 ? d1::view{} : d1::view{nullptr};
 }
 } // namespace d1q
+
+// case: good kept_in_one_of_two_members
+namespace d1r {
+class [[gsl::Pointer]] pair {
+public:
+  void take(d1::view in [[clang::lifetime_capture_by(this)]], bool first) { (first ? a_ : b_) = in; }
+
+private:
+  d1::view a_{};
+  d1::view b_{};
+};
+} // namespace d1r
+
+// case: bad kept_in_one_of_two_members_without_saying_so
+namespace d1s {
+class [[gsl::Pointer]] pair {
+public:
+  void take(d1::view in, bool first) { (first ? a_ : b_) = in; } // expect: reloco-annotation
+
+private:
+  d1::view a_{};
+  d1::view b_{};
+};
+} // namespace d1s

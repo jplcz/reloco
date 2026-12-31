@@ -1329,9 +1329,17 @@ void BorrowCheck::checkMembers(const CXXRecordDecl *rd) {
         std::function<void(const FieldDecl *, const Expr *)> check;
         std::function<void(const Expr *)> checkSelf;
         bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+        void checkStore(const Expr *to, const Expr *what) const {
+          if (const auto *co = llvm::dyn_cast<ConditionalOperator>(to->IgnoreParenImpCasts())) { // `(c ? a_ : b_) = x`
+            checkStore(co->getTrueExpr(), what);
+            checkStore(co->getFalseExpr(), what);
+            return;
+          }
+          check(storedMember(to, *facts), what);
+        }
         bool VisitBinaryOperator(BinaryOperator *b) {
           if (b->getOpcode() == BO_Assign)
-            check(storedMember(b->getLHS(), *facts), b->getRHS());
+            checkStore(b->getLHS(), b->getRHS());
           return true;
         }
         bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
@@ -1351,7 +1359,7 @@ void BorrowCheck::checkMembers(const CXXRecordDecl *rd) {
         }
         bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
           if (c->getOperator() == OO_Equal && c->getNumArgs() == 2)
-            check(storedMember(c->getArg(0), *facts), c->getArg(1));
+            checkStore(c->getArg(0), c->getArg(1));
           return true;
         }
       } v;

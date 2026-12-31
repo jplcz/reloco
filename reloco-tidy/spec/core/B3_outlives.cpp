@@ -279,3 +279,51 @@ int good_member_through_the_arrow_of_a_result() {
   const b3m::reader all(got->bytes);
   return all.rest[0];
 }
+
+// Which place gets the value is decided as the program runs: it may be any of them.
+
+// case: bad stored_in_one_of_two
+int bad_stored_in_one_of_two(bool first) {
+  toy::vec<int> one;
+  toy::vec<int> two;
+  toy::span<int> a{one};
+  toy::span<int> b{two};
+  {
+    toy::vec<int> v;
+    (first ? a : b) = toy::span<int>(v); // expect: reloco-borrow @chosen
+  } // expect: reloco-borrow @chosen
+  return a[0] + b[0];
+}
+
+// case: bad stored_in_a_member_of_one_of_two
+int bad_stored_in_a_member_of_one_of_two(bool first) {
+  toy::vec<int> one;
+  toy::vec<int> two;
+  b3m::piece a{toy::span<int>(one)};
+  b3m::piece b{toy::span<int>(two)};
+  {
+    toy::vec<int> v;
+    (first ? a : b).bytes = toy::span<int>(v); // expect: reloco-borrow @chosen_member
+  } // expect: reloco-borrow @chosen_member
+  return b.bytes[0];
+}
+
+// case: bad one_of_two_written_while_borrowed
+int bad_one_of_two_written_while_borrowed(bool first) {
+  int a = 1;
+  int b = 2;
+  const int &r = b;
+  (first ? a : b) = 3; // expect: reloco-borrow
+  return r;
+}
+
+// case: good stored_in_one_of_two_in_time
+int good_stored_in_one_of_two(bool first) {
+  toy::vec<int> v;
+  toy::vec<int> one;
+  toy::vec<int> two;
+  toy::span<int> a{one};
+  toy::span<int> b{two};
+  (first ? a : b) = toy::span<int>(v);
+  return a[0] + b[0];
+}

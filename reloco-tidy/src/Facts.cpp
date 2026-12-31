@@ -82,6 +82,17 @@ const Expr *strip(const Expr *e) {
   }
 }
 
+// The conditional that decides which object the lvalue @p e names or is a member of: `(c ? a : b).f`.
+const ConditionalOperator *choiceBelow(const Expr *e) {
+  for (e = strip(e); e;) {
+    const auto *me = llvm::dyn_cast<MemberExpr>(e);
+    if (!me || me->isArrow())
+      break;
+    e = strip(me->getBase());
+  }
+  return llvm::dyn_cast_or_null<ConditionalOperator>(e);
+}
+
 bool isStd(const FunctionDecl *fd, llvm::StringRef name) {
   return fd && fd->isInStdNamespace() && fd->getIdentifier() && fd->getName() == name;
 }
@@ -1200,6 +1211,8 @@ bool Facts::exprWritesObject(const Stmt *s, ASTContext &ctx) {
     bool rooted(const Expr *e) const { return rootedAtThis(e) || aliasRooted(e); }
     bool atThis(const Expr *e) const {
       e = strip(e);
+      if (const auto *co = choiceBelow(e))
+        return atThis(co->getTrueExpr()) || atThis(co->getFalseExpr());
       if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) // `*this = ...`
         e = strip(u->getSubExpr());
       return llvm::isa<CXXThisExpr>(e) || rooted(e);
@@ -2830,6 +2843,8 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
     }
     bool atThis(const Expr *e) const {
       e = strip(e);
+      if (const auto *co = choiceBelow(e))
+        return atThis(co->getTrueExpr()) || atThis(co->getFalseExpr());
       if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) // `*this = ...`
         e = strip(u->getSubExpr());
       // An element of a member container the object owns (`slots_[i].coro`): an accessor whose result refers to the
@@ -2998,6 +3013,8 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
     // The object's own memory: its members, and what an owned pointer member points to (a Vec's buffer).
     bool ownPlace(const Expr *e) const {
       e = strip(e);
+      if (const auto *co = choiceBelow(e)) // `(c ? a_ : b_) = x`
+        return ownPlace(co->getTrueExpr()) || ownPlace(co->getFalseExpr());
       if (memberElement(e) || localPlace(e))
         return true;
       const Expr *through = nullptr;
@@ -4672,6 +4689,14 @@ void Facts::mixSlots(const CXXRecordDecl *rd, Groups &groups, int depth) {
     Groups *groups;
     llvm::ArrayRef<const FieldDecl *> fields;
     // The member of the object that @p e is in: the deepest that holds slots.
+    void storedAt(const Expr *lhs, const Expr *rhs) {
+      if (const auto *co = choiceBelow(lhs)) {
+        storedAt(co->getTrueExpr(), rhs);
+        storedAt(co->getFalseExpr(), rhs);
+        return;
+      }
+      stored(memberOf(lhs), rhs);
+    }
     const FieldDecl *memberOf(const Expr *e) const {
       e = strip(e);
       const FieldDecl *found = nullptr;
@@ -4731,12 +4756,12 @@ void Facts::mixSlots(const CXXRecordDecl *rd, Groups &groups, int depth) {
     }
     bool VisitBinaryOperator(BinaryOperator *b) {
       if (b->getOpcode() == BO_Assign)
-        stored(memberOf(b->getLHS()), b->getRHS());
+        storedAt(b->getLHS(), b->getRHS());
       return true;
     }
     bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
       if (c->getOperator() == OO_Equal && c->getNumArgs() == 2)
-        stored(memberOf(c->getArg(0)), c->getArg(1));
+        storedAt(c->getArg(0), c->getArg(1));
       return true;
     }
     bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
