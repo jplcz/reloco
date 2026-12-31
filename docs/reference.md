@@ -237,6 +237,7 @@ where, not a tutorial.
 | `saturating.hpp` | `saturating<T>` | Integral newtype whose arithmetic operators always clamp on overflow, matching Rust's `std::num::Saturating<T>` |
 | `checked.hpp` | `checked<T>` | Integral newtype whose arithmetic is always explicitly fallible via `try_add/sub/mul/div/rem/neg/abs` returning `result<checked<T>>` |
 | `bit_ops.hpp` | `count_ones`, `leading_zeros`, `trailing_zeros`, `swap_bytes`, `reverse_bits`, `rotate_left/right`, `next_power_of_two`, `div_ceil`, `ilog2/ilog10`, `checked_pow`, `checked_shl/shr` | Rust-style integer bit operations (compiler builtins where available); failures are `result` values (see [bit-ops.md](bit-ops.md)) |
+| `split_field.hpp` | `split_field<Word, Value, N>`, `make_split_field` | A number whose bits are scattered over a word, as the immediates of instructions: told once, to write, read and match it |
 | `int_ops.hpp` | `checked_add/sub/mul/div/rem/neg/abs`, `wrapping_add/sub/mul`, `saturating_add/sub/mul`, `saturating_sum`, `saturating_product`, `overflowing_add/sub/mul`, `overflowing_result<T>`, `checked_cast<To>` | Free-function Rust-style checked/wrapping/saturating/overflowing integer arithmetic and range-checked numeric casts |
 | `big_uint.hpp` | `big_uint<Bits>`, `multiply`, `montgomery<Bits>` | Unsigned integers of any size, exact and in place, with text and bytes; arithmetic modulo an odd number (not for secrets) |
 | `convert.hpp` | `try_from<To>(from)`, `try_into<To>(from)`, `try_from_traits<To, From>`, `try_convertible<To, From>` | Rust `TryFrom`/`TryInto`: one fallible-conversion entry point returning `result<To>`; see [convert.md](convert.md) |
@@ -4576,6 +4577,27 @@ auto order = reloco::reverse_post_order(next, 0, room, memory);     // from node
 
 It can be given to the functions of `graph.hpp`. The orders need no recursion and no allocation: the caller lends
 room for the nodes and for two numbers each.
+
+## `split_field<Word, Value>`
+
+`include/reloco/split_field.hpp`
+
+The immediates of RISC-V and Arm instructions, and the fields of many registers, are in several pieces. Told once,
+the same description writes, reads and checks them, so that an assembler and a disassembler cannot differ.
+
+```cpp
+// The distance of a RISC-V branch: bits 4..1 of it are at bit 8, 10..5 at 25, 11 at 7, and 12 at 31.
+inline constexpr auto branch_distance =
+    reloco::make_split_field<std::uint32_t, std::int32_t>({{8, 4, 1}, {25, 6, 5}, {7, 1, 11}, {31, 1, 12}});
+
+branch_distance.encode(0x00000063, -8);   // result: 0xFE000CE3
+branch_distance.decode(0xFE000CE3);       // -8
+branch_distance.encode(0x00000063, 3);    // invalid_argument: bit 0 has no place
+branch_distance.encode(0x00000063, 4096); // out_of_range
+```
+
+With `constexpr` a description with pieces that overlap does not compile. `mask` gives the bits of the word that
+belong to the field; the others tell which instruction it is.
 
 ## `slot_map<T>` / `slot_key`
 
