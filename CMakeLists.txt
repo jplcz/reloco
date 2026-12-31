@@ -687,6 +687,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_can.cpp
         tests/test_sntp.cpp
         tests/test_address_map.cpp
+        tests/test_work_pool.cpp
         tests/test_concurrent_hash_map.cpp
         tests/test_compressed_set.cpp
         tests/test_executable_memory.cpp

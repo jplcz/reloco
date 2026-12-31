@@ -25,6 +25,7 @@
 #include <reloco/seqlock.hpp>
 #include <reloco/shared_ptr.hpp>
 #include <reloco/spin_lock.hpp>
+#include <reloco/work_pool.hpp>
 
 #include <set>
 #include <utility>
@@ -593,6 +594,21 @@ TEST(ModelReloco, ConcurrentHashMap) {
           RELOCO_ASSERT(map.try_insert(7, 8).has_value(), "memory");
           collector.collect();
         });
+  });
+}
+
+TEST(ModelReloco, WorkPool) {
+  holds([] { // a thread that comes at any moment works with the caller, or finds nothing
+    const reloco::work_pool pool;
+    reloco::array<tracked<int>, 2> all{};
+    run_threads([&] { pool.serve(); },
+                [&] {
+                  for (int round = 1; round < 3; ++round) {
+                    pool.for_each(all.as_span(), [](tracked<int> &v) noexcept { v.set(v.get() + 1); }, 1);
+                    RELOCO_ASSERT(all[0].get() == round && all[1].get() == round, "each once");
+                  }
+                  pool.stop();
+                });
   });
 }
 

@@ -325,6 +325,7 @@ where, not a tutorial.
 | `address_map.hpp` | `address_map<T>`, `address_range<T>` | What an address belongs to, looked up without a lock while others add and remove ranges |
 | `radix_map.hpp` | `radix_map<T>` | Sparse map from integers to values, read without a lock while others write (Linux's XArray) |
 | `concurrent_hash_map.hpp` | `concurrent_hash_map<K, V, Hash, Equal, Shards>` | A hash map for many threads: lookups take no lock, writers lock one part |
+| `work_pool.hpp` | `work_pool` | Loops, sums and sorting on all processors; work may borrow and nest (`rayon`) |
 | `park.hpp` | `thread_handle`, `this_thread::current/park/park_timeout/sleep_for` | Rust-like `thread::park`/`park_timeout`/`sleep`/`Thread`, built on `tls_provider.hpp` + `futex.hpp` + `instant.hpp` + `shared_ptr` |
 | `once_lock.hpp` | `once_lock<T>` | Write-once, read-many-times cell matching Rust's `std::sync::OnceLock<T>`, usable as a plain field/local (unlike `fallible_singleton.hpp`'s static, one-per-`T` global) |
 | `once.hpp` | `once` | Runs a closure exactly once across racing callers, matching Rust's `std::sync::Once`; no heap allocation and no `mutex.hpp` dependency, usable in a freestanding/bare-kernel build |
@@ -4734,6 +4735,30 @@ RELOCO_UNSAFE("the code at 0 is a function of this type, and `ready` outlives th
 `live_code` has the same pages at two addresses, to add code while other parts run: on Linux, FreeBSD 13 and Windows,
 elsewhere `try_create` gives `unsupported_operation`. Both make the caches agree where the processor does not. A kernel,
 or another system, brings a `System` of its own.
+
+## `work_pool`
+
+`include/reloco/work_pool.hpp`
+
+Spreads calculations over all processors, after Rust's `rayon`.
+
+```cpp
+reloco::work_pool pool;
+(void)pool.start(7);                                      // 7 threads; the caller works too, so 8 at once
+
+pool.for_each(pixels, [&](pixel &p) noexcept { p = shade(p); });                  // pixels: span<pixel>
+pool.for_chunks(image, width, [&](std::size_t y, reloco::span<pixel> line) noexcept { draw(y, line); });
+pool.for_range(n, [&](std::size_t begin, std::size_t end) noexcept { ... });      // any loop from 0 to n
+auto total = pool.reduce(values, 0L, [](long sum, const int &v) noexcept { return sum + v; }, std::plus<>());
+auto [a, b] = pool.join([&]() noexcept { return left(); }, [&]() noexcept { return right(); });
+pool.sort(keys, scratch);                                 // scratch: as long as keys
+```
+
+Every call returns when all of its work is done, so the work may borrow from the caller, and only `start` allocates. Work
+may use the pool again. A caller works on its own loop and never waits for work that has not begun, so without a free
+thread it does everything itself. Functions may return `result<void>`: the first error ends the loop and is returned.
+`reduce` always makes the same parts for the same size, so its result does not depend on the threads. Handing work over
+takes some microseconds: give a `grain` if one element takes only nanoseconds.
 
 ## `concurrent_hash_map<K, V>`
 
