@@ -43,6 +43,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_cron` | `cron.hpp` | The next time matches the schedule, and none before it does; timers with a clock that is set at random |
 | `fuzz_image_files` | `ihex.hpp`, `srecord.hpp`, `uf2.hpp` | A file gives the same however it is cut; what is written is read as the same bytes at the same places |
 | `fuzz_interval_map` | `interval_map.hpp`, `prefix_table.hpp` | Both hold what a table of all keys holds, in as few entries as can be |
+| `fuzz_text_diff` | `text_diff.hpp` | a patch makes one text of the other in both directions, with no more changes than needed |
 | `fuzz_text_search` | `text_search.hpp`, `suffix_array.hpp` | all find the same as a search that tries every place |
 | `fuzz_http3` | `http3.hpp`, `qpack.hpp` | whatever comes on any stream, events have the right order and belong to open requests, and headers are the same after a round trip |
 | `fuzz_quic` | `quic.hpp` | a client and a server over a bad network, and a third one who has all keys: what is read is what was written, all arrives in the end, and a server does not send too much to a stranger |

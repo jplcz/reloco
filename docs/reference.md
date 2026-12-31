@@ -200,6 +200,7 @@ where, not a tutorial.
 | `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch` | About how many different values went by, and how often each, in little fixed memory |
 | `text_search.hpp`, `suffix_array.hpp` | `substring_finder`, `pattern_set`, `pattern_scanner`, `suffix_array` | Search for one text, many texts at once, or often in one text |
+| `text_diff.hpp` | `diff`, `write_unified`, `apply_unified`, `edit_distance`, `closest` | What is different between two texts, as a list or a patch |
 | `trace_context.hpp` | `trace_context`, `find_trace_state`, `set_trace_state` | Which request a piece of work belongs to, across services: the `traceparent` and `tracestate` headers |
 | `nmea.hpp` | `nmea::receiver`, `nmea::sentence`, `nmea::fix`, `nmea::motion`, `nmea::writer` | The sentences of GPS receivers and ship instruments (NMEA 0183), without floating point |
 | `cordic.hpp` | `angle32`, `sin_cos`, `to_polar` | Sine, cosine, angle and length of a vector, without floating point |
@@ -5543,6 +5544,28 @@ for (std::uint32_t at : index->find("needle")) use(at);
 | `substring_finder` | One text; two-way algorithm | None |
 | `pattern_set`, `pattern_scanner` | Many texts at once, also in pieces; Aho and Corasick | 32 bytes for each byte of the patterns, and 1 KiB |
 | `suffix_array` | One text that is searched often; also its longest repetition | 4 bytes for each byte of the text, and 12 while it is made |
+
+## `text_diff.hpp`
+
+`include/reloco/text_diff.hpp`
+
+What is different between two texts, as a list or as a patch that can be applied, and how far a word is from another. In
+memory of the caller.
+
+```cpp
+RELOCO_ASSIGN_OR_RETURN(auto before, reloco::split_lines(old_text, lines_1.as_span()));
+RELOCO_ASSIGN_OR_RETURN(auto after, reloco::split_lines(new_text, lines_2.as_span()));
+RELOCO_ASSIGN_OR_RETURN(auto changes, reloco::diff(before, after, memory.as_span(), list.as_span()));
+reloco::write_unified(before, after, changes, 3, out);          // as `diff -u`; out takes a string_view
+auto done = reloco::apply_unified(before, patch, out);          // or back, with patch_direction::back
+
+reloco::edit_distance("kitten", "sitting", memory.as_span());   // 3
+reloco::closest("stauts", commands, memory.as_span());          // did you mean `status`?
+```
+
+- `diff` finds the fewest changes (Myers, in linear memory) of lines, bytes or anything with `==`. Two long texts with
+  nothing in common take time in proportion to the product of their lengths.
+- `apply_unified` looks for the nearest place where a part fits, if the lines have moved; `not_found` if there is none.
 
 ## `snmp.hpp`
 

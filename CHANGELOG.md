@@ -48,6 +48,7 @@
 - `quic.hpp`: connections of QUIC version 1 for clients and servers, without I/O or allocation; `io/quic_openssl.hpp` makes their handshake with OpenSSL.
 - `http3.hpp`, `qpack.hpp`: HTTP/3 for servers and clients, on `quic.hpp`.
 - `text_search.hpp`, `suffix_array.hpp`: search for one text or many at once, and an index for many searches.
+- `text_diff.hpp`: the changes between two texts, patches in the unified format, and edit distance.
 
 ### Changed
 
