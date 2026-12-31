@@ -181,8 +181,8 @@ private:
     xoshiro256ss &random = *random_;
     const std::uint64_t kind = uniform_below(random, 16);
     if (kind == 0) {
-      const std::uint64_t near = uniform_below(random, 3);
-      return near < most ? most - near : 0;
+      const std::uint64_t close = uniform_below(random, 3);
+      return close < most ? most - close : 0;
     }
     if (kind < 6) { // of a random length
       const unsigned bits = static_cast<unsigned>(uniform_below(random, 64)) + 1U;

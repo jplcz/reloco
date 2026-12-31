@@ -389,8 +389,8 @@ TEST(Ptp, OneStepLeadersAndLateStamps) {
 
 TEST(Ptp, Servo) {
   ptp::servo s;
-  const auto far = s.sample(-5 * second, second);
-  EXPECT_EQ(far.step, 5 * second);
+  const auto off = s.sample(-5 * second, second);
+  EXPECT_EQ(off.step, 5 * second);
   EXPECT_FALSE(s.locked());
   EXPECT_EQ(s.sample(1000, 6 * second).step, 0);
   const auto second_one = s.sample(3000, 7 * second); // 2000 ns ahead each second
