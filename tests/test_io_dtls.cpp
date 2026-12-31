@@ -418,7 +418,9 @@ TYPED_TEST(IoDtls, OldAnswers) {
   // And its end, which is encrypted.
   std::string finished("\x16\xFE\xFD\0\x01\0\0\0\0\0\0\0\x20", 13);
   finished.append(32, 'f');
-  for (const std::string &old : {hello, finished}) {
+  // And the alert that ended it (bad_record_mac), which is not.
+  const std::string alert("\x15\xFE\xFD\0\0\0\0\0\0\0\x04\0\x02\x02\x14", 15);
+  for (const std::string &old : {hello, finished, alert}) {
     const test_cell<int> sent{0};
     io::send_to_operation<reactor> op(this->r);
     io::async_send_to(op, theirs, bytes(old), address(ours), [&sent](result<std::size_t> n) noexcept {

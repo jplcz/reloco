@@ -522,6 +522,7 @@ private:
     RELOCO_UNSAFE("changed only under the core's lock") mutable bool ready { false };          // the handshake is done
     RELOCO_UNSAFE("changed only under the core's lock") mutable bool gone { false };
     RELOCO_UNSAFE("changed only under the core's lock") mutable bool answered { false }; // only if outgoing
+    RELOCO_UNSAFE("changed only under the core's lock") mutable bool refused { false };  // the same
     // Somebody may have begun anew from there, and would take what this sends again for an answer. It may also be a
     // forgery: this goes on as soon as its own client is heard of.
     RELOCO_UNSAFE("changed only under the core's lock") mutable bool quiet { false };
@@ -672,6 +673,10 @@ private:
       }
       if (p->outgoing && !p->answered && !can_be_first_answer(bytes)) {
         continue; // the other side does not know yet that we begin anew
+      }
+      if (p->outgoing && !p->answered && bytes[0] == std::byte{21} && !p->refused) {
+        p->refused = true; // rather the end of an earlier connection, or forged; who means it says so again when asked
+        continue;          // again
       }
       p->answered = true;
       known = true;

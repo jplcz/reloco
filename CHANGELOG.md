@@ -18,7 +18,8 @@
 - `io/dns_tls.hpp`: asks DNS servers over TLS (RFC 7858), for `resolve`, `connect_host` and `tcp_dialer`.
 - `ptp.hpp`: keeps the clocks of a network together (PTP, IEEE 1588), as leader or follower.
 - `snmp.hpp`: lets a management system watch and set a device: an SNMP agent, versions 1 to 3, with notifications.
-- `dbus.hpp`, `io/dbus.hpp`: a D-Bus client, to talk to systemd, NetworkManager, BlueZ and the like or to offer a service, without libdbus.
+- `dbus.hpp`, `io/dbus.hpp`: a D-Bus client, to talk to systemd, NetworkManager, BlueZ and the like or to offer a
+  service, without libdbus.
 - `ssh_client.hpp`: an SSH client, to run commands on other machines; `io::ssh_connection` runs it too.
 - `sftp.hpp`, `io/sftp.hpp`: an SFTP client, for the files of other machines over SSH.
 - `raft.hpp`: several machines agree on one sequence of commands (Raft), with snapshots and changing members.
@@ -43,6 +44,7 @@
 - `read_proto` reads repeated and optional strings into memory of the given allocator only.
 - `ring_buffer::try_clone` and `sso_ring_buffer::try_clone` compile.
 - `io::ssh_connection` came to a halt if both sides had much to send at the same time.
+- `io/dtls.hpp`: a late alert that ended an earlier connection from the same address does not end a new one.
 
 ## v0.15.0
 
