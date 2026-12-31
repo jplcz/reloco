@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.16.0
+
 ### Added
 
 - `io::tcp_dialer`, `io::tls_dialer`, `io::proxy_dialer`, `io::serve_http` and `io::serve_https` take an allocator, as
