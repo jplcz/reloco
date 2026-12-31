@@ -95,9 +95,10 @@ TEST(UnicodeLines, Wraps) {
   EXPECT_EQ(wrapped("one incomprehensibilities two", 8), "[one][incompre][hensibil][ities][two]");
   EXPECT_EQ(wrapped("\u4F60\u597D\u4F60", 5), "[\u4F60\u597D][\u4F60]");
   EXPECT_EQ(wrapped("\u4F60\u597D", 1), "[\u4F60][\u597D]"); // too wide, but there has to be something
+  EXPECT_EQ(wrapped("\u4F60\n\u597D ", 1), "[\u4F60][\u597D]");
   EXPECT_EQ(wrapped("ab", 0), "[a][b]");
   EXPECT_EQ(wrapped("   x", 2), "[][x]");
-  EXPECT_EQ(wrapped("ab   \u0301", 3), "[ab][\u0301]"); // a mark after too many spaces
+  EXPECT_EQ(wrapped("ab   \u0301", 3), "[ab][ \u0301]"); // a mark stays on its space
   std::size_t at = 0;
   const reloco::wrapped_lines lines("one two", 4);
   for (auto i = lines.begin(); i != lines.end(); ++i) {

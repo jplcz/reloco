@@ -349,8 +349,8 @@ public:
     using value_type = string_view;
     using difference_type = std::ptrdiff_t;
 
-    constexpr iterator(string_view text, std::size_t columns) noexcept
-        : text_(text), columns_(columns), breaks_(text), ahead_(breaks_.next()) {
+    constexpr iterator(string_view text, std::size_t columns) noexcept : text_(text), columns_(columns), breaks_(text) {
+      look_ahead();
       find();
     }
     [[nodiscard]] constexpr string_view operator*() const noexcept { return text_.substr(from_, end_ - from_); }
@@ -372,6 +372,22 @@ public:
       }
       return text_.substr(from, to - from);
     }
+    /** @brief Goes on to the next place. One within a character, as between a space and a mark on it, is moved to the
+     * beginning of the character. */
+    constexpr void look_ahead() noexcept {
+      const std::size_t before = ahead_ ? ahead_->position : 0U;
+      do {
+        ahead_ = breaks_.next();
+        std::size_t begin = whole_;
+        while (ahead_ && whole_ < ahead_->position) {
+          begin = whole_;
+          whole_ = next_grapheme(text_, whole_);
+        }
+        if (ahead_ && whole_ != ahead_->position) {
+          ahead_->position = begin;
+        }
+      } while (ahead_ && ahead_->position <= before);
+    }
     /** @brief Finds the end of the line that begins at `from_`. */
     constexpr void find() noexcept {
       done_ = from_ >= text_.size();
@@ -383,17 +399,21 @@ public:
         const string_view some = first_columns(piece, used < columns_ ? columns_ - used : 0U);
         // Spaces may go beyond the end of a line, but then nothing comes after them, be it as narrow as a mark.
         if (some.size() != piece.size() || (!piece.empty() && used > columns_)) {
-          if (after_ == from_) {                                                       // it does not fit into any line
-            after_ = some.empty() ? next_grapheme(text_, from_) : from_ + some.size(); // at least one character
-            end_ = after_;
+          if (after_ != from_) {
+            return;
           }
-          return;
+          // It does not fit into any line: what fits of it, but at least one character.
+          const std::size_t size = some.empty() ? next_grapheme(piece, 0) : some.size();
+          if (size < piece.size()) {
+            end_ = after_ = from_ + size;
+            return;
+          }
         }
         used += text_columns(text_.substr(after_, ahead_->position - after_));
-        end_ = after_ + piece.size();
+        end_ = piece.empty() ? end_ : after_ + piece.size(); // only spaces: the line ends before all of them
         after_ = ahead_->position;
         const bool must = ahead_->mandatory;
-        ahead_ = breaks_.next();
+        look_ahead();
         if (must) {
           return;
         }
@@ -404,6 +424,7 @@ public:
     std::size_t columns_;
     line_breaker breaks_;
     optional<line_break> ahead_; // the first place that is not in a line yet
+    std::size_t whole_{0};       // where a character ends, at the place that was found or behind it
     std::size_t from_{0};
     std::size_t end_{0};   // without spaces
     std::size_t after_{0}; // where the next line begins
