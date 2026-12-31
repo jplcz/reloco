@@ -189,6 +189,7 @@ where, not a tutorial.
 | `net/ip_network.hpp` | `net::ipv4_network`, `net::ipv6_network`, `is_private`, `is_link_local`, `is_loopback`, `is_multicast` | Networks such as `10.1.0.0/16`: what is in them, masks, splitting; for many at once, `prefix_table.hpp` |
 | `net/stun.hpp` | `net::stun::write_request`, `read_response`, `message`, `writer` | By which address others see a socket (STUN), without I/O |
 | `graph.hpp` | `topological_sort`, `shortest_paths`, `union_find` | An order in which everything comes after what it needs, the shortest ways, and what is connected; in memory of the caller |
+| `compact_graph.hpp` | `compact_graph`, `post_order`, `reverse_post_order` | A graph in two arrays, the same the other way round, and the order of a search in depth |
 | `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch` | About how many different values went by, and how often each, in little fixed memory |
 | `trace_context.hpp` | `trace_context`, `find_trace_state`, `set_trace_state` | Which request a piece of work belongs to, across services: the `traceparent` and `tracestate` headers |
@@ -4553,6 +4554,28 @@ for (const std::size_t to : reaches.ones(from)) ...
 
 `unite_rows` adds one row to another, a word at a time, and tells whether anything was new, which is what an analysis
 that runs until nothing changes needs.
+
+## `compact_graph`
+
+`include/reloco/compact_graph.hpp`
+
+For a graph that is looked at much more often than it is made: all edges are in one array, and those of a node are a
+`span`.
+
+```cpp
+reloco::compact_graph next(alloc);
+RELOCO_RETURN_IF_ERROR(next.try_build(blocks.size(), edges));       // edges(node, visit), as in graph.hpp
+for (const std::uint32_t to : next.edges_of(3)) ...
+
+reloco::compact_graph previous(alloc);
+RELOCO_RETURN_IF_ERROR(previous.try_build_reverse(next));           // who leads here
+
+auto order = reloco::reverse_post_order(next, 0, room, memory);     // from node 0: each before those it leads to,
+                                                                    // except where an edge leads back
+```
+
+It can be given to the functions of `graph.hpp`. The orders need no recursion and no allocation: the caller lends
+room for the nodes and for two numbers each.
 
 ## `slot_map<T>` / `slot_key`
 
