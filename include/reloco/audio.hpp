@@ -200,6 +200,8 @@ namespace detail::audio {
 struct resample_place {
   std::size_t next{0};      // where the next frame of the source goes
   std::uint32_t at{0};      // how far the next new sample is behind the frame in the middle, in parts of `to`
+  std::uint32_t rest{0};    // and in 2^-32 of such a part
+  std::int32_t drift{0};    // of `resampler::adjust`
   std::uint64_t missing{1}; // frames of the source that come before the next new one
 };
 struct resample_progress {
@@ -243,8 +245,20 @@ public:
 
   /** @brief Forgets what came before. To hear the end of a sound, put Taps / 2 frames of silence after it. */
   constexpr void reset() noexcept {
+    const std::int32_t drift = place_.drift;
     place_ = {};
+    place_.drift = drift;
     past_ = {};
+  }
+
+  /**
+   * @brief Takes the source as if it ran faster by @p ppb billionths, or slower: for two devices whose clocks do not
+   * quite agree, which would fill or drain what is between them. Up to 10 000 000, one percent; it is not heard if it
+   * changes a little at a time. `reset` keeps it.
+   */
+  constexpr void adjust(std::int32_t ppb) noexcept {
+    RELOCO_ASSERT(ppb >= -10'000'000 && ppb <= 10'000'000, "resampler: more than one percent");
+    place_.drift = ppb;
   }
 
 private:

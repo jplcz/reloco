@@ -226,6 +226,13 @@ RELOCO_API resample_progress resample(const resample_rows &filter, resample_plac
                 "resampler: its memory is not its own");
   // place.at / filter.to in parts of 2^48, a little more than exactly rather than less.
   const std::uint64_t scale = ((std::uint64_t{1} << 48U) - 1) / filter.to + 1;
+  // From one new frame to the next, in 2^-32 parts of `to`.
+  constexpr std::int64_t billion = 1'000'000'000;
+  constexpr std::int64_t one = std::int64_t{1} << 32U;
+  const std::int64_t more = std::int64_t{filter.from} * place.drift;
+  const std::int64_t change = more / billion * one + more % billion * one / billion;
+  const std::uint64_t step = wrapping_add(std::uint64_t{filter.from} << 32U, static_cast<std::uint64_t>(change));
+  const std::uint64_t whole = std::uint64_t{filter.to} << 32U;
   resample_progress p;
   for (;;) {
     for (; place.missing > 0 && p.used < inputs; --place.missing, ++p.used) {
@@ -239,7 +246,7 @@ RELOCO_API resample_progress resample(const resample_rows &filter, resample_plac
     if (place.missing > 0 || p.made == outputs) {
       return p;
     }
-    const std::uint64_t where = (place.at * scale >> 16U) * filter.phases; // in 2^-32 of a phase
+    const std::uint64_t where = ((place.at * scale + (place.rest * (scale >> 16U) >> 16U)) >> 16U) * filter.phases; // in 2^-32 of a phase
     const auto row = std::min(static_cast<std::size_t>(where >> 32U), filter.phases - 1);
     const auto part = static_cast<std::int64_t>(where >> 17U & 0x7FFFU);
     const span<const std::int16_t> before = filter.all.nth_chunk(row, taps);
@@ -260,9 +267,10 @@ RELOCO_API resample_progress resample(const resample_rows &filter, resample_plac
       out[p.made * channels + c] = clipped16(clipped(v));
     }
     ++p.made;
-    const std::uint64_t at = std::uint64_t{place.at} + filter.from;
-    place.missing = at / filter.to;
-    place.at = static_cast<std::uint32_t>(at % filter.to);
+    const std::uint64_t at = (std::uint64_t{place.at} << 32U | place.rest) + step;
+    place.missing = at / whole;
+    place.at = static_cast<std::uint32_t>(at % whole >> 32U);
+    place.rest = static_cast<std::uint32_t>(at % whole);
   }
 }
 

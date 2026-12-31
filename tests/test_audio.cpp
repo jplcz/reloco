@@ -216,6 +216,32 @@ TEST(Audio, ResamplerKeepsTonesAndSilence) {
   EXPECT_LE(worst, 12);
 }
 
+TEST(Audio, ResamplerFollowsAClock) {
+  static constexpr auto filter = reloco::make_resample_filter(48000, 48000);
+  constexpr std::uint32_t khz = 89478485U; // 2^32 / 48
+  // The source has 1.001 kHz where there should be 1: it runs too fast by 1000 millionths, or as much too slowly.
+  for (const std::int32_t ppm : {1000, -1000}) {
+    const auto played = static_cast<std::uint32_t>(std::int64_t{khz} * 1'000'000 / (1'000'000 + ppm));
+    const words in = tone(48'000, played, 20000);
+    reloco::resampler<1> r(filter);
+    r.adjust(ppm * 1000);
+    words out(50'000);
+    const auto p = r.run(in, out);
+    EXPECT_EQ(p.used, 48'000U);
+    EXPECT_NEAR(static_cast<int>(p.made), 48'000 - ppm * 48 / 1000, 2);
+    std::int64_t worst = 0;
+    for (std::size_t i = 100; i < 47'900; ++i) { // 16 frames of the source later, which are nearly as many here
+      const auto late =
+          static_cast<std::uint32_t>(std::uint64_t{khz} * 16 * 1'000'000 / static_cast<std::uint64_t>(1'000'000 + ppm));
+      const std::uint32_t phase = static_cast<std::uint32_t>(i) * khz - late;
+      const std::int64_t want =
+          std::int64_t{reloco::sin_cos(reloco::angle32::from_raw(phase)).sin.raw()} * 20000 >> 30U;
+      worst = std::max(worst, std::abs(want - out.at(i)));
+    }
+    EXPECT_LE(worst, 16);
+  }
+}
+
 TEST(Audio, ResamplerChannels) {
   static constexpr auto filter = reloco::make_resample_filter<16, 16>(3, 2);
   const words left = tone(300, 100000000U, 9000);
