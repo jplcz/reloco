@@ -212,6 +212,7 @@ where, not a tutorial.
 | `mail.hpp` | `mail::writer`, `mail::mailbox`, `mail::is_address` | Writes mail messages with attached files, piece by piece |
 | `smtp.hpp`, `io/smtp.hpp` | `smtp::client`, `smtp::envelope`, `smtp::credentials`, `io::smtp_connection` | Sends mail through a mail server |
 | `ssh.hpp`, `io/ssh.hpp` | `ssh_server`, `ssh_event`, `ssh_settings`, `io::ssh_connection` | An SSH server for a remote shell or commands on a device, by a crypto library of your choice |
+| `ssh_client.hpp` | `ssh_client`, `ssh_client_settings` | An SSH client: runs a command or a subsystem on another machine, by a crypto library of your choice |
 | `io/dtls.hpp`, `io/dtls_openssl.hpp`, `io/dtls_mbedtls.hpp` | `io::dtls_socket`, `io::openssl_dtls`, `io::mbedtls_dtls`, `io::dtls_options` | Encrypted datagrams with one or many others (DTLS 1.2), by certificates or shared keys; also for CoAP |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
@@ -5346,6 +5347,24 @@ while (auto e = co_await ssh.next()) {                        // in C++17: start
 
 It needs a crypto library with AES-GCM, X25519 and the kind of the host key: OpenSSL, Botan, libgcrypt, wolfSSL, or Mbed
 TLS with an ECDSA host key. **Its security was not reviewed: do not open it to the internet.**
+
+## `ssh_client.hpp`
+
+`include/reloco/ssh_client.hpp`, `include/reloco/io/ssh.hpp`
+
+The other side: runs a command on another machine, or a subsystem such as SFTP. `ssh_client` works as `ssh_server` does,
+and `io::ssh_connection` runs either.
+
+| Event | What to do |
+|---|---|
+| `host` | Compare `key` with the one that you know of the server, and `allow` |
+| `login` | `log_in(user, password)` or `log_in(user, key)`; it comes again if that failed |
+| `ready` | `run(command)`, `shell()` or `subsystem(name)`; a `terminal` before it if wanted |
+| `started`, `refused` | The answer; `write` the input, and `end_input` |
+| `data`, `error_output`, `exited`, `closed` | What the program says, and its `status` |
+
+A question without an answer ends the connection: `permission_denied`. Keys are Ed25519 and ECDSA, there is no RSA. As
+the server, it needs a crypto library.
 
 ## `der.hpp` / `x509.hpp` / `x509_verify.hpp`
 

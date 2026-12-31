@@ -90,6 +90,13 @@ enum class ssh_event_kind : std::uint8_t {
   signal,       /**< It sends the signal `text`, such as "INT". */
   closed,       /**< The shell or command is over for the client. */
   disconnected, /**< Everything is. Close the connection. */
+  // Only of a client, see ssh_client.hpp, which has `login`, `data`, `end_of_input`, `writable` and those two as well.
+  host,         /**< The server has shown that it has `key`, of the kind `text`. Asks. */
+  ready,        /**< The login is done: start a shell, a command or a subsystem. */
+  started,      /**< It runs. */
+  refused,      /**< The server does not run it. */
+  error_output, /**< What it says about errors. */
+  exited,       /**< It has ended with `status`, or by the signal `text`. */
 };
 
 struct RELOCO_POINTER ssh_event {
@@ -101,6 +108,7 @@ struct RELOCO_POINTER ssh_event {
   span<const std::byte> data;
   std::uint32_t columns{0};
   std::uint32_t rows{0};
+  std::uint32_t status{0};
 };
 
 struct ssh_settings {
@@ -129,6 +137,7 @@ enum message : std::uint8_t {
   msg_login = 50,
   msg_login_failure = 51,
   msg_login_success = 52,
+  msg_banner = 53,
   msg_login_key_ok = 60,
   msg_global_request = 80,
   msg_request_failure = 82,
@@ -350,7 +359,7 @@ struct place {
   std::size_t size{0};
 };
 
-/** @brief What comes from the client, and the key for that. */
+/** @brief What comes from the other side, and the key for that. */
 template <typename Cipher> class RELOCO_POINTER receiver {
 public:
   explicit receiver(span<std::byte> room RELOCO_LIFETIMEBOUND) noexcept : in_(room) {}
@@ -361,7 +370,7 @@ public:
   [[nodiscard]] std::size_t capacity() const noexcept { return in_.size(); }
   [[nodiscard]] span<std::byte> room() noexcept RELOCO_LIFETIMEBOUND { return in_.subspan(end_); }
   void received(std::size_t count) noexcept {
-    RELOCO_ASSERT(count <= in_.size() - end_, "ssh_server: received more than there was room for");
+    RELOCO_ASSERT(count <= in_.size() - end_, "ssh: received more than there was room for");
     end_ += count;
   }
   void set_key(span<const std::byte> iv_and_key) noexcept { opens_.emplace(iv_and_key); }
@@ -472,7 +481,7 @@ private:
   optional<Cipher> opens_{};
 };
 
-/** @brief What goes to the client, and the key for that. */
+/** @brief What goes to the other side, and the key for that. */
 template <typename Cipher> class RELOCO_POINTER sender {
 public:
   explicit sender(span<std::byte> room RELOCO_LIFETIMEBOUND) noexcept : out_(room) {}
@@ -489,7 +498,7 @@ public:
     return out_.subspan(begin_, end_ - begin_);
   }
   void sent(std::size_t count) noexcept {
-    RELOCO_ASSERT(count <= end_ - begin_, "ssh_server: sent more than there was");
+    RELOCO_ASSERT(count <= end_ - begin_, "ssh: sent more than there was");
     held_ = false;
     begin_ += count;
     if (begin_ == end_) {
@@ -581,6 +590,184 @@ inline void hash_bytes(sha256_hasher &hash, span<const std::byte> v) noexcept {
   hash.update(v);
 }
 
+/** @brief The size of a key as messages have it. */
+template <pk_kind Kind> [[nodiscard]] constexpr std::size_t key_blob_size() noexcept {
+  const auto names = names_of(Kind);
+  return 4 + names.key.size() + (names.curve.empty() ? 0 : 4 + names.curve.size()) + 4 + pk_public_size(Kind);
+}
+template <pk_kind Kind> void write_key_blob(writer &w, const signer<Kind> &of) noexcept {
+  const auto names = names_of(Kind);
+  w.text(names.key);
+  if (!names.curve.empty()) {
+    w.text(names.curve);
+  }
+  const auto key = of.public_key();
+  w.bytes(key ? key->as_span() : span<const std::byte>()); // sign fails too if there is none
+}
+/** @brief Signs @p message, and writes the signature as messages have it. */
+template <pk_kind Kind>
+[[nodiscard]] RELOCO_NOINLINE result<void> sign(writer &w, signer<Kind> &key, span<const std::byte> message) noexcept {
+  RELOCO_ASSIGN_OR_RETURN(const auto made, key.sign(message));
+  const string_view name = names_of(Kind).key;
+  if constexpr (is_ecdsa(Kind)) {
+    array<std::byte, 2 * (5 + pk_secret_size(Kind))> numbers{};
+    writer n(numbers.as_span());
+    n.big_number(made.as_span().first(made.size() / 2));
+    n.big_number(made.as_span().subspan(made.size() / 2));
+    const std::size_t size = n.size();
+    w.number(static_cast<std::uint32_t>(8 + name.size() + size));
+    w.text(name);
+    w.bytes(numbers.as_span().first(size));
+  } else {
+    w.number(static_cast<std::uint32_t>(8 + name.size() + made.size()));
+    w.text(name);
+    w.bytes(made.as_span());
+  }
+  return {};
+}
+/** @brief One of the keys that come from the secret @p k, which its letter names. */
+[[nodiscard]] RELOCO_NOINLINE inline result<void> derive(const sha256_digest &session, span<const std::byte> k,
+                                                         const sha256_digest &h, char letter,
+                                                         span<std::byte> out) noexcept {
+  const array<std::byte, 1> which{static_cast<std::byte>(letter)};
+  sha256_hasher hash;
+  hash.update(k).update(h.as_span()).update(which.as_span()).update(session.as_span());
+  RELOCO_ASSIGN_OR_RETURN(auto digest, hash.finish());
+  out.copy_from(digest.as_span().first(out.size()));
+  secure_wipe(digest);
+  return {};
+}
+/** @brief What `cipher` begins with: 'A' and 'C' for what a client sends, 'B' and 'D' for what a server does. */
+[[nodiscard]] inline result<void> derive_pair(const sha256_digest &session, span<const std::byte> k,
+                                              const sha256_digest &h, bool of_client, span<std::byte> out) noexcept {
+  RELOCO_RETURN_IF_ERROR(derive(session, k, h, of_client ? 'A' : 'B', out.first(iv_size)));
+  return derive(session, k, h, of_client ? 'C' : 'D', out.subspan(iv_size));
+}
+
+/** @brief The names in the first message of the other side. */
+struct RELOCO_POINTER hello {
+  string_view exchanges;
+  string_view keys;
+  bool can_talk{false}; // has our cipher, and needs no compression
+  bool guessed{false};
+};
+[[nodiscard]] inline result<hello> read_hello(span<const std::byte> payload RELOCO_LIFETIMEBOUND) noexcept {
+  byte_reader in(payload);
+  hello h;
+  RELOCO_RETURN_IF_ERROR(in.try_skip(17));
+  RELOCO_ASSIGN_OR_RETURN(h.exchanges, read_text(in));
+  RELOCO_ASSIGN_OR_RETURN(h.keys, read_text(in));
+  RELOCO_ASSIGN_OR_RETURN(const string_view ciphers_in, read_text(in));
+  RELOCO_ASSIGN_OR_RETURN(const string_view ciphers_out, read_text(in));
+  RELOCO_RETURN_IF_ERROR(read_bytes(in));
+  RELOCO_RETURN_IF_ERROR(read_bytes(in));
+  RELOCO_ASSIGN_OR_RETURN(const string_view packers_in, read_text(in));
+  RELOCO_ASSIGN_OR_RETURN(const string_view packers_out, read_text(in));
+  RELOCO_RETURN_IF_ERROR(read_bytes(in));
+  RELOCO_RETURN_IF_ERROR(read_bytes(in));
+  RELOCO_ASSIGN_OR_RETURN(h.guessed, read_bool(in));
+  h.can_talk = has_name(ciphers_in, cipher_name) && has_name(ciphers_out, cipher_name) &&
+               has_name(packers_in, "none") && has_name(packers_out, "none");
+  return h;
+}
+
+/** @brief How much the two may send on the channel, and what came of that. */
+struct channel {
+  std::uint32_t theirs{0}; // the other side's number of it
+  std::uint32_t window_out{0};
+  std::uint32_t max_out{0};
+  std::uint32_t window_in{0};
+  std::uint32_t used{0}; // and not given back yet
+  bool blocked{false};   // something could not be sent
+  bool input_ended{false};
+
+  [[nodiscard]] result<void> take_window(byte_reader &in) noexcept {
+    RELOCO_ASSIGN_OR_RETURN(const std::uint32_t more, in.try_read_be<std::uint32_t>());
+    if (more > UINT32_MAX - window_out) {
+      return reloco::unexpected(error::bad_message);
+    }
+    window_out += more;
+    return {};
+  }
+  [[nodiscard]] result<span<const std::byte>> take_data(byte_reader &in, std::uint8_t type) noexcept {
+    if (type == msg_more_data) {
+      RELOCO_RETURN_IF_ERROR(in.try_skip(4));
+    }
+    RELOCO_ASSIGN_OR_RETURN(const auto data, read_bytes(in));
+    if (data.size() > window_in || input_ended) {
+      return reloco::unexpected(error::bad_message);
+    }
+    window_in -= static_cast<std::uint32_t>(data.size());
+    used += static_cast<std::uint32_t>(data.size());
+    return data;
+  }
+  /** @brief Lets the other side send again what it has sent, once that is half of @p window. */
+  template <typename Cipher> [[nodiscard]] result<void> give_back(sender<Cipher> &to, std::uint32_t window) noexcept {
+    if (used == 0 || used < window / 2) {
+      return {};
+    }
+    writer w(to.message(msg_window));
+    w.number(theirs);
+    w.number(used);
+    window_in += used;
+    used = 0;
+    return to.send(w.finish());
+  }
+  template <typename Cipher>
+  [[nodiscard]] result<std::size_t> write(sender<Cipher> &to, span<const std::byte> data, bool errors,
+                                          bool may_send) noexcept {
+    const std::size_t head = errors ? 12 : 8;
+    const std::size_t room = to.free_room();
+    blocked = !data.empty();
+    if (!may_send || room <= saturating_sum(to.around, head)) {
+      return std::size_t{0};
+    }
+    const std::size_t n = std::min({data.size(), room - to.around - head, static_cast<std::size_t>(window_out),
+                                    static_cast<std::size_t>(max_out)});
+    if (n == 0) {
+      return n;
+    }
+    writer w(to.message(errors ? msg_more_data : msg_data));
+    w.number(theirs);
+    if (errors) {
+      w.number(1);
+    }
+    w.bytes(data.first(n));
+    RELOCO_RETURN_IF_ERROR(to.send(w.finish()));
+    window_out -= static_cast<std::uint32_t>(n);
+    blocked = n != data.size();
+    return n;
+  }
+};
+/** @brief Sends a message of nothing but the channel's number. */
+template <typename Cipher>
+[[nodiscard]] result<void> send_channel(sender<Cipher> &to, std::uint32_t channel, std::uint8_t type) noexcept {
+  writer w(to.message(type));
+  w.number(channel);
+  return to.send(w.finish());
+}
+template <typename Cipher> void say_goodbye(sender<Cipher> &to, std::uint32_t reason) noexcept {
+  writer w(to.message(msg_disconnect));
+  w.number(reason);
+  w.text({});
+  w.text({});
+  (void)to.send(w.finish()); // without room the other side is not told
+}
+
+using random_source = function_ref<result<void>(span<std::byte>)>;
+/** @brief Makes a half of the secret in @p ours, and the secret with @p theirs. */
+[[nodiscard]] RELOCO_NOINLINE inline result<x25519_shared_secret>
+agree_curve(const random_source &random_of, span<const std::byte> theirs, span<std::byte> ours) noexcept {
+  secret<array<std::byte, 32>> random;
+  RELOCO_RETURN_IF_ERROR(random_of(random.expose_mut().as_span()));
+  x25519 me(random.expose().as_span());
+  RELOCO_ASSIGN_OR_RETURN(const x25519_public_key mine, me.public_key());
+  ours.copy_from(mine.as_span());
+  x25519_public_key them{};
+  them.as_span().copy_from(theirs);
+  return me.agree(them);
+}
+
 struct no_kem {};
 
 /** @brief That of AES-256-GCM, by way of a parameter, as a program that only includes this may have no library for it.
@@ -637,13 +824,16 @@ public:
   /** @brief Whether something that `write` or `finish` could not do may be done now; true once, as for the event
    * `writable`, for when bytes were sent while nothing is received. */
   [[nodiscard]] bool take_writable() noexcept {
-    if (!blocked_ || !program_ || closing_ || stage_ != stage::open || exchange_ != exchange::none ||
-        window_out_ == 0 || output_.free_room() < min_room / 2) {
+    if (!flow_.blocked || !program_ || closing_ || stage_ != stage::open || exchange_ != exchange::none ||
+        flow_.window_out == 0 || output_.free_room() < min_room / 2) {
       return false;
     }
-    blocked_ = false;
+    flow_.blocked = false;
     return true;
   }
+
+  /** @brief Whether the last `next` found no whole message. If not, it waits for `output` to be sent. */
+  [[nodiscard]] bool needs_input() const noexcept { return needs_input_; }
 
   /**
    * @brief What happens next, by what was received. `busy`: there is no room for answers, so send `output` first. Any
@@ -652,6 +842,7 @@ public:
    * message or too many logins, `message_too_large` if there is no room for a message.
    */
   [[nodiscard]] RELOCO_NOINLINE result<ssh_event> next() & noexcept RELOCO_LIFETIMEBOUND {
+    needs_input_ = false;
     if (stage_ == stage::over) {
       if (why_.has_value()) {
         return reloco::unexpected(*why_);
@@ -675,6 +866,7 @@ public:
         return reloco::unexpected(fail(more.error()));
       }
       if (!*more) {
+        needs_input_ = true;
         return event(take_writable() ? kind::writable : kind::none);
       }
       if (line) {
@@ -734,13 +926,13 @@ public:
       return reloco::unexpected(error::invalid_state);
     }
     if (exchange_ != exchange::none || output_.free_room() < 256) {
-      blocked_ = true;
+      flow_.blocked = true;
       return reloco::unexpected(error::try_again);
     }
     closing_ = true;
     {
       detail::ssh::writer w(output_.message(detail::ssh::msg_channel_request));
-      w.number(theirs_);
+      w.number(flow_.theirs);
       w.text("exit-status");
       w.byte(0);
       w.number(status);
@@ -752,7 +944,7 @@ public:
   /** @brief Ends everything; `output` tells the client. */
   void disconnect() noexcept {
     if (stage_ != stage::over) {
-      say_goodbye(11);
+      detail::ssh::say_goodbye(output_, 11);
       stage_ = stage::over;
     }
   }
@@ -780,35 +972,20 @@ private:
     if (q != question::nothing) {
       return refuse_login();
     }
-    if (used_ != 0 && used_ >= settings_.window / 2 && !closing_) {
-      detail::ssh::writer w(output_.message(detail::ssh::msg_window));
-      w.number(theirs_);
-      w.number(used_);
-      window_in_ += used_;
-      used_ = 0;
-      return output_.send(w.finish());
-    }
-    return {};
+    return closing_ ? result<void>() : flow_.give_back(output_, settings_.window);
   }
   [[nodiscard]] error fail(error e) noexcept {
     // A message that ends too early is what these mean here.
     const error shown = e == error::out_of_bounds ? error::bad_message : e;
     if (stage_ != stage::over) {
-      say_goodbye(shown == error::unsupported_operation ? 3U
-                  : too_many_                           ? 14U
-                  : shown == error::security_violation  ? 5U
-                                                        : 2U);
+      detail::ssh::say_goodbye(output_, shown == error::unsupported_operation ? 3U
+                                        : too_many_                           ? 14U
+                                        : shown == error::security_violation  ? 5U
+                                                                              : 2U);
       stage_ = stage::over;
       why_ = shown;
     }
     return shown;
-  }
-  void say_goodbye(std::uint32_t reason) noexcept {
-    detail::ssh::writer w(output_.message(detail::ssh::msg_disconnect));
-    w.number(reason);
-    w.text({});
-    w.text({});
-    (void)output_.send(w.finish()); // without room the client is not told
   }
 
   // What is received.
@@ -920,29 +1097,16 @@ private:
     return output_.send(w.finish());
   }
   [[nodiscard]] result<void> handle_hello() noexcept {
-    byte_reader in(input_.payload());
-    RELOCO_RETURN_IF_ERROR(in.try_skip(17));
-    RELOCO_ASSIGN_OR_RETURN(const string_view exchanges, detail::ssh::read_text(in));
-    RELOCO_ASSIGN_OR_RETURN(const string_view keys, detail::ssh::read_text(in));
-    RELOCO_ASSIGN_OR_RETURN(const string_view ciphers_in, detail::ssh::read_text(in));
-    RELOCO_ASSIGN_OR_RETURN(const string_view ciphers_out, detail::ssh::read_text(in));
-    RELOCO_RETURN_IF_ERROR(detail::ssh::read_bytes(in));
-    RELOCO_RETURN_IF_ERROR(detail::ssh::read_bytes(in));
-    RELOCO_ASSIGN_OR_RETURN(const string_view packers_in, detail::ssh::read_text(in));
-    RELOCO_ASSIGN_OR_RETURN(const string_view packers_out, detail::ssh::read_text(in));
-    RELOCO_RETURN_IF_ERROR(detail::ssh::read_bytes(in));
-    RELOCO_RETURN_IF_ERROR(detail::ssh::read_bytes(in));
-    RELOCO_ASSIGN_OR_RETURN(const bool guessed, detail::ssh::read_bool(in));
+    RELOCO_ASSIGN_OR_RETURN(const auto theirs, detail::ssh::read_hello(input_.payload()));
+    const string_view exchanges = theirs.exchanges;
     const string_view key = detail::ssh::names_of(Kind).key;
     const string_view chosen = choose(exchanges);
-    if (chosen.empty() || !detail::ssh::has_name(keys, key) ||
-        !detail::ssh::has_name(ciphers_in, detail::ssh::cipher_name) ||
-        !detail::ssh::has_name(ciphers_out, detail::ssh::cipher_name) || !detail::ssh::has_name(packers_in, "none") ||
-        !detail::ssh::has_name(packers_out, "none")) {
+    if (chosen.empty() || !detail::ssh::has_name(theirs.keys, key) || !theirs.can_talk) {
       return failed(error::unsupported_operation);
     }
     hybrid_ = chosen == detail::ssh::hybrid_name;
-    skip_guess_ = guessed && (detail::ssh::first_name(exchanges) != chosen || detail::ssh::first_name(keys) != key);
+    skip_guess_ =
+        theirs.guessed && (detail::ssh::first_name(exchanges) != chosen || detail::ssh::first_name(theirs.keys) != key);
     if (stage_ == stage::keys) {
       strict_ = detail::ssh::has_name(exchanges, "kex-strict-c-v00@openssh.com");
       if (strict_ && input_.number() != 0) {
@@ -1001,9 +1165,9 @@ private:
     {
       const span<std::byte> room = output_.message(detail::ssh::msg_kex_reply);
       detail::ssh::writer w(room);
-      const std::size_t blob = host_blob_size();
+      constexpr std::size_t blob = detail::ssh::key_blob_size<Kind>();
       w.number(static_cast<std::uint32_t>(blob));
-      write_host_blob(w, key_);
+      detail::ssh::write_key_blob(w, key_);
       hash_->update(room.first(w.size()));
       detail::ssh::hash_bytes(*hash_, theirs);
       const std::size_t at = w.size();
@@ -1017,7 +1181,7 @@ private:
       RELOCO_ASSIGN_OR_RETURN(h, hash_->finish());
       hash_.reset();
       detail::ssh::writer rest(room.subspan(at + 4 + half));
-      RELOCO_RETURN_IF_ERROR(sign(rest, key_, h));
+      RELOCO_RETURN_IF_ERROR(detail::ssh::sign(rest, key_, h.as_span()));
       if (!rest.ok()) {
         return failed(error::busy);
       }
@@ -1044,8 +1208,8 @@ private:
         RELOCO_ASSIGN_OR_RETURN(const auto first,
                                 post_quantum.encapsulate(theirs.first(kem_key_size), random.expose().as_span(),
                                                          ours.first(kem_ciphertext_size)));
-        RELOCO_ASSIGN_OR_RETURN(
-            const auto second, agree_curve(random_of, theirs.subspan(kem_key_size), ours.subspan(kem_ciphertext_size)));
+        RELOCO_ASSIGN_OR_RETURN(const auto second, detail::ssh::agree_curve(random_of, theirs.subspan(kem_key_size),
+                                                                            ours.subspan(kem_ciphertext_size)));
         sha256_hasher both;
         RELOCO_ASSIGN_OR_RETURN(auto mixed,
                                 both.update(first.expose().as_span()).update(second.expose().as_span()).finish());
@@ -1054,77 +1218,18 @@ private:
         return w.size();
       }
     }
-    RELOCO_ASSIGN_OR_RETURN(const auto only, agree_curve(random_of, theirs, ours));
+    RELOCO_ASSIGN_OR_RETURN(const auto only, detail::ssh::agree_curve(random_of, theirs, ours));
     w.big_number(only.expose().as_span());
     return w.size();
   }
-  [[nodiscard]] RELOCO_NOINLINE static result<x25519_shared_secret>
-  agree_curve(const ssh_random &random_of, span<const std::byte> theirs, span<std::byte> ours) noexcept {
-    secret<array<std::byte, 32>> random;
-    RELOCO_RETURN_IF_ERROR(random_of(random.expose_mut().as_span()));
-    x25519 me(random.expose().as_span());
-    RELOCO_ASSIGN_OR_RETURN(const x25519_public_key mine, me.public_key());
-    ours.copy_from(mine.as_span());
-    x25519_public_key them{};
-    them.as_span().copy_from(theirs);
-    return me.agree(them);
-  }
-  [[nodiscard]] static constexpr std::size_t host_blob_size() noexcept {
-    const auto names = detail::ssh::names_of(Kind);
-    return 4 + names.key.size() + (names.curve.empty() ? 0 : 4 + names.curve.size()) + 4 + detail::pk_public_size(Kind);
-  }
-  static void write_host_blob(detail::ssh::writer &w, const host_key &host) noexcept {
-    const auto names = detail::ssh::names_of(Kind);
-    w.text(names.key);
-    if (!names.curve.empty()) {
-      w.text(names.curve);
-    }
-    const auto key = host.public_key();
-    w.bytes(key ? key->as_span() : span<const std::byte>()); // sign fails too if there is none
-  }
-  [[nodiscard]] RELOCO_NOINLINE static result<void> sign(detail::ssh::writer &w, host_key &host,
-                                                         const sha256_digest &h) noexcept {
-    RELOCO_ASSIGN_OR_RETURN(const auto made, host.sign(h.as_span()));
-    const string_view name = detail::ssh::names_of(Kind).key;
-    if constexpr (detail::is_ecdsa(Kind)) {
-      array<std::byte, 2 * (5 + detail::pk_secret_size(Kind))> numbers{};
-      detail::ssh::writer n(numbers.as_span());
-      n.big_number(made.as_span().first(made.size() / 2));
-      n.big_number(made.as_span().subspan(made.size() / 2));
-      const std::size_t size = n.size();
-      w.number(static_cast<std::uint32_t>(8 + name.size() + size));
-      w.text(name);
-      w.bytes(numbers.as_span().first(size));
-    } else {
-      w.number(static_cast<std::uint32_t>(8 + name.size() + made.size()));
-      w.text(name);
-      w.bytes(made.as_span());
-    }
-    return {};
-  }
   [[nodiscard]] result<void> make_keys(span<const std::byte> k, const sha256_digest &h) noexcept {
     secret<array<std::byte, cipher::material>> made;
-    RELOCO_RETURN_IF_ERROR(derive(session_, k, h, 'A', next_opens_.expose_mut().as_span().first(detail::ssh::iv_size)));
-    RELOCO_RETURN_IF_ERROR(
-        derive(session_, k, h, 'C', next_opens_.expose_mut().as_span().subspan(detail::ssh::iv_size)));
-    RELOCO_RETURN_IF_ERROR(derive(session_, k, h, 'B', made.expose_mut().as_span().first(detail::ssh::iv_size)));
-    RELOCO_RETURN_IF_ERROR(derive(session_, k, h, 'D', made.expose_mut().as_span().subspan(detail::ssh::iv_size)));
+    RELOCO_RETURN_IF_ERROR(detail::ssh::derive_pair(session_, k, h, true, next_opens_.expose_mut().as_span()));
+    RELOCO_RETURN_IF_ERROR(detail::ssh::derive_pair(session_, k, h, false, made.expose_mut().as_span()));
     output_.set_key(made.expose().as_span());
     exchange_ = exchange::confirm;
     return {};
   }
-  [[nodiscard]] RELOCO_NOINLINE static result<void> derive(const sha256_digest &session, span<const std::byte> k,
-                                                           const sha256_digest &h, char letter,
-                                                           span<std::byte> out) noexcept {
-    const array<std::byte, 1> which{static_cast<std::byte>(letter)};
-    sha256_hasher hash;
-    hash.update(k).update(h.as_span()).update(which.as_span()).update(session.as_span());
-    RELOCO_ASSIGN_OR_RETURN(auto digest, hash.finish());
-    out.copy_from(digest.as_span().first(out.size()));
-    secure_wipe(digest);
-    return {};
-  }
-
   // Logins.
 
   [[nodiscard]] result<void> refuse_login() noexcept {
@@ -1226,25 +1331,11 @@ private:
       return failed(error::bad_message);
     }
     switch (type) {
-    case detail::ssh::msg_window: {
-      RELOCO_ASSIGN_OR_RETURN(const std::uint32_t more, in.try_read_be<std::uint32_t>());
-      if (more > UINT32_MAX - window_out_) {
-        return failed(error::bad_message);
-      }
-      window_out_ += more;
-      return {};
-    }
+    case detail::ssh::msg_window:
+      return flow_.take_window(in);
     case detail::ssh::msg_data:
     case detail::ssh::msg_more_data: {
-      if (type == detail::ssh::msg_more_data) {
-        RELOCO_RETURN_IF_ERROR(in.try_skip(4));
-      }
-      RELOCO_ASSIGN_OR_RETURN(const auto data, detail::ssh::read_bytes(in));
-      if (data.size() > window_in_ || input_ended_) {
-        return failed(error::bad_message);
-      }
-      window_in_ -= static_cast<std::uint32_t>(data.size());
-      used_ += static_cast<std::uint32_t>(data.size());
+      RELOCO_ASSIGN_OR_RETURN(const auto data, flow_.take_data(in, type));
       if (type == detail::ssh::msg_data && program_ && !closing_ && !data.empty()) {
         e.kind = kind::data;
         e.data = data;
@@ -1252,7 +1343,7 @@ private:
       return {};
     }
     case detail::ssh::msg_eof:
-      input_ended_ = true;
+      flow_.input_ended = true;
       e.kind = program_ ? kind::end_of_input : kind::none;
       return {};
     case detail::ssh::msg_close:
@@ -1284,16 +1375,15 @@ private:
     }
     channel_ = true;
     closing_ = false;
-    input_ended_ = false;
-    theirs_ = theirs;
-    window_out_ = window;
-    max_out_ = max_packet;
-    window_in_ = settings_.window;
-    used_ = 0;
+    flow_ = {};
+    flow_.theirs = theirs;
+    flow_.window_out = window;
+    flow_.max_out = max_packet;
+    flow_.window_in = settings_.window;
     detail::ssh::writer w(output_.message(detail::ssh::msg_channel_confirm));
     w.number(theirs);
     w.number(0);
-    w.number(window_in_);
+    w.number(flow_.window_in);
     w.number(static_cast<std::uint32_t>(std::min<std::size_t>(input_.capacity() - 128, 32768)));
     return output_.send(w.finish());
   }
@@ -1326,58 +1416,35 @@ private:
       RELOCO_ASSIGN_OR_RETURN(e.columns, in.try_read_be<std::uint32_t>());
       RELOCO_ASSIGN_OR_RETURN(e.rows, in.try_read_be<std::uint32_t>());
       e.kind = terminal ? kind::terminal : kind::resized;
-      return answer_to(output_, theirs_, wants_answer_, true); // `e` has a part of what was received
+      return answer_to(output_, flow_.theirs, wants_answer_, true); // `e` has a part of what was received
     }
     if (type == "signal") {
       RELOCO_ASSIGN_OR_RETURN(e.text, detail::ssh::read_text(in));
       e.kind = kind::signal;
-      return answer_to(output_, theirs_, wants_answer_, true);
+      return answer_to(output_, flow_.theirs, wants_answer_, true);
     }
     return answer(false);
   }
-  [[nodiscard]] result<void> answer(bool yes) noexcept { return answer_to(output_, theirs_, wants_answer_, yes); }
+  [[nodiscard]] result<void> answer(bool yes) noexcept { return answer_to(output_, flow_.theirs, wants_answer_, yes); }
   [[nodiscard]] static result<void> answer_to(detail::ssh::sender<cipher> &to, std::uint32_t channel, bool wanted,
                                               bool yes) noexcept {
     if (!wanted) {
       return {};
     }
-    return send_channel(to, channel, yes ? detail::ssh::msg_channel_success : detail::ssh::msg_channel_failure);
+    return detail::ssh::send_channel(to, channel,
+                                     yes ? detail::ssh::msg_channel_success : detail::ssh::msg_channel_failure);
   }
 
   // What is sent.
 
-  [[nodiscard]] result<void> send_channel(std::uint8_t type) noexcept { return send_channel(output_, theirs_, type); }
-  [[nodiscard]] static result<void> send_channel(detail::ssh::sender<cipher> &to, std::uint32_t channel,
-                                                 std::uint8_t type) noexcept {
-    detail::ssh::writer w(to.message(type));
-    w.number(channel);
-    return to.send(w.finish());
+  [[nodiscard]] result<void> send_channel(std::uint8_t type) noexcept {
+    return detail::ssh::send_channel(output_, flow_.theirs, type);
   }
   [[nodiscard]] result<std::size_t> write_to(span<const std::byte> data, bool errors) noexcept {
     if (!program_ || closing_) {
       return reloco::unexpected(error::invalid_state);
     }
-    const std::size_t head = errors ? 12 : 8;
-    const std::size_t room = output_.free_room();
-    blocked_ = !data.empty();
-    if (exchange_ != exchange::none || room <= saturating_sum(output_.around, head)) {
-      return std::size_t{0};
-    }
-    const std::size_t n = std::min({data.size(), room - output_.around - head, static_cast<std::size_t>(window_out_),
-                                    static_cast<std::size_t>(max_out_)});
-    if (n == 0) {
-      return n;
-    }
-    detail::ssh::writer w(output_.message(errors ? detail::ssh::msg_more_data : detail::ssh::msg_data));
-    w.number(theirs_);
-    if (errors) {
-      w.number(1);
-    }
-    w.bytes(data.first(n));
-    RELOCO_RETURN_IF_ERROR(output_.send(w.finish()));
-    window_out_ -= static_cast<std::uint32_t>(n);
-    blocked_ = n != data.size();
-    return n;
+    return flow_.write(output_, data, errors, exchange_ == exchange::none);
   }
 
   host_key &key_;
@@ -1391,6 +1458,7 @@ private:
   question question_{question::nothing};
   bool hybrid_{false};
   bool strict_{false};
+  bool needs_input_{false};
   bool skip_guess_{false};
   bool has_password_{false};
   bool too_many_{false};
@@ -1402,14 +1470,8 @@ private:
   bool channel_{false};
   bool program_{false};
   bool closing_{false};
-  bool input_ended_{false};
-  bool blocked_{false};
   bool wants_answer_{false};
-  std::uint32_t theirs_{0}; // the client's number of the channel
-  std::uint32_t window_out_{0};
-  std::uint32_t max_out_{0};
-  std::uint32_t window_in_{0};
-  std::uint32_t used_{0}; // and not given back yet
+  detail::ssh::channel flow_{};
 
   array<std::byte, 16> cookie_{};
   array<std::byte, 255> version_{};

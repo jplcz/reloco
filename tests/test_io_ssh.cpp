@@ -20,6 +20,7 @@
 #include <reloco/optional.hpp>
 #include <reloco/span.hpp>
 #include <reloco/ssh.hpp>
+#include <reloco/ssh_client.hpp>
 #include <reloco/string_view.hpp>
 
 #include <cstddef>
@@ -291,6 +292,84 @@ TEST(IoSshEnds, WhenTheClientIsGone) {
   ASSERT_TRUE(run_ready(r, duration::from_millis(0)));
   EXPECT_EQ(*s.ended, error::connection_reset);
 }
+/** @brief Runs a command that says its input again, and types something. */
+class visitor {
+public:
+  visitor(const reactor &r RELOCO_LIFETIMEBOUND, const stream_type &s RELOCO_LIFETIMEBOUND)
+      : in_(4096), out_(4096), client_(reloco::ssh_random(count_up), in_, out_), ssh_(r, s, client_) {}
+  visitor(const visitor &) = delete;
+  visitor &operator=(const visitor &) = delete;
+  ~visitor() = default;
+
+  void run() const noexcept {
+    ssh_->start_next([this](const reloco::result<reloco::ssh_event> &e) noexcept { on(e); });
+  }
+
+  const test_cell<std::string> got{};
+  const test_cell<int> status{-1};
+  const test_cell<bool> gone{false};
+
+private:
+  void on(const reloco::result<reloco::ssh_event> &e) const noexcept {
+    if (!e || e->kind == ssh_event_kind::disconnected) {
+      *gone = e.has_value();
+      return;
+    }
+    switch (e->kind) {
+    case ssh_event_kind::host:
+      EXPECT_TRUE(ssh_->allow());
+      break;
+    case ssh_event_kind::login:
+      EXPECT_TRUE(ssh_->log_in("admin", "secret"));
+      break;
+    case ssh_event_kind::ready:
+      EXPECT_TRUE(ssh_->shell());
+      break;
+    case ssh_event_kind::started:
+      EXPECT_EQ(ssh_->write(string_view("hello, q").as_bytes()), std::size_t{8});
+      break;
+    case ssh_event_kind::data:
+      for (const std::byte b : e->data) {
+        got->push_back(std::to_integer<char>(b));
+      }
+      break;
+    case ssh_event_kind::exited:
+      *status = static_cast<int>(e->status);
+      break;
+    case ssh_event_kind::closed:
+      ssh_->disconnect();
+      break;
+    default:
+      break;
+    }
+    run();
+  }
+
+  blob in_;
+  blob out_;
+  reloco::ssh_client client_;
+  const test_cell<io::ssh_connection<stream_type, reloco::ssh_client>> ssh_;
+};
+TEST_P(IoSsh, ClientFromStartToEnd) {
+  reactor r;
+  ASSERT_TRUE(r.open());
+  io::memory_stream_pair<reactor> pair(r);
+  ASSERT_TRUE(pair.open(GetParam()));
+  const stream_type here = pair.first();
+  const stream_type there = pair.second();
+  shell s(r, here);
+  s.run();
+  visitor v(r, there);
+  v.run();
+  for (int i = 0; i < 100 && !*v.gone; ++i) {
+    ASSERT_TRUE(run_ready(r, duration::from_millis(0)));
+  }
+  EXPECT_EQ(*v.got, "hello, q");
+  EXPECT_EQ(*v.status, 4);
+  EXPECT_TRUE(*v.gone);
+  EXPECT_FALSE(s.ended->has_value());
+}
+
 #if RELOCO_HAS_COROUTINES
 reloco::task<void> count_events(const reactor &r, const stream_type &s, server_type &server, int &events) {
   io::ssh_connection ssh(r, s, server);

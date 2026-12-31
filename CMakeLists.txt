@@ -809,7 +809,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
             tests/test_suit.cpp tests/test_merkle_tree.cpp tests/test_rsa.cpp tests/test_password.cpp tests/test_x509.cpp
             tests/test_cms.cpp tests/test_x509_request.cpp tests/test_x509_revocation.cpp tests/test_webauthn.cpp tests/test_snmp.cpp
             tests/test_post_quantum.cpp tests/test_lms.cpp
-            tests/test_noise.cpp tests/test_ssh.cpp tests/test_io_ssh.cpp
+            tests/test_noise.cpp tests/test_ssh.cpp tests/test_ssh_client.cpp tests/test_io_ssh.cpp
             tests/test_http_parts.cpp
             tests/test_jwt.cpp
             tests/test_one_time_password.cpp)

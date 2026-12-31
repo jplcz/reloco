@@ -5,7 +5,8 @@
 #pragma once
 
 /** @file ssh.hpp
- * @brief The SSH server of `ssh.hpp` on a connection: a TCP one, or any stream (`stream.hpp`).
+ * @brief The SSH server of `ssh.hpp`, or the client of `ssh_client.hpp`, on a connection: a TCP one, or any stream
+ * (`stream.hpp`).
  *
  * @code
  * reloco::task<void> session(reloco::net::tcp_connection peer, io::server_signals<reactor> end) {
@@ -25,12 +26,25 @@
  * }
  * @endcode
  *
+ * With a client the events are those of `ssh_client.hpp`, and so is what may be done after each:
+ *
+ * @code
+ *   reloco::ssh_client client(random, in_room, out_room);
+ *   io::ssh_connection ssh(r, stream, client);
+ *   while (auto e = co_await ssh.next()) {
+ *     switch (e->kind) {
+ *     case ssh_event_kind::host: if (is_known(e->key)) ok = ssh.allow(); break;
+ *     case ssh_event_kind::login: if (tries++ == 0) ok = ssh.log_in("admin", key); break;
+ *     case ssh_event_kind::ready: ok = ssh.run("uname -a"); break;
+ *     ...
+ * @endcode
+ *
  * In C++17 `start_next` does the same with a handler, `void(result<ssh_event>) noexcept`, which calls it again.
  *
  * - There is never an event of the kind `none`. What the server has to say is sent by itself, also between events.
  * - `write` may be called at any time, for output that comes from elsewhere. It takes what fits: keep the rest until
  * the event `writable`.
- * - Whoever has not logged in after `ssh_options::login` is thrown out: `timed_out`.
+ * - Without a login after `ssh_options::login` it is over: `timed_out`.
  * - All of it belongs to the thread of the reactor, so this does not work with a `multi_threaded` one.
  */
 
@@ -44,8 +58,10 @@
 #include "../optional.hpp"
 #include "../optional_ref.hpp"
 #include "../send_sync.hpp"
+#include "../signature.hpp"
 #include "../span.hpp"
 #include "../ssh.hpp"
+#include "../string_view.hpp"
 #include "detail/http_channel.hpp"
 #include "stream.hpp"
 
@@ -57,11 +73,11 @@
 namespace reloco::io {
 
 struct ssh_options {
-  optional<duration> login{duration::from_secs(60)}; ///< For the client to log in; nothing: as long as it wants.
+  optional<duration> login{duration::from_secs(60)}; ///< For the login to be done; nothing: as long as it takes.
 };
 
-/** @brief Runs a @p Server, an `ssh_server` that has not been started, on @p Stream. Stays where it is made, and may be
- * destroyed at any time, also by its handler. */
+/** @brief Runs a @p Server, an `ssh_server` or `ssh_client` that has not been started, on @p Stream. Stays where it is
+ * made, and may be destroyed at any time, also by its handler. */
 template <typename Stream, typename Server> class RELOCO_POINTER ssh_connection {
 public:
   using reactor_type = typename Stream::reactor_type;
@@ -93,7 +109,7 @@ public:
 
   /**
    * @brief Waits for what happens next. The event is good until the next call. An error is the last thing that comes:
-   * one of `ssh_server::next`, one of the stream (`connection_reset` if the client is gone without a word), or
+   * one of `ssh_server::next`, one of the stream (`connection_reset` if the other side is gone without a word), or
    * `timed_out`. Close the connection after it, or after the event `disconnected`.
    */
   template <typename Handler> void start_next(Handler &&handler) noexcept {
@@ -111,7 +127,7 @@ public:
   }
 #endif
 
-  // Those of ssh_server, which send what there is.
+  // Those of ssh_server or ssh_client, which send what there is.
 
   [[nodiscard]] result<void> allow() noexcept {
     const auto done = server_.allow();
@@ -133,7 +149,48 @@ public:
     send();
     return done;
   }
-  /** @brief Ends everything. `next` gives `disconnected` once the client was told. */
+  [[nodiscard]] result<void> log_in(string_view user, string_view password) noexcept {
+    const auto done = server_.log_in(user, password);
+    send();
+    return done;
+  }
+  template <reloco::detail::pk_kind Kind>
+  [[nodiscard]] result<void> log_in(string_view user, reloco::detail::signer<Kind> &key) noexcept {
+    const auto done = server_.log_in(user, key);
+    send();
+    return done;
+  }
+  [[nodiscard]] result<void> terminal(string_view type, std::uint32_t columns, std::uint32_t rows) noexcept {
+    const auto done = server_.terminal(type, columns, rows);
+    send();
+    return done;
+  }
+  [[nodiscard]] result<void> resize(std::uint32_t columns, std::uint32_t rows) noexcept {
+    const auto done = server_.resize(columns, rows);
+    send();
+    return done;
+  }
+  [[nodiscard]] result<void> shell() noexcept {
+    const auto done = server_.shell();
+    send();
+    return done;
+  }
+  [[nodiscard]] result<void> run(string_view command) noexcept {
+    const auto done = server_.run(command);
+    send();
+    return done;
+  }
+  [[nodiscard]] result<void> subsystem(string_view name) noexcept {
+    const auto done = server_.subsystem(name);
+    send();
+    return done;
+  }
+  [[nodiscard]] result<void> end_input() noexcept {
+    const auto done = server_.end_input();
+    send();
+    return done;
+  }
+  /** @brief Ends everything. `next` gives `disconnected` once the other side was told. */
   void disconnect() noexcept {
     server_.disconnect();
     leaving_ = true;
@@ -189,14 +246,13 @@ private:
       handler_ = std::move(handler);
     }
     send();
-    if (writing_) {
-      return; // sent() goes on: only then there is surely room for the answers to all messages
-    }
     if (leaving_) {
-      deliver_next();
-    } else {
-      read();
-    }
+      if (!writing_) {
+        deliver_next();
+      }
+    } else if (server_.needs_input()) {
+      read(); // also while something is sent: the other side may do the same, and not read before
+    } // or else sent() goes on, once there is room for the answers
   }
   RELOCO_NOINLINE void begin() noexcept {
     begun_ = true;
