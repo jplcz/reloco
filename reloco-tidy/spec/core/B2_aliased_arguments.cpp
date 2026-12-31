@@ -45,6 +45,15 @@ void grow_holding_first(toy::vec<int> &dst, const first_of &first) {
     dst.push(i);
   sink(x);
 }
+// Calls both, so what one of them changes the other one sees.
+template <class F, class G> void run_both(F &&f, G &&g) {
+  f();
+  sink(static_cast<long>(g()));
+}
+template <class F, class G> void run_both_by_value(F f, G g) {
+  f();
+  sink(static_cast<long>(g()));
+}
 } // namespace b2
 
 // case: bad element_of_the_vector_it_grows run
@@ -212,4 +221,46 @@ void good_references_handed_out_apart() {
   b2::swap(one.get(), two.get());
   sink(a);
   sink(b);
+}
+
+// case: bad closure_that_writes_before_one_that_reads
+void bad_closure_that_writes_before_one_that_reads() {
+  toy::vec<int> v;
+  b2::run_both([&v] { v.push(1); }, [&v] { return v.size(); }); // expect: reloco-borrow
+}
+
+// case: bad closure_that_reads_before_one_that_writes
+void bad_closure_that_reads_before_one_that_writes() {
+  toy::vec<int> v;
+  b2::run_both_by_value([&v] { return v.size(); }, // expect: reloco-borrow
+                        [&v] {                     // expect: reloco-borrow
+                          v.push(1);
+                          return 0;
+                        });
+}
+
+// case: bad closures_by_value_that_write_and_read
+void bad_closures_by_value_that_write_and_read() {
+  toy::vec<int> v;
+  b2::run_both_by_value([&v] { v.push(1); }, [&v] { return v.size(); }); // expect: reloco-borrow
+}
+
+// case: good closures_that_only_read
+void good_closures_that_only_read() {
+  toy::vec<int> v;
+  b2::run_both([&v] { sink(static_cast<long>(v.size())); }, [&v] { return v.size(); });
+}
+
+// case: good closures_of_different_variables
+void good_closures_of_different_variables() {
+  toy::vec<int> v;
+  toy::vec<int> w;
+  b2::run_both([&v] { v.push(1); }, [&w] { return w.size(); });
+}
+
+// case: good closure_that_reads_a_copy
+void good_closure_that_reads_a_copy() {
+  toy::vec<int> v;
+  const auto size = v.size();
+  b2::run_both([&v] { v.push(1); }, [size] { return size; });
 }

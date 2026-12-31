@@ -1943,6 +1943,26 @@ private:
       emit(std::move(op));
     }
     hold(true);
+    // What one closure writes and another one only reads: both borrows last for the whole call (Rust: E0502). If both
+    // write it, taking the second borrow was the conflict. A closure's own loans do not count (`via`).
+    for (const auto &[pl, le] : closureWrites) {
+      bool readByAnother = false;
+      for (auto [p, a] : others)
+        if (const LambdaExpr *other = closureOf(a); other && other != le)
+          for (const LambdaCapture &c : other->captures())
+            if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef &&
+                !facts_.lambdaWritesCapture(other, c.getCapturedVar()))
+              if (auto id = varLocal(c.getCapturedVar()); id && *id == pl.root)
+                readByAnother = true;
+      if (!readByAnother)
+        continue;
+      Op op{Op::write};
+      op.place = pl;
+      op.via = le;
+      op.access = AccessKind::write;
+      op.loc = at;
+      emit(std::move(op));
+    }
     // Each written argument (or the object) is a mutable borrow for the whole call: two that reach the same object
     // conflict (Rust's E0499, `foo.method(&mut foo)`). Its loan is taken after its own write.
     llvm::SmallVector<LocalId, 2> lentWhole;
