@@ -24,6 +24,7 @@ where, not a tutorial.
 | `string.hpp` | `basic_string<CharT, TraitsT>` (`string`, `wstring`) | Move-only, allocator-backed, growable character buffer (shared editing/encoding ops for all mutable strings: `docs/string-ops.md`) |
 | `inline_string.hpp` | `basic_inline_string<Capacity, CharT, TraitsT>` | Fixed-capacity, trivially-copyable, allocation-free character buffer (same shared ops, see `docs/string-ops.md`) |
 | `vector.hpp` | `vector<T>` | Move-only, allocator-backed, growable dynamic array |
+| `soa_vector.hpp` | `soa_vector<Ts...>` | Records whose fields are apart, each in a column of its own |
 | `secure_wipe.hpp` | `secure_wipe(void*, size_t)`, `secure_wipe(T&)` | Non-elidable erase of live storage; `RELOCO_SECURE_WIPE_IMPL` port hook (see [secure-wipe.md](secure-wipe.md)) |
 | `secure_vector.hpp` | `secure_vector<T>` | Move-only growable buffer of trivial `T` that wipes every block it releases (see [secure-wipe.md](secure-wipe.md)) |
 | `secret.hpp` | `secret<T>` | A key or password: wiped when it dies or is moved from, never copied, printed or compared with `==`; read only through `expose()` (Rust's `secrecy`) |
@@ -4669,6 +4670,23 @@ index.max_unsigned() < 300;                                       // so this acc
 Both are tested with everything that can be known about 4-bit numbers. Sums, differences and the bitwise operations of
 `known_bits` are as exact as possible, as are sums and differences of ranges; products only never say anything wrong.
 `value_range::from` and `value_range::bits` turn one into the other.
+
+## `soa_vector<Ts...>`
+
+`include/reloco/soa_vector.hpp`
+
+A loop over one field of many records reads the others as well if they are in one structure. Here each field is a
+column of its own.
+
+```cpp
+reloco::soa_vector<opcode, value_id, std::uint32_t> code(alloc);       // for each instruction
+auto ok = code.try_push_back(opcode::add, x, 0U);
+for (const opcode op : code.column<0>()) ...                           // a span
+code.get<2>(5) = 7;
+```
+
+A record is added whole or not at all. `column<I>()` is a span, valid until the size changes; `swap_remove` moves the
+last record to the place of the one that leaves.
 
 ## `slot_map<T>` / `slot_key`
 
