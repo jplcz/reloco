@@ -6,6 +6,7 @@
 
 - `io::tcp_dialer`, `io::tls_dialer`, `io::proxy_dialer`, `io::serve_http` and `io::serve_https` take an allocator, as
   their last argument.
+- `property.hpp`: tests what should hold for all inputs with random ones, and makes a failing input small.
 
 ### Changed
 
