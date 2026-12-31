@@ -81,8 +81,8 @@ namespace detail::semver {
   return value;
 }
 /** @brief Takes identifiers with points between them; numbers have no zeros in front if @p strict. */
-[[nodiscard]] inline result<string_view> take_identifiers(string_view &rest RELOCO_LIFETIMEBOUND,
-                                                          bool strict) noexcept {
+[[nodiscard]] RELOCO_LT_RETURN(text) inline result<string_view> take_identifiers(
+    string_view &rest RELOCO_LT_INNER(text), bool strict) noexcept {
   std::size_t end = 0;
   std::size_t begin = 0;
   for (;; ++end) {

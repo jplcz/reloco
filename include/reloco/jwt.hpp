@@ -343,7 +343,8 @@ private:
     }
     return read_header(string_view(*header), room);
   }
-  [[nodiscard]] RELOCO_NOINLINE result<void> read_header(string_view header, detail::jwt::text_room &room) noexcept {
+  [[nodiscard]] RELOCO_NOINLINE result<void> read_header(string_view header RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                                                         detail::jwt::text_room &room) noexcept {
     detail::jwt::member_reader all(header);
     unsigned seen = 0;
     for (;;) {
