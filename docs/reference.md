@@ -41,6 +41,7 @@ where, not a tutorial.
 | `flat_hash_map.hpp` | `flat_hash_map<Key, Mapped, Hash, KeyEqual>` | Unordered, unique-key map backed by an open-addressing `vector<optional<std::pair<Key, Mapped>>>` hash table, with fallible insertion |
 | `sparse_set.hpp` | `sparse_set<Index>`, `inline_sparse_set<Universe, Index>`, `sparse_set_erase_result` | Set of small unsigned integers with O(1) insert, erase and lookup, iterable as one gap-free array (heap-grown or fixed inline universe) |
 | `bit_set.hpp` | `bit_set`, `inline_bit_set<Bits>` | One bit for each number: ranges, searching, joining |
+| `bit_matrix.hpp` | `bit_matrix` | One bit for each pair of numbers, with the transitive closure |
 | `string_interner.hpp` | `string_interner`, `string_interner::symbol` | Stores each distinct string once in an internal arena and hands out dense 32-bit symbols; views stay valid until `clear()` |
 | `interner.hpp` | `interner<T, Id>` | Stores each distinct value once and numbers them; equal values have the same number |
 | `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
@@ -4535,6 +4536,23 @@ while (const auto node = todo.pop()) {
 ```
 
 `push` tells whether the number did not wait already. An item may be added again as soon as it was taken.
+
+## `bit_matrix`
+
+`include/reloco/bit_matrix.hpp`
+
+What interferes with, reaches, or depends on what.
+
+```cpp
+reloco::bit_matrix reaches(alloc);
+RELOCO_RETURN_IF_ERROR(reaches.try_resize(blocks, blocks));    // rows and columns, all clear
+reaches.set(from, to);
+reaches.close();                                               // now also over others in between
+for (const std::size_t to : reaches.ones(from)) ...
+```
+
+`unite_rows` adds one row to another, a word at a time, and tells whether anything was new, which is what an analysis
+that runs until nothing changes needs.
 
 ## `slot_map<T>` / `slot_key`
 

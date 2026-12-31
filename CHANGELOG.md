@@ -30,6 +30,7 @@
 - `scoped_map.hpp`: a map with scopes, for the names of a program.
 - `undo_log.hpp`: going back to an earlier state of a vector, or of any structure.
 - `worklist.hpp`: what is still to be done, with nothing in it twice.
+- `bit_matrix.hpp`: one bit for each pair of numbers, with the transitive closure.
 
 ### Changed
 
