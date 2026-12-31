@@ -80,8 +80,8 @@ TEST(CompactGraph, WithGraphHpp) {
   ASSERT_TRUE(sorted);
   EXPECT_EQ(to_vector(*sorted), (numbers{3, 2, 1, 0}));
 }
-TEST(CompactGraph, AVeryLongWay) { // a recursive search would need much of the stack
-  constexpr std::uint32_t size = 300000;
+TEST(CompactGraph, AVeryLongWay) {              // a recursive search would need much of the stack
+  static constexpr std::uint32_t size = 300000; // static: MSVC wants a capture in a generic lambda otherwise
   reloco::compact_graph next;
   ASSERT_TRUE(next.try_build(size, [](std::uint32_t n, auto &&visit) noexcept {
     if (n < size - 1) {
