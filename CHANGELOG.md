@@ -22,6 +22,7 @@
 - `ssh_client.hpp`: an SSH client, to run commands on other machines; `io::ssh_connection` runs it too.
 - `sftp.hpp`, `io/sftp.hpp`: an SFTP client, for the files of other machines over SSH.
 - `raft.hpp`: several machines agree on one sequence of commands (Raft), with snapshots and changing members.
+- `http2.hpp`, `hpack.hpp`, `io/http2.hpp`: HTTP/2 for servers and clients.
 
 ### Changed
 

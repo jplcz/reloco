@@ -389,6 +389,9 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/io/http2.hpp>
+#include <reloco/http2.hpp>
+#include <reloco/hpack.hpp>
 #include <reloco/raft.hpp>
 #include <reloco/io/sftp.hpp>
 #include <reloco/sftp.hpp>

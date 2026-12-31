@@ -642,6 +642,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_http_files.cpp
         tests/test_io_dbus.cpp
         tests/test_io_sftp.cpp
+        tests/test_io_http2.cpp
         tests/test_io_interval.cpp
         tests/test_io_server.cpp
         tests/test_io_tracer.cpp
@@ -685,6 +686,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_uds.cpp
         tests/test_can.cpp
         tests/test_sntp.cpp
+        tests/test_http2.cpp
+        tests/test_hpack.cpp
         tests/test_raft.cpp
         tests/test_sftp.cpp
         tests/test_dbus.cpp
@@ -994,6 +997,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_http_files.cpp
         tests/test_io_dbus.cpp
         tests/test_io_sftp.cpp
+        tests/test_io_http2.cpp
         tests/test_sse.cpp
         tests/test_smtp.cpp
         tests/test_io_blocking.cpp

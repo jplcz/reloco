@@ -66,6 +66,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_password` | `password.hpp` | A stored password from anywhere is refused, or takes no more work than the limits allow |
 | `fuzz_delta` | `delta.hpp` | A patch never writes more than the size that it names; the patch between two versions gives the second one, in any pieces, also from the middle on |
 | `fuzz_sntp` | `sntp.hpp` | Only documented errors; the time is off by at most half of the way there and back; the clock goes on from it exactly |
+| `fuzz_http2` | `http2.hpp`, `hpack.hpp` | whatever comes ends in events or one error that stays, headers are whole, and no stream that may go on is forgotten |
 | `fuzz_raft` | `raft.hpp` | whatever other members send, a node keeps what was agreed on, votes once in a term, and only asks its log for what is there |
 | `fuzz_sftp` | `sftp.hpp` | whatever a server sends, each request reads its answer or an error from it, and nothing outside of it |
 | `fuzz_ssh_client` | `ssh_client.hpp` | whatever a server sends ends in events or one error that stays; nobody gets the login before the server's key was looked at |

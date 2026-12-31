@@ -215,6 +215,7 @@ where, not a tutorial.
 | `ssh.hpp`, `io/ssh.hpp` | `ssh_server`, `ssh_event`, `ssh_settings`, `io::ssh_connection` | An SSH server for a remote shell or commands on a device, by a crypto library of your choice |
 | `ssh_client.hpp` | `ssh_client`, `ssh_client_settings` | An SSH client: runs a command or a subsystem on another machine, by a crypto library of your choice |
 | `sftp.hpp`, `io/sftp.hpp` | `sftp::client`, `sftp::open`, `sftp::read`, `sftp::write`, `sftp::stat`, `io::sftp_connection` | The files of another machine over SSH: an SFTP client |
+| `http2.hpp`, `hpack.hpp`, `io/http2.hpp` | `http2::session`, `http2::storage`, `io::http2_connection`, `io::http2_client` | HTTP/2 for servers and clients: many requests at once on one connection |
 | `io/dtls.hpp`, `io/dtls_openssl.hpp`, `io/dtls_mbedtls.hpp` | `io::dtls_socket`, `io::openssl_dtls`, `io::mbedtls_dtls`, `io::dtls_options` | Encrypted datagrams with one or many others (DTLS 1.2), by certificates or shared keys; also for CoAP |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
@@ -5398,6 +5399,52 @@ and `io::ssh_connection` runs either.
 
 A question without an answer ends the connection: `permission_denied`. Keys are Ed25519 and ECDSA, there is no RSA. As
 the server, it needs a crypto library.
+
+## `http2.hpp` / `hpack.hpp` / `io/http2.hpp`
+
+`include/reloco/http2.hpp`, `include/reloco/hpack.hpp`, `include/reloco/io/http2.hpp`
+
+HTTP/2 (RFC 9113) for servers and clients: many requests at once on one connection. `http2::session` does the protocol,
+without I/O or allocation; `io::http2_connection` runs it on any stream, and `io::http2_client` waits for whole
+responses.
+
+```cpp
+http2::storage<32> memory;                                      // for 32 requests at once
+http2::session session(http2::side::server, memory.rooms());
+io::http2_connection h2(r, stream, session);
+while (auto e = co_await h2.next()) {
+  if (e->kind == http2::event_kind::request) {                  // e->method, target, authority, scheme, headers
+    ok = h2.respond(e->stream, 200, {{{"content-type", "text/plain"}}}, false);
+    n = h2.write(e->stream, text, true);                        // the rest at the event `writable`
+  }
+}
+
+io::http2_client client(h2);                                    // with a session of http2::side::client
+auto answer = co_await client.fetch({"GET", "/status", "example.org"}, {}, room);
+if (answer && answer->status == 200) use(room.first(answer->size));
+```
+
+| Event | When |
+|---|---|
+| `request`, `response` | The headers of one; a response with a status below 200 is followed by another |
+| `data`, `trailers` | A part of the body, and the headers after it; `end` says that nothing follows |
+| `writable` | `write` may go on, or what was `busy`; for stream 0 that is `request` |
+| `reset` | The other side gave up the stream; `refused`: it has done nothing for it |
+| `going_away` | The other side takes no new requests |
+
+- `write` says how much it took: what the other side allows and `output` has room for.
+- `pause(stream)` has the other side send no more than `settings::window` of a stream until `resume`; the others go on.
+- `go_away` ends the connection without losing requests: those that have begun go on.
+- `http2_client` sends as many requests at once as the server allows, the others later, and a refused one again.
+  `start_fetch(op, head, body, room, handler)` does the same in C++17, with an `io::http2_fetch`.
+- Names of headers have to be in small letters. Wrong requests of others are answered by the session itself.
+- Too many requests that are taken back, headers without end and the like end the connection: `security_violation` or
+  `message_too_large`.
+- Both sides have to know that this is HTTP/2: by ALPN "h2" with TLS (`application_protocol()`), or by agreement. There
+  is no upgrade from HTTP/1.1, no server push, and priorities are ignored. `http_router` and `serve_http` are HTTP/1.1.
+
+`hpack::encoder` and `hpack::decoder` are the compression of the headers (RFC 7541). Cookies and credentials never enter
+its table.
 
 ## `sftp.hpp` / `io/sftp.hpp`
 
