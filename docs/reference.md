@@ -242,6 +242,7 @@ where, not a tutorial.
 | `int_ops.hpp` | `checked_add/sub/mul/div/rem/neg/abs`, `wrapping_add/sub/mul`, `saturating_add/sub/mul`, `saturating_sum`, `saturating_product`, `overflowing_add/sub/mul`, `overflowing_result<T>`, `checked_cast<To>` | Free-function Rust-style checked/wrapping/saturating/overflowing integer arithmetic and range-checked numeric casts |
 | `big_uint.hpp` | `big_uint<Bits>`, `multiply`, `montgomery<Bits>` | Unsigned integers of any size, exact and in place, with text and bytes; arithmetic modulo an odd number (not for secrets) |
 | `sized_int.hpp` | `sized_int<MaxBits>` | Integers of a width that is known only at run time, to compute with the constants of a program |
+| `known_bits.hpp` | `known_bits`, `value_range` | What is certain about a number that is not known yet: single bits, or the lowest and the highest value |
 | `convert.hpp` | `try_from<To>(from)`, `try_into<To>(from)`, `try_from_traits<To, From>`, `try_convertible<To, From>` | Rust `TryFrom`/`TryInto`: one fallible-conversion entry point returning `result<To>`; see [convert.md](convert.md) |
 | `conversions.hpp` | `try_from_traits` specializations, `is_borrowing` (in `convert.hpp`) | Built-in conversions between library types (slices, arrays, vectors, strings, numeric wrappers, `optional`, weak pointers); owning results only, see [convert.md](convert.md) |
 | `from.hpp` | `from<To>(x)`, `into<To>(x)`, `from_traits<To, From>`, `from_convertible<To, From>`, `default_value<T>()`, `default_traits<T>` | Rust `From`/`Into`/`Default`: infallible, lossless-only conversions and default values; owning targets only, see [convert.md](convert.md) |
@@ -4645,6 +4646,29 @@ a.sign_extended(100).to_signed();                     // result: -5
 
 All widths up to `MaxBits` have the same type, take the same room and need no allocation. The operations for which the
 sign matters are there twice; the lowest number by -1 is `integer_overflow`, not undefined.
+
+## `known_bits` and `value_range`
+
+`include/reloco/known_bits.hpp`
+
+An optimizer, or a verifier, removes a check if it can show that it always holds. These two values carry what is known
+through the operations of a program.
+
+```cpp
+using reloco::known_bits;
+const auto x = known_bits::unknown(32);
+const auto aligned = x & known_bits::constant(32, ~7U);          // the lowest three bits are 0
+(aligned + known_bits::constant(32, 4)).trailing_zeros();         // 2: known to be 4 more than a multiple of 8
+
+using reloco::value_range;
+const auto byte = value_range::between(32, 0, 255);
+const auto index = byte + value_range::constant(32, 1);           // 1 to 256
+index.max_unsigned() < 300;                                       // so this access needs no check
+```
+
+Both are tested with everything that can be known about 4-bit numbers. Sums, differences and the bitwise operations of
+`known_bits` are as exact as possible, as are sums and differences of ranges; products only never say anything wrong.
+`value_range::from` and `value_range::bits` turn one into the other.
 
 ## `slot_map<T>` / `slot_key`
 
