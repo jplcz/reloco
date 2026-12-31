@@ -186,7 +186,7 @@ QUIC_TEST(Http3, ManyLargeOnesOnABadNetwork) {
   w.net.how.doubled = 10;
   w.net.how.slowest = 15;
   constexpr int requests = 40;
-  constexpr std::size_t size = 9000;
+  static constexpr std::size_t size = 9000; // static: MSVC wants it captured otherwise
   std::string body;
   for (std::size_t i = 0; i < size; ++i) {
     body.push_back(static_cast<char>('a' + (i * 7 + i / 100) % 26));
