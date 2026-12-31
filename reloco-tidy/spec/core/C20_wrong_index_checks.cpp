@@ -8,7 +8,9 @@
 // with 0, or a limit past the end of the array. And everywhere, a product or a sum that is computed in 32 bits and
 // then widened may have wrapped before: a check that uses it checks the wrong number, and a loop that adds it may never
 // end. So does a check of a value that is then read again from memory that others write, a size of an allocation that
-// has wrapped, and a cast to a type that the limit just checked does not fit.
+// has wrapped, and a cast to a type that the limit just checked does not fit. A constant
+// index, or a part of constant size, that a range of constant size does not have is wrong in safe code, too: the
+// program stops each time it comes there.
 //
 // Rust:      an index is a `usize`, and `u32` does not become one without `as`; clippy's `indexing_slicing`,
 //            rustc's `unconditional_panic` for a constant index, overflow checks of debug builds.
@@ -486,4 +488,80 @@ bool named_sum_checked_by_hand(std::size_t at, std::size_t n, std::size_t room) 
 std::size_t as_size(int v) { return v > 0 ? static_cast<std::size_t>(v) : std::size_t{0}; }
 bool each_side_has_its_condition(int width, int height, std::size_t room) {
   return as_size(width) * as_size(height) <= room;
+}
+
+// ---- constants that do not fit a constant size
+
+template <typename T> struct span {
+  constexpr span(T *data, std::size_t size) noexcept : data_(data), size_(size) {}
+  template <std::size_t N> constexpr span(T (&data)[N]) noexcept : data_(data), size_(N) {}
+  constexpr std::size_t size() const noexcept { return size_; }
+  T &operator[](std::size_t i) const noexcept {
+    ASSERT(i < size_);
+    UNSAFE("checked") { return data_[i]; }
+  }
+  span first(std::size_t n) const noexcept { return subspan(0, n); }
+  span last(std::size_t n) const noexcept {
+    ASSERT(n <= size_);
+    return subspan(size_ - n, n);
+  }
+  span subspan(std::size_t offset, std::size_t n = static_cast<std::size_t>(-1)) const noexcept {
+    ASSERT(offset <= size_);
+    const std::size_t rest = size_ - offset;
+    ASSERT(n == static_cast<std::size_t>(-1) || n <= rest);
+    UNSAFE("checked") { return span(data_ + offset, n < rest ? n : rest); }
+  }
+
+private:
+  T *data_;
+  std::size_t size_;
+};
+int numbers[8] = {};
+
+// case: bad part_too_long
+void bad_part_too_long() {
+  sink = static_cast<int>(span<int>(numbers).subspan(4, 5).size()); // expect: reloco-index
+}
+// case: bad part_from_behind_the_end
+void bad_part_from_behind_the_end() {
+  sink = static_cast<int>(span<int>(numbers).subspan(9).size()); // expect: reloco-index
+}
+// case: bad too_many_first
+void bad_too_many_first() {
+  const span<int> all(numbers);
+  sink = static_cast<int>(all.first(9).size()); // expect: reloco-index
+}
+// case: bad too_many_last_of_a_part
+void bad_too_many_last_of_a_part() {
+  sink = static_cast<int>(span<int>(numbers).first(4).last(5).size()); // expect: reloco-index
+}
+// case: bad constant_index
+void bad_constant_index() {
+  const span<int> all(numbers);
+  sink = all[8]; // expect: reloco-index
+}
+// case: bad count_too_large_wherever_it_begins
+std::size_t count_too_large_wherever_it_begins(std::size_t at) {
+  return span<int>(numbers).subspan(at, 9).size(); // expect: reloco-index
+}
+// case: good parts_that_fit run
+template <std::size_t N> std::size_t second_half(int (&a)[N]) {
+  const span<int> all(a);
+  if (N > 8) {
+    return all.subspan(8, 1).size();
+  }
+  return all.subspan(N / 2, N - N / 2).size();
+}
+void good_parts_that_fit() {
+  const span<int> all(numbers);
+  sink = all[7] + static_cast<int>(all.first(8).size() + all.last(0).size() + all.subspan(8).size());
+  sink = static_cast<int>(all.subspan(4, static_cast<std::size_t>(-1)).size() + second_half(numbers));
+}
+// case: good size_only_known_when_it_runs
+std::size_t size_only_known_when_it_runs(span<int> some, bool more) {
+  span<int> any(numbers);
+  if (more) {
+    any = some;
+  }
+  return some.subspan(100, 5).size() + any.first(9).size();
 }

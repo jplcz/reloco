@@ -33,13 +33,128 @@ std::optional<std::uint64_t> sizeOf(const ArraySubscriptExpr *as, const ASTConte
   return at->getZExtSize();
 }
 
-// array<T, N>::unchecked_at
-std::optional<std::uint64_t> sizeOf(const CXXMethodDecl *m) {
-  const auto *s = llvm::dyn_cast<ClassTemplateSpecializationDecl>(m->getParent());
+// array<T, N>
+std::optional<std::uint64_t> sizeOf(const CXXRecordDecl *r) {
+  const auto *s = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(r);
   if (!s || s->getName() != "array" || s->getTemplateArgs().size() < 2 ||
       s->getTemplateArgs()[1].getKind() != TemplateArgument::Integral)
     return std::nullopt;
   return s->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+}
+
+std::optional<std::uint64_t> constant(const Expr *e, const ASTContext &ctx) {
+  Expr::EvalResult r;
+  if (e->isValueDependent() || !e->getType()->isIntegralOrEnumerationType() || !e->EvaluateAsInt(r, ctx) ||
+      r.Val.getInt().isNegative() || r.Val.getInt().getActiveBits() > 64)
+    return std::nullopt;
+  return r.Val.getInt().getZExtValue();
+}
+
+const std::uint64_t theRest = ~std::uint64_t{0};
+
+// The name of a class of ranges: `span<T>` is "span"; empty for others.
+llvm::StringRef rangeName(QualType t) {
+  const CXXRecordDecl *r = t.getNonReferenceType()->getAsCXXRecordDecl();
+  return r && r->getIdentifier() && llvm::isa<ClassTemplateSpecializationDecl>(r) &&
+                 llvm::is_contained({"array", "span"}, r->getName())
+             ? r->getName()
+             : "";
+}
+
+// How many elements a range has, if the code says so in one place: an array<T, N>, a C array, a span of one of those,
+// a part of constant size of any, or a constant that was made from one. A constant that is wrong here says nothing.
+std::optional<std::uint64_t> knownSize(const Expr *e, const ASTContext &ctx, unsigned depth = 0) {
+  if (depth > 8)
+    return std::nullopt;
+  e = e->IgnoreParenImpCasts();
+  if (const auto *m = llvm::dyn_cast<MaterializeTemporaryExpr>(e))
+    return knownSize(m->getSubExpr(), ctx, depth + 1);
+  if (const auto *b = llvm::dyn_cast<CXXBindTemporaryExpr>(e))
+    return knownSize(b->getSubExpr(), ctx, depth + 1);
+  if (const auto *w = llvm::dyn_cast<ExprWithCleanups>(e))
+    return knownSize(w->getSubExpr(), ctx, depth + 1);
+  if (const auto *c = llvm::dyn_cast<CXXFunctionalCastExpr>(e))
+    return knownSize(c->getSubExpr(), ctx, depth + 1);
+  if (const auto *at = ctx.getAsConstantArrayType(e->getType())) {
+    if (at->getZExtSize() <= 1 && llvm::isa<MemberExpr>(e))
+      return std::nullopt; // as many as there is memory for
+    return at->getZExtSize();
+  }
+  const llvm::StringRef name = rangeName(e->getType());
+  if (name.empty())
+    return std::nullopt;
+  if (name == "array")
+    return sizeOf(e->getType()->getAsCXXRecordDecl());
+  if (const auto *d = llvm::dyn_cast<DeclRefExpr>(e)) {
+    const auto *vd = llvm::dyn_cast<VarDecl>(d->getDecl());
+    return vd && vd->isLocalVarDecl() && vd->getType().isConstQualified() && vd->getInit() &&
+                   !vd->getInit()->isValueDependent()
+               ? knownSize(vd->getInit(), ctx, depth + 1)
+               : std::nullopt;
+  }
+  if (const auto *c = llvm::dyn_cast<CXXConstructExpr>(e)) {
+    const unsigned given = llvm::count_if(c->arguments(), [](const Expr *a) { return !a->isDefaultArgument(); });
+    return given == 1 ? knownSize(c->getArg(0), ctx, depth + 1) : std::nullopt;
+  }
+  const auto *call = llvm::dyn_cast<CXXMemberCallExpr>(e);
+  if (!call || !call->getMethodDecl() || !call->getMethodDecl()->getDeclName().isIdentifier())
+    return std::nullopt;
+  const llvm::StringRef what = call->getMethodDecl()->getName();
+  if (what == "as_span" && call->getNumArgs() == 0)
+    return knownSize(call->getImplicitObjectArgument(), ctx, depth + 1);
+  if (!call->getMethodDecl()->getParent()->getIdentifier() || rangeName(call->getObjectType()).empty())
+    return std::nullopt;
+  if ((what == "first" || what == "last") && call->getNumArgs() == 1)
+    return constant(call->getArg(0), ctx);
+  if (what != "subspan" || call->getNumArgs() == 0)
+    return std::nullopt;
+  if (call->getNumArgs() > 1 && !call->getArg(1)->isDefaultArgument()) {
+    if (const auto n = constant(call->getArg(1), ctx); !n || *n != theRest)
+      return n;
+  }
+  const auto all = knownSize(call->getImplicitObjectArgument(), ctx, depth + 1);
+  const auto offset = constant(call->getArg(0), ctx);
+  return all && offset && *offset <= *all ? std::optional<std::uint64_t>(*all - *offset) : std::nullopt;
+}
+
+// Below a condition that is a constant and false: `if (N > 1) a.first(2)` in the instantiation for 1.
+bool behindFalse(const Expr *e, ASTContext &ctx) {
+  const auto is = [&ctx](const Expr *c, bool v) {
+    bool r = false;
+    return c && !c->isValueDependent() && c->EvaluateAsBooleanCondition(r, ctx) && r == v;
+  };
+  const Stmt *from = e;
+  for (DynTypedNodeList p = ctx.getParents(*e); !p.empty();) {
+    const auto *s = p[0].get<Stmt>();
+    if (!s) {
+      const auto *d = p[0].get<Decl>();
+      if (!d || llvm::isa<FunctionDecl>(d))
+        return false;
+      p = ctx.getParents(*d);
+      continue;
+    }
+    if (const auto *i = llvm::dyn_cast<IfStmt>(s)) {
+      if ((from == i->getThen() && is(i->getCond(), false)) || (from == i->getElse() && is(i->getCond(), true)))
+        return true;
+    } else if (const auto *q = llvm::dyn_cast<ConditionalOperator>(s)) {
+      if ((from == q->getTrueExpr() && is(q->getCond(), false)) ||
+          (from == q->getFalseExpr() && is(q->getCond(), true)))
+        return true;
+    } else if (const auto *b = llvm::dyn_cast<BinaryOperator>(s)) {
+      if (from == b->getRHS() && ((b->getOpcode() == BO_LAnd && is(b->getLHS(), false)) ||
+                                  (b->getOpcode() == BO_LOr && is(b->getLHS(), true))))
+        return true;
+    } else if (const auto *w = llvm::dyn_cast<WhileStmt>(s)) {
+      if (from == w->getBody() && is(w->getCond(), false))
+        return true;
+    } else if (const auto *f = llvm::dyn_cast<ForStmt>(s)) {
+      if (from == f->getBody() && is(f->getCond(), false))
+        return true;
+    }
+    from = s;
+    p = ctx.getParents(*s);
+  }
+  return false;
 }
 
 // Code that never runs as written: an operand of sizeof or noexcept, or a template itself, where a limit may depend on
@@ -240,7 +355,7 @@ void IndexCheck::check(const MatchFinder::MatchResult &result) {
       index(as, as->getIdx(), sizeOf(as, ctx), ctx);
   } else if (const auto *call = result.Nodes.getNodeAs<CXXMemberCallExpr>("at")) {
     if (!outside(call) && regions_->contains(sm, call->getExprLoc()))
-      index(call, call->getArg(0), sizeOf(call->getMethodDecl()), ctx);
+      index(call, call->getArg(0), sizeOf(call->getMethodDecl()->getParent()), ctx);
   } else if (const auto *cast = result.Nodes.getNodeAs<ImplicitCastExpr>("cast")) {
     if (!outside(cast))
       widened(cast, ctx);
@@ -248,6 +363,7 @@ void IndexCheck::check(const MatchFinder::MatchResult &result) {
     if (outside(c))
       return;
     sizeArgument(c, ctx);
+    outOfRange(c, ctx);
     if (const FunctionDecl *fd = c->getDirectCallee(); fd && llvm::isa<CXXMethodDecl>(fd) &&
                                                        fd->getDeclName().isIdentifier() && fd->getName() == "load" &&
                                                        c->getType()->isIntegerType())
@@ -491,6 +607,54 @@ void IndexCheck::sizeArgument(const CallExpr *call, ASTContext &ctx) {
   for (const Expr *arg : call->arguments())
     if (arg->getType()->isUnsignedIntegerType() && !arg->isValueDependent())
       computed(arg, ctx);
+}
+
+// `a[8]`, `a.first(9)`, `a.subspan(4, 5)` of 8 elements: the program stops there each time, so it was never run.
+void IndexCheck::outOfRange(const CallExpr *call, ASTContext &ctx) {
+  const auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(call);
+  const auto *member = llvm::dyn_cast<CXXMemberCallExpr>(call);
+  const Expr *range = nullptr;
+  llvm::SmallVector<const Expr *, 2> args;
+  llvm::StringRef name;
+  if (op && op->getOperator() == OO_Subscript && op->getNumArgs() == 2) {
+    range = op->getArg(0);
+    args.push_back(op->getArg(1));
+  } else if (member && member->getMethodDecl() && member->getMethodDecl()->getDeclName().isIdentifier()) {
+    name = member->getMethodDecl()->getName();
+    range = member->getImplicitObjectArgument();
+    if (!llvm::is_contained({"first", "last", "subspan"}, name) || member->getNumArgs() == 0)
+      return;
+    for (const Expr *a : member->arguments())
+      if (!a->isDefaultArgument())
+        args.push_back(a);
+  }
+  if (!range || args.empty() || rangeName(range->getType()).empty())
+    return;
+  const auto first = constant(args[0], ctx);
+  const auto second = args.size() > 1 ? constant(args[1], ctx) : std::nullopt;
+  if (!first && !second)
+    return;
+  const auto size = knownSize(range, ctx);
+  if (!size)
+    return;
+  const bool takesOffset = name == "subspan";
+  const Expr *wrong = nullptr;
+  if (op ? *first >= *size : first && *first > *size)
+    wrong = args[0];
+  else if (takesOffset && second && *second != theRest && *second > *size - first.value_or(0))
+    wrong = args[1];
+  if (!wrong || neverRuns(call, ctx) || behindFalse(call, ctx) ||
+      !reported_.insert(ctx.getSourceManager().getExpansionLoc(wrong->getExprLoc()).getRawEncoding()).second)
+    return;
+  if (op)
+    diag(wrong->getExprLoc(), "the index is %0, but there are %1 elements") << text(*first) << text(*size);
+  else if (wrong == args[0] && takesOffset)
+    diag(wrong->getExprLoc(), "this part begins at %0, but there are %1 elements") << text(*first) << text(*size);
+  else if (takesOffset)
+    diag(wrong->getExprLoc(), "this part has %0 elements from %1 on, but there are %2")
+        << text(*second) << text(first.value_or(0)) << text(*size);
+  else
+    diag(wrong->getExprLoc(), "this part has %0 elements, but there are %1") << text(*first) << text(*size);
 }
 
 // `if (*length <= room) copy(to, from, *length);`: another thread, a device or a user program may write in between.
