@@ -213,6 +213,7 @@ where, not a tutorial.
 | `smtp.hpp`, `io/smtp.hpp` | `smtp::client`, `smtp::envelope`, `smtp::credentials`, `io::smtp_connection` | Sends mail through a mail server |
 | `ssh.hpp`, `io/ssh.hpp` | `ssh_server`, `ssh_event`, `ssh_settings`, `io::ssh_connection` | An SSH server for a remote shell or commands on a device, by a crypto library of your choice |
 | `ssh_client.hpp` | `ssh_client`, `ssh_client_settings` | An SSH client: runs a command or a subsystem on another machine, by a crypto library of your choice |
+| `sftp.hpp`, `io/sftp.hpp` | `sftp::client`, `sftp::open`, `sftp::read`, `sftp::write`, `sftp::stat`, `io::sftp_connection` | The files of another machine over SSH: an SFTP client |
 | `io/dtls.hpp`, `io/dtls_openssl.hpp`, `io/dtls_mbedtls.hpp` | `io::dtls_socket`, `io::openssl_dtls`, `io::mbedtls_dtls`, `io::dtls_options` | Encrypted datagrams with one or many others (DTLS 1.2), by certificates or shared keys; also for CoAP |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
@@ -5365,6 +5366,38 @@ and `io::ssh_connection` runs either.
 
 A question without an answer ends the connection: `permission_denied`. Keys are Ed25519 and ECDSA, there is no RSA. As
 the server, it needs a crypto library.
+
+## `sftp.hpp` / `io/sftp.hpp`
+
+`include/reloco/sftp.hpp`, `include/reloco/io/sftp.hpp`
+
+The files of another machine over SSH: the client's side of SFTP version 3, which OpenSSH and nearly all others have.
+`sftp::client` does the protocol, without I/O or allocation; `io::sftp_connection` runs it on an `io::ssh_connection`
+once the subsystem "sftp" has started.
+
+```cpp
+io::sftp_connection files(ssh, client);
+ok = files.start();
+auto file = co_await files.ask(sftp::open("/var/log/syslog"));
+auto n = co_await files.ask(sftp::read(*file, 0, buffer));      // 0 at the end of the file
+auto closed = co_await files.ask(sftp::close(*file));
+```
+
+| Request | Answer |
+|---|---|
+| `open(path, flags, mode)`, `open_directory(path)` | `handle` |
+| `read(handle, offset, room)` | How many bytes came, 0 at the end |
+| `read_directory(handle)` | `entries`, none at the end |
+| `stat(path, follow)`, `stat_handle(handle)` | `attributes` |
+| `real_path(path)`, `read_link(path)` | A path |
+| `write(handle, offset, data)`, `sync`, `close` | |
+| `set_attributes`, `remove`, `rename(from, to, replace)`, `make_directory`, `remove_directory`, `make_link(path, target)` | |
+
+- `files.start_ask(op, request, handler)` does the same in C++17, with an `io::sftp_operation`.
+- Any number of requests may wait at once. For a large file have several reads or writes of 32000 bytes on the way.
+- Without an answer in `sftp_options::answer` a request ends with `timed_out`.
+- The server's errors are `not_found`, `permission_denied`, `unsupported_operation`, and `io_error` for all others, such
+  as a file that exists already. `rename` with `replace` and `sync` need OpenSSH's extensions, see `client::can`.
 
 ## `der.hpp` / `x509.hpp` / `x509_verify.hpp`
 

@@ -389,6 +389,8 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/io/sftp.hpp>
+#include <reloco/sftp.hpp>
 #include <reloco/ssh_client.hpp>
 #include <reloco/io/dbus.hpp>
 #include <reloco/dbus.hpp>

@@ -197,6 +197,7 @@ public:
     send();
   }
   [[nodiscard]] bool logged_in() const noexcept { return server_.logged_in(); }
+  [[nodiscard]] const reactor_type &reactor() const noexcept RELOCO_LIFETIMEBOUND { return reactor_; }
 
   /** @brief Stops for good, and forgets the handler; for a coroutine that is destroyed while it waits. */
   void abandon() noexcept {

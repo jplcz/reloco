@@ -20,6 +20,7 @@
 - `snmp.hpp`: lets a management system watch and set a device: an SNMP agent, versions 1 to 3, with notifications.
 - `dbus.hpp`, `io/dbus.hpp`: a D-Bus client, to talk to systemd, NetworkManager, BlueZ and the like or to offer a service, without libdbus.
 - `ssh_client.hpp`: an SSH client, to run commands on other machines; `io::ssh_connection` runs it too.
+- `sftp.hpp`, `io/sftp.hpp`: an SFTP client, for the files of other machines over SSH.
 
 ### Changed
 
