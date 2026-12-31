@@ -54,6 +54,7 @@
 - `sorting.hpp`: radix sort, a merger of sorted runs, and the best few of many.
 - `guarded_mutex`, `rw_lock` and `pin_list` have `constexpr` constructors: a global one needs no static constructor.
 - `s3_fifo_cache.hpp`: a cache that a long scan does not empty (S3-FIFO).
+- `cuckoo_filter.hpp` and `fuse_filter.hpp`: filters from which values can be removed, and with 9 bits for each value.
 
 ### Changed
 

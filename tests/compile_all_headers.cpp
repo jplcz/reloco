@@ -390,6 +390,8 @@
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/address_map.hpp>
+#include <reloco/fuse_filter.hpp>
+#include <reloco/cuckoo_filter.hpp>
 #include <reloco/s3_fifo_cache.hpp>
 #include <reloco/sorting.hpp>
 #include <reloco/assignment.hpp>

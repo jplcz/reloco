@@ -55,6 +55,8 @@ where, not a tutorial.
 | `flash_store.hpp` | `flash_store<Flash>`, `flash_geometry` | Named settings in flash memory that survive a loss of power at any moment, with wear levelling |
 | `id_allocator.hpp` | `inline_id_allocator<Count>`, `id_allocator`, `id_lease` | Small unique integers from a bitmap, lowest first or in turn, lock-free and without allocation (Linux's IDA) |
 | `bloom_filter.hpp` | `bloom_filter<T, H>` | Probabilistic set: exact "not present", ~1% false positives at 10 bits per value; integer-only sizing |
+| `cuckoo_filter.hpp` | `cuckoo_filter` | As a Bloom filter, but values can be removed |
+| `fuse_filter.hpp` | `fuse_filter`, `fuse_filter_view` | A filter for a set that does not change, in 9 bits for each value, also in flash memory |
 | `s3_fifo_cache.hpp` | `s3_fifo_cache` | A cache that keeps what is used often, even while a lot is used only once |
 | `optional.hpp` | `optional<T>`, `nullopt_t`, `nullopt` | Zero-allocation, conditionally-present value wrapper with tri-tier access |
 | `optional_ref.hpp` | `optional<T &>`, `optional_ref<T>` | A reference or nothing (Rust's `Option<&T>`): made only from a reference, safe to read, trivially copyable; `optional_ref<T>` is another name for `optional<T &>` |
@@ -5664,6 +5666,40 @@ RELOCO_RETURN_IF_ERROR(blocks.try_put(17, read(17)));      // may throw another 
 ```
 
 All memory is taken by `try_create`. A hit only counts, and moves nothing.
+
+## `cuckoo_filter.hpp`
+
+`include/reloco/cuckoo_filter.hpp`
+
+"Certainly not there" or "probably there", as `bloom_filter`, but values can be removed again.
+
+```cpp
+RELOCO_ASSIGN_OR_RETURN(auto cached, reloco::cuckoo_filter<reloco::string_view>::try_create(10'000, alloc));
+RELOCO_RETURN_IF_ERROR(cached.try_insert("a.html"));
+if (!cached.might_contain(name)) return ask_the_server(name);       // certain
+cached.remove("a.html");                                            // only what was inserted before
+```
+
+| | Bits for each value | Wrong "probably there" | Remove | Add later |
+|---|---|---|---|---|
+| `bloom_filter`, 10 bits | 10 | 1 % | no | yes |
+| `cuckoo_filter`, 16-bit marks | 17 to 34 | 0.012 % | yes | yes |
+| `cuckoo_filter`, 8-bit marks | 9 to 17 | 3 % | yes | yes |
+| `fuse_filter`, 8-bit marks | 9 | 0.4 % | no | no |
+
+## `fuse_filter.hpp`
+
+`include/reloco/fuse_filter.hpp`
+
+The same for a set that does not change, in the least memory (binary fuse filter).
+
+```cpp
+RELOCO_ASSIGN_OR_RETURN(auto bad, reloco::fuse_filter<reloco::string_view>::try_create(revoked, alloc));
+if (!bad.might_contain(serial)) return {};                     // certain, after three looks at memory
+
+file.write(bad.header(), bad.marks());                         // made on a computer, used on a device:
+auto there = reloco::fuse_filter_view<reloco::string_view>::open(header, marks);     // no memory needed
+```
 
 ## `snmp.hpp`
 
