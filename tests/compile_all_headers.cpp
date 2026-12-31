@@ -389,6 +389,7 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/executable_memory.hpp>
 #include <reloco/soa_vector.hpp>
 #include <reloco/known_bits.hpp>
 #include <reloco/sized_int.hpp>

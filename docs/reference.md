@@ -240,6 +240,7 @@ where, not a tutorial.
 | `bit_ops.hpp` | `count_ones`, `leading_zeros`, `trailing_zeros`, `swap_bytes`, `reverse_bits`, `rotate_left/right`, `next_power_of_two`, `div_ceil`, `ilog2/ilog10`, `checked_pow`, `checked_shl/shr` | Rust-style integer bit operations (compiler builtins where available); failures are `result` values (see [bit-ops.md](bit-ops.md)) |
 | `split_field.hpp` | `split_field<Word, Value, N>`, `make_split_field` | A number whose bits are scattered over a word, as the immediates of instructions: told once, to write, read and match it |
 | `code_buffer.hpp` | `code_buffer`, `code_patch` | Machine code that grows, with labels: distances are filled in, however an instruction set writes them |
+| `executable_memory.hpp` | `writable_code`, `executable_code`, `live_code` | Memory for code that a program makes itself: never writable and executable at one address |
 | `int_ops.hpp` | `checked_add/sub/mul/div/rem/neg/abs`, `wrapping_add/sub/mul`, `saturating_add/sub/mul`, `saturating_sum`, `saturating_product`, `overflowing_add/sub/mul`, `overflowing_result<T>`, `checked_cast<To>` | Free-function Rust-style checked/wrapping/saturating/overflowing integer arithmetic and range-checked numeric casts |
 | `big_uint.hpp` | `big_uint<Bits>`, `multiply`, `montgomery<Bits>` | Unsigned integers of any size, exact and in place, with text and bytes; arithmetic modulo an odd number (not for secrets) |
 | `sized_int.hpp` | `sized_int<MaxBits>` | Integers of a width that is known only at run time, to compute with the constants of a program |
@@ -4687,6 +4688,26 @@ code.get<2>(5) = 7;
 
 A record is added whole or not at all. `column<I>()` is a span, valid until the size changes; `swap_remove` moves the
 last record to the place of the one that leaves.
+
+## `writable_code`, `executable_code` and `live_code`
+
+`include/reloco/executable_memory.hpp`
+
+What a JIT compiler needs from the system, with the order of its steps in the types: only `try_seal` makes something
+that can run from something that can be written, and uses the writable object up.
+
+```cpp
+RELOCO_ASSIGN_OR_RETURN(auto draft, reloco::writable_code::try_create(code.size()));
+draft.bytes().first(code.size()).copy_from(code.bytes());              // see code_buffer.hpp
+RELOCO_ASSIGN_OR_RETURN(const auto ready, std::move(draft).try_seal()); // no more writing
+RELOCO_UNSAFE("the code at 0 is a function of this type, and `ready` outlives the call") {
+  const int answer = ready.function<int()>(0)();
+}
+```
+
+`live_code` has the same pages at two addresses, to add code while other parts run: on Linux, FreeBSD 13 and Windows,
+elsewhere `try_create` gives `unsupported_operation`. Both make the caches agree where the processor does not. A kernel,
+or another system, brings a `System` of its own.
 
 ## `slot_map<T>` / `slot_key`
 

@@ -395,6 +395,16 @@
 #endif
 #endif
 
+/** @brief Makes the processor see the code that was written from @p begin up to @p end (`char *`). For other compilers
+ * than GCC and Clang only where the caches need no help (x86). */
+#if !defined(RELOCO_SYNC_CODE)
+#if defined(__clang__) || defined(__GNUC__)
+#define RELOCO_SYNC_CODE(begin, end) __builtin___clear_cache(begin, end)
+#else
+#define RELOCO_SYNC_CODE(begin, end) ((void)(begin), (void)(end))
+#endif
+#endif
+
 #if !defined(RELOCO_UNREACHABLE)
 #if defined(__clang__) || defined(__GNUC__)
 #define RELOCO_UNREACHABLE() __builtin_unreachable()

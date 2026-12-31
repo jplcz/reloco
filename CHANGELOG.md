@@ -37,6 +37,7 @@
 - `sized_int.hpp`: integers of a width that is known only at run time.
 - `known_bits.hpp`: what is certain about a number that is not known yet, by bits and as a range.
 - `soa_vector.hpp`: records whose fields are in columns of their own.
+- `executable_memory.hpp`: memory for code that a program makes itself, never writable and executable at one address.
 
 ### Changed
 
