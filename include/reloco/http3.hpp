@@ -49,6 +49,9 @@
  * - What is more urgent is sent first (RFC 9218), if a client says so with `request_head::priority` or `prioritize`. Of
  *   what is as urgent, and that is all if nobody says anything, one goes after the other in the order of the requests.
  *
+ * With memory for it, as `http3::storage<16, 8192, 4096>`, headers that were sent before are remembered and sent as a
+ * number, in both directions. That needs two more streams; no request waits for that of this side.
+ *
  * Not here: server push, which nobody uses any more.
  */
 
@@ -107,7 +110,7 @@ enum class reason : std::uint64_t {
   s.their_one_way = 3;
   return s;
 }
-/** @brief Of a client's; what the connection has more than 4 streams is for requests. */
+/** @brief Of a client's; what the connection has more than 4 streams, or 6 with a table, is for requests. */
 [[nodiscard]] constexpr quic::settings for_client() noexcept { return for_server(0); }
 
 enum class event_kind : std::uint8_t {
@@ -173,6 +176,7 @@ struct stream {
   bool unwanted{false};  // the other side does not want what this one sends
   bool no_body{false};   // a response to HEAD
   bool reordered{false}; // what is urgent was said again
+  bool blocked{false};   // its headers need more of the table
 };
 
 } // namespace detail
@@ -183,12 +187,22 @@ struct RELOCO_POINTER rooms {
   span<char> text{};              ///< Of the headers of one message that came.
   span<http::header> headers{};   ///< As many as one message may have, and 4.
   span<detail::stream> streams{}; ///< As many as the connection has.
+  // None, or all of these: for headers that are remembered.
+  span<std::byte> their_table{};   ///< What the other side may use, no more than `text`.
+  span<std::byte> own_table{};     ///< What this side uses at most.
+  span<qpack::section> sections{}; ///< For messages of this side on their way that use it.
+  span<std::byte> lines{};         ///< For what one message adds to it: 1 KiB is good.
 };
-/** @brief Memory that is good for most, for a connection with @p Streams streams. */
-template <std::size_t Streams, std::size_t Size = 8 * 1024> class storage {
+/** @brief Memory that is good for most, for a connection with @p Streams streams; with @p Table bytes, no more than @p
+ * Size, for headers that each side remembers. */
+template <std::size_t Streams, std::size_t Size = 8 * 1024, std::size_t Table = 0> class storage {
+  static_assert(Table <= Size && Table < 65536,
+                "http3: a table has less than 64 KiB, and no more than there is for text");
+
 public:
   [[nodiscard]] http3::rooms rooms() noexcept RELOCO_LIFETIMEBOUND {
-    return {out_.as_span(), text_.as_span(), headers_.as_span(), streams_.as_span()};
+    return {out_.as_span(),         text_.as_span(),      headers_.as_span(),  streams_.as_span(),
+            their_table_.as_span(), own_table_.as_span(), sections_.as_span(), lines_.as_span()};
   }
 
 private:
@@ -196,13 +210,20 @@ private:
   array<char, Size> text_{};
   array<http::header, 100> headers_{};
   array<detail::stream, Streams> streams_{};
+  array<std::byte, Table> their_table_{};
+  array<std::byte, Table> own_table_{};
+  array<qpack::section, Table == 0 ? 0 : 2 * Streams> sections_{};
+  array<std::byte, Table == 0 ? 0 : 1024> lines_{};
 };
 
 /** @brief HTTP/3 on a connection; see the top of the file. @p Quic is a `quic::connection`. */
 template <typename Quic> class RELOCO_POINTER session {
 public:
   session(Quic &connection RELOCO_LIFETIMEBOUND, http3::rooms memory RELOCO_LIFETIMEBOUND) noexcept
-      : quic_(connection), room_(memory), server_(connection.side() == quic::side::server) {
+      : quic_(connection), room_(memory), server_(connection.side() == quic::side::server),
+        in_(memory.their_table.first(memory.their_table.size() < memory.text.size() ? memory.their_table.size()
+                                                                                    : memory.text.size())),
+        out_(memory.own_table, memory.sections) {
     const std::size_t most = quic_.window() / 2U - frame_head;
     limit_ = most < room_.text.size() ? most : room_.text.size();
   }
@@ -222,14 +243,17 @@ public:
     gather();
     if (!failure_ && !closed_) {
       begin();
-      for (std::size_t i = 0; i < room_.streams.size() && !failure_; ++i) { // each has its turn
-        const std::size_t slot = (turn_ + i) % room_.streams.size();
-        event e = visit(slot);
-        if (e.kind != event_kind::none) {
-          turn_ = slot + (e.kind == event_kind::data ? 1U : 0U);
-          return e;
+      do {
+        again_ = false;
+        for (std::size_t i = 0; i < room_.streams.size() && !failure_; ++i) { // each has its turn
+          const std::size_t slot = (turn_ + i) % room_.streams.size();
+          event e = visit(slot);
+          if (e.kind != event_kind::none) {
+            turn_ = slot + (e.kind == event_kind::data ? 1U : 0U);
+            return e;
+          }
         }
-      }
+      } while (again_ && !failure_);
     }
     if (failure_) {
       if (!failure_told_) {
@@ -277,6 +301,7 @@ public:
     RELOCO_ASSIGN_OR_RETURN(const stream_id id, quic_.open(quic::direction::both));
     (void)quic_.write(id, what, end); // the stream is new, and has room for all that `encode` makes
     order(id, head.priority.value_or(http::priority()));
+    out_.sent(id, encoded_);
     detail::stream &s = room_.streams[*slot];
     s = detail::stream();
     s.id = id;
@@ -468,9 +493,24 @@ private:
   }
   void give_up(std::size_t slot, reason why) noexcept {
     const stream_id id = room_.streams[slot].id;
+    if (!room_.streams[slot].their_end) {
+      abandon(id);
+    }
     quic_.reset(id, static_cast<std::uint64_t>(why));
     quic_.stop(id, static_cast<std::uint64_t>(why));
     room_.streams[slot] = detail::stream();
+  }
+  /** @brief Tells the other encoder that nobody reads that stream any more. */
+  void abandon(stream_id id) noexcept {
+    array<std::byte, 10> line{};
+    if (decoder_) {
+      const std::size_t n = in_.give_up(id, line.as_span());
+      if (quic_.room(*decoder_) < n) { // it reads nothing of what it is told
+        fail(reason::excessive_load, error::security_violation);
+        return;
+      }
+      (void)quic_.write(*decoder_, line.as_span().first(n), false);
+    }
   }
   void fail(reason why, error e = error::bad_message) noexcept {
     if (!failure_) {
@@ -503,15 +543,23 @@ private:
     if (counted > their_limit_ || room_.out.size() < frame_head) {
       return reloco::unexpected(error::message_too_large);
     }
-    const auto size = qpack::encode(first, rest, room_.out.subspan(frame_head));
-    if (!size || *size > quic_.window() - frame_head) {
+    const std::size_t room = encoder_ ? quic_.room(*encoder_) : 0U;
+    byte_writer lines(room_.lines.first(room < room_.lines.size() ? room : room_.lines.size()));
+    const auto done = out_.encode(first, rest, room_.out.subspan(frame_head), lines);
+    const std::size_t added = lines.position();
+    if (added != 0) { // also if the message is not sent
+      (void)quic_.write(*encoder_, room_.lines.first(added), false);
+    }
+    if (!done || done->size > quic_.window() - frame_head) {
       return reloco::unexpected(error::message_too_large);
     }
-    const std::size_t begin = frame_head - 1U - quic::varint_size(*size);
+    encoded_ = *done;
+    const std::size_t size = done->size;
+    const std::size_t begin = frame_head - 1U - quic::varint_size(size);
     quic::writer w(room_.out.subspan(begin).first(frame_head - begin));
     w.varint(static_cast<std::uint64_t>(frame::headers));
-    w.varint(*size);
-    return span<const std::byte>(room_.out.subspan(begin).first(saturating_sum(frame_head - begin, *size)));
+    w.varint(size);
+    return span<const std::byte>(room_.out.subspan(begin).first(saturating_sum(frame_head - begin, size)));
   }
   [[nodiscard]] result<void> send_headers(std::size_t slot, span<const http::header> first,
                                           span<const http::header> rest, bool end) noexcept {
@@ -521,6 +569,7 @@ private:
       return reloco::unexpected(error::busy);
     }
     (void)quic_.write(id, what, end);
+    out_.sent(id, encoded_);
     room_.streams[slot].our_end = end;
     return {};
   }
@@ -530,13 +579,22 @@ private:
       if (const auto id = quic_.open(quic::direction::send_only)) {
         control_ = *id;
         quic_.prioritize(*id, 0, true);
-        array<std::byte, 32> what{};
+        const std::uint64_t table = open_for_table() ? in_.capacity() : 0U;
+        const std::uint64_t waiting = room_.streams.size();
+        array<std::byte, 48> what{};
         quic::writer w(what.as_span());
         w.varint(0); // a control stream
         w.varint(static_cast<std::uint64_t>(frame::settings));
-        w.varint(1U + quic::varint_size(limit_));
+        w.varint(1U + quic::varint_size(limit_) +
+                 (table == 0 ? 0U : 2U + quic::varint_size(table) + quic::varint_size(waiting)));
         w.varint(6); // the size of headers
         w.varint(limit_);
+        if (table != 0) {
+          w.varint(1);
+          w.varint(table);
+          w.varint(7); // so many requests may wait for it
+          w.varint(waiting);
+        }
         const std::size_t size = w.size();
         (void)quic_.write(*id, what.as_span().first(size), false);
       }
@@ -552,6 +610,27 @@ private:
       const std::size_t size = w.size();
       (void)quic_.write(*control_, what.as_span().first(size), false);
     }
+  }
+
+  /** @brief The streams for what is remembered; whether the other side may use the table. */
+  [[nodiscard]] bool open_for_table() noexcept {
+    if (in_.capacity() != 0) {
+      decoder_ = open_own(std::byte{3});
+    }
+    if (!room_.own_table.empty() && !room_.sections.empty()) {
+      encoder_ = open_own(std::byte{2});
+    }
+    return decoder_.has_value();
+  }
+  [[nodiscard]] optional<stream_id> open_own(std::byte type) noexcept {
+    const auto id = quic_.open(quic::direction::send_only);
+    if (!id) {
+      return nullopt;
+    }
+    const array<std::byte, 1> what{{type}};
+    (void)quic_.write(*id, what.as_span(), false);
+    quic_.prioritize(*id, 0, true);
+    return *id;
   }
 
   // ---- What comes ----
@@ -585,6 +664,8 @@ private:
       case quic::event_kind::writable:
         if (const auto slot = find(e.stream)) {
           room_.streams[*slot].writable = true;
+        } else if (decoder_ && e.stream == *decoder_) {
+          unblock();
         }
         break;
       case quic::event_kind::reset:
@@ -625,13 +706,22 @@ private:
     }
     return find(id);
   }
+  /** @brief Those that waited for the table try again. */
+  void unblock() noexcept {
+    for (detail::stream &s : room_.streams) {
+      again_ = again_ || s.blocked;
+      s.look = s.look || s.blocked;
+      s.blocked = false;
+    }
+  }
   void refuse(stream_id id) noexcept {
+    abandon(id);
     quic_.reset(id, static_cast<std::uint64_t>(reason::rejected));
     quic_.stop(id, static_cast<std::uint64_t>(reason::rejected));
   }
   /** @brief The other side has given up sending, or wants no more of what this one sends. */
   void given_up(stream_id id, std::uint64_t code, bool sending) noexcept {
-    if (control_ && id == *control_) {
+    if ((control_ && id == *control_) || (encoder_ && id == *encoder_) || (decoder_ && id == *decoder_)) {
       fail(reason::closed_critical_stream);
       return;
     }
@@ -687,6 +777,7 @@ private:
     default:
       if (room_.streams[slot].look) {
         read_own(slot);
+        report();
       }
       return {};
     }
@@ -893,7 +984,21 @@ private:
   [[nodiscard]] event take_message(std::size_t slot, std::size_t at, std::size_t size, std::size_t have,
                                    bool end) noexcept RELOCO_LIFETIMEBOUND {
     const stream_id id = room_.streams[slot].id;
-    const auto all = qpack::decode(quic_.read(id).data.subspan(at).first(size), room_.text, room_.headers);
+    const auto ready = in_.can_decode(quic_.read(id).data.subspan(at).first(size));
+    if (!ready || !*ready || (decoder_ && quic_.room(*decoder_, 10) < 10)) { // or nobody could be told that it was read
+      room_.streams[slot].look = false;
+      room_.streams[slot].blocked = true;
+      if (!ready) {
+        fail(reason::headers);
+      }
+      return {};
+    }
+    const auto all = in_.decode(quic_.read(id).data.subspan(at).first(size), room_.text, room_.headers);
+    if (all && decoder_) {
+      array<std::byte, 10> line{};
+      const std::size_t n = in_.acknowledge(id, quic_.read(id).data.subspan(at).first(size), line.as_span());
+      (void)quic_.write(*decoder_, line.as_span().first(n), false);
+    }
     take(slot, saturating_sum(at, size), have, end);
     if (!all) {
       if (all.error() == error::capacity_exceeded) {
@@ -1005,7 +1110,6 @@ private:
       const bool end = in.end || room_.streams[slot].all_came;
       const frame_start h = read_head(in.data);
       const type_start t = read_type(in.data);
-      const line_start l = read_line(in.data, room_.streams[slot].is == detail::role::encoder);
       detail::stream &s = room_.streams[slot];
       if (have == 0) {
         s.look = false;
@@ -1028,10 +1132,7 @@ private:
       } else if (s.is == detail::role::control) {
         used = read_control(slot, h, have);
       } else {
-        if (l.wrong) {
-          fail(s.is == detail::role::encoder ? reason::encoder_stream : reason::decoder_stream);
-        }
-        used = l.bytes;
+        used = read_line(slot, have);
       }
       if (used == 0) {
         room_.streams[slot].look = false; // until more has come
@@ -1075,29 +1176,27 @@ private:
     room_.streams[slot].is = is;
     return true;
   }
-  /** @brief What is said about tables of headers, which are not used here: only what says nothing is right. */
-  struct line_start {
-    std::size_t bytes{0}; // 0: it is not all there
-    bool wrong{false};
-  };
-  [[nodiscard]] static line_start read_line(span<const std::byte> in, bool encoder) noexcept {
-    if (in.empty()) {
-      return {};
+  /** @brief Reads what the other side says about what is remembered: how many bytes; 0 if it is not all there. */
+  [[nodiscard]] std::size_t read_line(std::size_t slot, std::size_t have) noexcept {
+    const stream_id id = room_.streams[slot].id;
+    const bool encoder = room_.streams[slot].is == detail::role::encoder;
+    const auto n = encoder ? in_.hear(quic_.read(id).data, room_.text) : out_.hear(quic_.read(id).data);
+    if (!n || (*n == 0 && have >= quic_.window())) { // or it is too long for any table
+      fail(encoder ? reason::encoder_stream : reason::decoder_stream);
+      return 0;
     }
-    if (encoder) {
-      const bool nothing = in[0] == std::byte{0x20}; // a table with no room
-      return {nothing ? 1U : 0U, !nothing};
+    if (encoder && *n != 0) {
+      unblock();
     }
-    if ((in[0] & std::byte{0xC0}) != std::byte{0x40}) { // only that a request was given up
-      return {0, true};
+    return *n;
+  }
+  /** @brief Says that something new was remembered. */
+  void report() noexcept {
+    array<std::byte, 10> line{};
+    if (decoder_ && quic_.room(*decoder_) >= line.size()) {
+      const std::size_t n = in_.report(line.as_span());
+      (void)quic_.write(*decoder_, line.as_span().first(n), false);
     }
-    std::size_t n = 1;
-    bool more = (in[0] & std::byte{0x3F}) == std::byte{0x3F}; // a number with more bytes
-    while (more && n < in.size() && n < 11) {
-      more = (in[n] & std::byte{0x80}) != std::byte{0};
-      ++n;
-    }
-    return {more ? 0 : n, more && n == 11};
   }
   /** @brief Reads one frame of the control stream: how many bytes; 0 if it is not all there. */
   [[nodiscard]] std::size_t read_control(std::size_t slot, const frame_start &h, std::size_t have) noexcept {
@@ -1139,6 +1238,9 @@ private:
       settled_ = true;
       const said what = read_settings(quic_.read(room_.streams[slot].id).data.subspan(h.bytes).first(size));
       their_limit_ = what.limit;
+      if (encoder_) {
+        out_.set_limit(what.table);
+      }
       if (what.wrong != reason::none) {
         fail(what.wrong);
       }
@@ -1172,6 +1274,7 @@ private:
   }
   struct said {
     std::uint64_t limit{~std::uint64_t{0}};
+    std::uint64_t table{0};
     reason wrong{reason::none};
   };
   [[nodiscard]] static said read_settings(span<const std::byte> in) noexcept {
@@ -1192,6 +1295,7 @@ private:
         seen |= std::uint64_t{1} << what;
       }
       all.limit = what == 6 ? v : all.limit;
+      all.table = what == 1 ? v : all.table;
     }
     all.wrong = r.good() ? reason::none : reason::frame;
     return all;
@@ -1209,6 +1313,12 @@ private:
   bool server_;
   std::size_t limit_{0}; // of the headers of a message
   std::uint64_t their_limit_{~std::uint64_t{0}};
+  qpack::decoder in_;
+  qpack::encoder out_;
+  qpack::encoder::encoded encoded_{}; // the last one
+  optional<stream_id> encoder_{};     // streams of this side, for what is remembered
+  optional<stream_id> decoder_{};
+  bool again_{false}; // some that waited for the table can go on
   optional<error> failure_{};
   reason why_{reason::none};
   bool failure_told_{false};

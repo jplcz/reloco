@@ -65,16 +65,16 @@ template <typename Block> struct link {
   }
 };
 
-template <typename Block> struct world {
+template <typename Block, std::size_t Table = 0> struct world {
   using connection = typename link<Block>::connection;
   using session = http3::session<connection>;
 
   link<Block> net;
-  http3::storage<slots, 2048> client_rooms;
-  http3::storage<slots, 2048> server_rooms;
+  http3::storage<slots, 2048, Table> client_rooms;
+  http3::storage<slots, 2048, Table> server_rooms;
   connection client_quic{quic::side::client, toy_tls(200), net.client_memory->rooms(), http3::for_client(), seed_of(1)};
-  connection server_quic{quic::side::server, toy_tls(200), net.server_memory->rooms(), http3::for_server(5),
-                         seed_of(100)};
+  connection server_quic{quic::side::server, toy_tls(200), net.server_memory->rooms(),
+                         http3::for_server(Table == 0 ? 5 : 3), seed_of(100)};
   session client{client_quic, client_rooms.rooms()};
   session server{server_quic, server_rooms.rooms()};
 
@@ -180,8 +180,8 @@ QUIC_TEST(Http3, RequestAndResponse) {
   EXPECT_EQ(e.code, 0x100U);
 }
 
-QUIC_TEST(Http3, ManyLargeOnesOnABadNetwork) {
-  world<Block> w;
+template <typename Block, std::size_t Table> void many_large_ones() {
+  world<Block, Table> w;
   w.net.how.lost = 10;
   w.net.how.doubled = 10;
   w.net.how.slowest = 15;
@@ -196,6 +196,11 @@ QUIC_TEST(Http3, ManyLargeOnesOnABadNetwork) {
     std::string got{};
     bool done{false};
   };
+  const reloco::array<http::header, 3> headers{
+      {{"user-agent", "somebody with a name"}, {"x-much-used", "again and again"}, {"cookie", "chocolate"}}};
+  const std::string seen_headers = "|user-agent=somebody with a name|x-much-used=again and again|cookie=chocolate";
+  http3::request_head head;
+  head.headers = headers.as_span();
   std::map<http3::stream_id, one> asked;
   std::map<http3::stream_id, one> served;
   int begun = 0;
@@ -210,10 +215,10 @@ QUIC_TEST(Http3, ManyLargeOnesOnABadNetwork) {
       }
     }
   };
-  for (int turn = 0; done < requests; ++turn) {
+  for (int turn = 0; done < requests || w.client.open() != 0; ++turn) { // an answer may end before its request does
     ASSERT_LT(turn, 20000);
     while (begun < requests) {
-      const auto id = w.client.request({}, false);
+      const auto id = w.client.request(head, false);
       if (!id) {
         ASSERT_EQ(id.error(), error::busy);
         break;
@@ -230,7 +235,8 @@ QUIC_TEST(Http3, ManyLargeOnesOnABadNetwork) {
       const seen s = keep(*e);
       one &o = served[s.stream];
       if (s.kind == event_kind::request) {
-        ASSERT_TRUE(w.server.respond(s.stream, 200, {}, false));
+        EXPECT_EQ(s.text, "GET/" + seen_headers);
+        ASSERT_TRUE(w.server.respond(s.stream, 200, headers.as_span(), false));
         more(w.server, s.stream, o);
       } else if (s.kind == event_kind::writable) {
         more(w.server, s.stream, o);
@@ -262,12 +268,15 @@ QUIC_TEST(Http3, ManyLargeOnesOnABadNetwork) {
         ASSERT_TRUE(s.kind == event_kind::response || s.kind == event_kind::may_request)
             << static_cast<int>(s.kind) << ' ' << s.stream << " why " << std::hex << static_cast<std::uint64_t>(s.why)
             << " code " << s.code;
+        EXPECT_TRUE(s.kind != event_kind::response || s.text == seen_headers);
       }
     }
     w.step();
   }
-  EXPECT_EQ(w.client.open(), 0U);
+  EXPECT_EQ(done, requests);
 }
+QUIC_TEST(Http3, ManyLargeOnesOnABadNetwork) { many_large_ones<Block, 0>(); }
+QUIC_TEST(Http3, ManyLargeOnesWithATable) { many_large_ones<Block, 1024>(); }
 
 QUIC_TEST(Http3, GivingUp) {
   world<Block> w;
@@ -358,10 +367,10 @@ QUIC_TEST(Http3, WhatMayBeSent) {
 }
 
 /** @brief A session, and somebody who writes what they like. */
-template <typename Block> struct against {
+template <typename Block, std::size_t Table = 0> struct against {
   using connection = typename link<Block>::connection;
   link<Block> net;
-  http3::storage<slots, 2048> rooms;
+  http3::storage<slots, 2048, Table> rooms;
   connection raw;
   connection own;
   http3::session<connection> session;
@@ -371,7 +380,8 @@ template <typename Block> struct against {
       : raw(is_server ? quic::side::client : quic::side::server, toy_tls(0), net.client_memory->rooms(),
             is_server ? http3::for_client() : http3::for_server(5), seed_of(1)),
         own(is_server ? quic::side::server : quic::side::client, toy_tls(0), net.server_memory->rooms(),
-            http3::for_server(5), seed_of(100)), // a client would allow no streams: see what it says to them
+            http3::for_server(Table == 0 ? 5 : 3),
+            seed_of(100)), // a client would allow no streams: see what it says to them
         session(own, rooms.rooms()), server(is_server) {
     EXPECT_TRUE((server ? raw : session.quic()).start(at_millis(0)));
     for (int i = 0; i < 10; ++i) {
@@ -448,9 +458,9 @@ constexpr auto both = quic::direction::both;
 constexpr auto one_way = quic::direction::send_only;
 template <typename... T> constexpr reloco::array<int, sizeof...(T)> these(T... v) { return {v...}; }
 
-template <typename Block, std::size_t N>
+template <typename Block, std::size_t Table = 0, std::size_t N = 0>
 std::uint64_t code_for(bool server, quic::direction d, const reloco::array<int, N> &v, bool end = false) {
-  against<Block> w(server);
+  against<Block, Table> w(server);
   (void)w.send(d, v, end);
   return w.code();
 }
@@ -647,6 +657,45 @@ QUIC_TEST(Http3, PrioritiesThatComeEarly) {
   EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 0x80, 0x0F, 0x07, 0x00, 0)), 0x106U);
   EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 0x80, 0x0F, 0x07, 0x01, 1, 0)), 0x108U); // a push
   EXPECT_EQ(code_for<Block>(false, one_way, these(0, 4, 0, 0x80, 0x0F, 0x07, 0x00, 1, 0)), 0x105U);
+}
+
+QUIC_TEST(Http3, HeadersThatWaitForTheTable) {
+  against<Block, 1024> w(true);
+  // Two requests that need two entries, and one that needs none; the first is given up while it waits.
+  const auto a = w.send(both, these(1, 6, 0x03, 0x00, 0xD1, 0xD7, 0xC1, 0x80), true);
+  const auto b = w.send(both, these(1, 7, 0x03, 0x00, 0xD1, 0xD7, 0xC1, 0x80, 0x81), true);
+  const auto c = w.send(both, these(1, 5, 0x00, 0x00, 0xD1, 0xD7, 0xC1), true);
+  seen e = w.event();
+  EXPECT_TRUE(e.kind == event_kind::request && e.stream == c);
+  EXPECT_EQ(w.event().kind, event_kind::none);
+  w.raw.stop(a, 0x10C);
+  w.session.reset(a); // the program does not know it, but may
+  const auto lines = w.send(one_way, these(2, 0x3F, 0xE1, 0x07, 0x41, 'a', 1), false); // half of a line
+  EXPECT_EQ(w.event().kind, event_kind::none);
+  w.send_on(lines, these('1', 0x41, 'b', 1, '2'), false);
+  e = w.event();
+  EXPECT_TRUE(e.kind == event_kind::request && e.stream == b);
+  EXPECT_EQ(e.text, "GET/|b=2|a=1");
+  // What this side has said on the stream of its decoder: that a was given up, and b was read.
+  std::string said;
+  for (int i = 0; i < 5; ++i) {
+    w.step();
+    EXPECT_TRUE(w.session.next(w.net.time()));
+  }
+  for (quic::stream_id id = 3; id < 12; id += 4) {
+    const auto part = w.raw.read(id).data;
+    if (!part.empty() && part[0] == std::byte{3}) {
+      for (const std::byte x : part) {
+        said.push_back(static_cast<char>(std::to_integer<unsigned char>(x)));
+      }
+    }
+  }
+  ASSERT_GE(said.size(), 3U);
+  EXPECT_NE(said.find(static_cast<char>(0x40 | a)), std::string::npos);
+  EXPECT_NE(said.find(static_cast<char>(0x80 | b)), std::string::npos);
+  EXPECT_EQ((code_for<Block, 1024>(true, one_way, these(2, 0x3F, 0xE2, 0x07))), 0x201U); // more than the table has
+  EXPECT_EQ((code_for<Block, 1024>(true, one_way, these(3, 0x01))), 0x202U);             // nothing was sent yet
+  EXPECT_EQ((code_for<Block, 1024>(true, both, these(1, 3, 0xFF, 0, 0x80))), 0x200U);    // more than there can be
 }
 
 QUIC_TEST(Http3, TakingBackAllTheTime) {

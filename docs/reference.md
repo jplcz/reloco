@@ -153,7 +153,7 @@ where, not a tutorial.
 | `heatshrink.hpp` | `heatshrink_decoder`, `heatshrink_compress`, `heatshrink_format` | Compression for the smallest devices: unpacking needs a window from 16 bytes on, in the format of the heatshrink library |
 | `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier`, `ecdsa_p384_signer`, `ecdsa_p384_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
 | `quic_packet.hpp` | `quic::packet_head`, `quic::packet_keys`, `quic::initial_secrets`, `quic::connection_id` | The packets of QUIC version 1 and their protection, by your crypto library |
-| `http3.hpp`, `qpack.hpp` | `http3::session`, `http3::storage`, `qpack::encode`, `qpack::decode` | HTTP/3 for servers and clients on a QUIC connection, without I/O or allocation |
+| `http3.hpp`, `qpack.hpp` | `http3::session`, `http3::storage`, `qpack::encode`, `qpack::decode`, `qpack::encoder`, `qpack::decoder` | HTTP/3 for servers and clients on a QUIC connection, without I/O or allocation |
 | `http_priority.hpp` | `http::priority`, `http::read_priority`, `http::priority_text` | How urgent a request is, as the header `priority` says it |
 | `quic.hpp`, `io/quic_openssl.hpp` | `quic::connection`, `quic::storage`, `quic::handshake_link`, `io::openssl_quic` | Connections of QUIC version 1 with streams, for clients and servers; without I/O or allocation |
 | `tpm2.hpp` | `tpm2::client`, `tpm2::policy`, `tpm2::session`, `tpm2::key_template` | A TPM 2.0: sealed secrets, keys, quotes, measurements, non-volatile memory; without I/O or allocation |
@@ -5532,8 +5532,10 @@ the end of the connection. `e->data` lies in the memory of the connection until 
 
 - The headers of a message may have half the window of a stream (`quic::storage`), and have to fit into `rooms::text`.
 - `pause(stream)` leaves what comes where it is until `resume`; `go_away` lets what has begun go on.
-- `qpack.hpp` writes and reads the headers with the table of the standard only: none waits for another, and nothing can
-  be guessed from their size.
+- With memory for that, `http3::storage<18, 8192, 4096>`, headers that were sent before are remembered, and are a number
+  the next time, in both directions. It takes two more streams of the connection. What this side sends never waits for
+  the table, and secrets such as `cookie` and `authorization` are never put there.
+- `qpack.hpp` alone: `encode` and `decode` use the table of the standard only; `encoder` and `decoder` remember.
 - Whoever breaks the rules is told why, on that stream or for the connection; whoever takes back requests all the time
   is thrown out with `security_violation`.
 - A browser asks by HTTP/3 only once it was told so: by the header `alt-svc: h3=":443"` of an answer by HTTP/2 or 1.1.

@@ -40,11 +40,15 @@ struct known {
 };
 
 struct world {
-  explicit world(bool is_server)
+  /** @brief With few enough requests there are streams for the table of the headers. */
+  world(bool is_server, bool table)
       : server(is_server), raw(is_server ? quic::side::client : quic::side::server, toy_tls(0), raw_room.rooms(),
                                http3::for_server(is_server ? 0 : 3), seed_of(1)),
         own(is_server ? quic::side::server : quic::side::client, toy_tls(0), own_room.rooms(),
-            http3::for_server(is_server ? 3 : 0), seed_of(100)),
+            http3::for_server(!is_server ? 0
+                              : table    ? 1
+                                         : 3),
+            seed_of(100)),
         session(own, rooms.rooms()) {}
   void exchange() {
     reloco::array<std::byte, 1200> room{};
@@ -66,7 +70,7 @@ struct world {
   bool server;
   memory raw_room{};
   memory own_room{};
-  http3::storage<slots, 256> rooms{};
+  http3::storage<slots, 256, 256> rooms{};
   connection raw;
   connection own;
   http3::session<connection> session;
@@ -167,7 +171,9 @@ void look(world &w, reloco_fuzz::input &in) {
     k.end = k.end || ends;
     const std::uint8_t what = in.take_byte();
     if (w.server && !k.answered && (what & 1U) != 0) {
-      const auto r = w.session.respond(id, (what & 2U) != 0 ? 200U : 103U, {}, (what & 6U) == 6U);
+      const reloco::array<http::header, 2> some{{{"server", "fuzz"}, {"x-more", "text"}}};
+      const auto r = w.session.respond(id, (what & 2U) != 0 ? 200U : 103U, some.as_span().first(what >> 6U & 2U),
+                                       (what & 6U) == 6U);
       k.answered = r && (what & 6U) == 6U;
     } else if ((what & 8U) != 0) {
       const auto r = w.session.write(id, string_view("some text").as_bytes(), (what & 16U) != 0);
@@ -208,7 +214,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     round_trip(in.bytes());
     return 0;
   }
-  world w((first & 1U) != 0);
+  world w((first & 1U) != 0, (first & 4U) != 0);
   (void)(w.server ? w.raw : w.session.quic()).start(at_millis(0));
   for (int i = 0; i < 6; ++i) {
     w.exchange();
@@ -250,6 +256,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         w.session.pause(open[in.take_byte() % open.size()]);
       } else if ((what & 0x3FU) == 0x3BU) {
         w.session.resume(open[in.take_byte() % open.size()]);
+      } else if ((what & 0x3FU) == 0x3AU) {
+        (void)w.session.prioritize(open[in.take_byte() % open.size()], {static_cast<std::uint8_t>(what & 7U), true});
       }
       break;
     default: {
