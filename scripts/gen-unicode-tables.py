@@ -292,6 +292,51 @@ def normal_forms(data):
           + f"struct unicode_pairs {{\n  static constexpr array<unicode_pair, {len(joined)}> values{{{listed}}};\n}};\n")
 
 
+# ---- right to left ---------------------------------------------------------------------------------------------------
+
+BIDI = ["L", "R", "AL", "EN", "ES", "ET", "AN", "CS", "NSM", "BN", "B", "S", "WS", "ON", "LRE", "LRO", "RLE", "RLO",
+        "PDF", "LRI", "RLI", "FSI", "PDI"]  # as bidi_class
+BIDI_LONG = {"Left_To_Right": "L", "Right_To_Left": "R", "Arabic_Letter": "AL", "European_Terminator": "ET"}
+
+
+def bidi(data):
+    name = "extracted/DerivedBidiClass.txt"
+    classes = ["L"] * LAST
+    for line in (data.path / name).read_text(encoding="utf-8").splitlines():
+        if line.startswith("# @missing:"):  # code points that are not assigned yet; a later line wins
+            points, value = line.split(":", 1)[1].split(";")
+            first, last = (int(x, 16) for x in points.strip().split(".."))
+            classes[first : last + 1] = [BIDI_LONG[value.strip()]] * (last + 1 - first)
+    for points, fields in data.rows(name):
+        for p in points:
+            classes[p] = fields[0]
+    values = [BIDI.index(c) for c in classes]
+
+    same = {p[0]: int(f[4], 16) for p, f in data.rows("UnicodeData.txt") if re.fullmatch("[0-9A-F]+", f[4])}
+    brackets = []
+    for points, (other, kind) in data.rows("BidiBrackets.txt"):
+        p = points[0]
+        values[p] |= {"o": 32, "c": 64}[kind]
+        opening = p if kind == "o" else int(other, 16)
+        brackets.append((p, same.get(opening, opening)))
+    mirrored = [(points[0], int(f[0], 16)) for points, f in data.rows("BidiMirroring.txt")]
+
+    def pairs(what, listed):
+        listed.sort()
+        body = ", ".join(f"unicode_twin{{{a:#x}, {b:#x}}}" for a, b in listed)
+        assert max(max(x) for x in listed) < 0x10000
+        return f"  static constexpr array<unicode_twin, {len(listed)}> {what}{{{body}}};\n"
+
+    write(data, "unicode_bidi_table.hpp", "Which way code points are written.",
+          table("unicode_bidi_table", values,
+                "`Bidi_Class` in the low 5 bits, in the order of `bidi_class`; 32 is added for opening brackets, and 64 "
+                "for closing ones.")
+          + "\n/** @brief A code point, and one that goes with it. */\nstruct unicode_twin {\n  std::uint16_t first;\n"
+          + "  std::uint16_t second;\n};\n/** @brief In order: brackets with what their opening one is, and those that "
+          + "look like another one from the other side. */\nstruct unicode_twins {\n"
+          + pairs("brackets", brackets) + pairs("mirrored", mirrored) + "};\n")
+
+
 # ---- what the tests check -------------------------------------------------------------------------------------------
 
 
@@ -353,6 +398,19 @@ def normal_tests(data):
                + "\n".join(f'    "{c}\\n"' for c in chosen) + ";\n")
 
 
+def bidi_tests(data):
+    """The whole test has 94000 cases: here those from the beginning, which are about something, and some of the others,
+    which are all there is of a kind."""
+    lines_of_test = [x for x in (data.path / "BidiCharacterTest.txt").read_text(encoding="utf-8").splitlines()
+                     if x and not x.startswith("#")]
+    chosen = [c for i, c in enumerate(lines_of_test) if (i < 130 or i % 331 == 0) and len(c) < 700]
+    assert sum(len(c) + 1 for c in chosen) < 65000
+    write_test(data, "unicode_bidi_cases.hpp",
+               "Lines of BidiCharacterTest.txt: text; direction; level of the paragraph; levels; order.",
+               "#include <reloco/string_view.hpp>\n\ninline constexpr reloco::string_view bidi_cases =\n"
+               + "\n".join(f'    "{c}\\n"' for c in chosen) + ";\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--data", type=pathlib.Path, default=pathlib.Path("/usr/share/unicode"))
@@ -363,6 +421,8 @@ def main():
     line_tests(data)
     normal_forms(data)
     normal_tests(data)
+    bidi(data)
+    bidi_tests(data)
 
 
 if __name__ == "__main__":

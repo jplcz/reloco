@@ -335,6 +335,7 @@ where, not a tutorial.
 | `unicode_graphemes.hpp` | `graphemes`, `next_grapheme`, `previous_grapheme`, `grapheme_count`, `grapheme_breaker`, `text_columns`, `first_columns` | What people see as one character (UAX #29), and the columns that text takes on a terminal |
 | `unicode_lines.hpp` | `line_breaker`, `wrapped_lines` | Where lines of text may end (UAX #14), and text cut into lines that fit |
 | `unicode_normalize.hpp` | `try_normalize`, `try_append_normalized`, `unicode_quick_check`, `unicode_form` | One way to write what can be written in several (UAX #15): NFC, NFD, NFKC, NFKD |
+| `unicode_bidi.hpp` | `bidi_paragraph`, `bidi_run`, `bidi_direction`, `bidi_mirrored` | The order in which text is shown that has Hebrew or Arabic in it (UAX #9) |
 | `bit_stream.hpp` | `bit_reader<Order>`, `bit_writer<Order>`, `bit_order` | Bounds-checked bit fields of 1-64 bits over a byte span, MSB-first (network, JPEG) or LSB-first (DEFLATE) |
 | `flag_set.hpp` | `flag_set<E>`, `flag_set_traits<E>`, `RELOCO_FLAG_SET_OPERATORS(E)` | Rust `bitflags`: type-safe flag sets over a scoped enum with a declared valid-bit mask, see [flag-set.md](flag-set.md) |
 | `error_context.hpp` | `error_chain<Depth>`, `chained_result<T, D>`, `with_context(result, note)` | Rust `anyhow::Context`: a heap-free error code plus static-string notes added by each layer, see [error-context.md](error-context.md) |
@@ -4511,6 +4512,26 @@ already, and `try_append_normalized` puts it at the end of a string.
 
 UTF-8, of Unicode 17.0, checked with all of its `NormalizationTest.txt`. The tables take 57 KB. Very many marks on one
 letter do not make it slow.
+
+## `unicode_bidi.hpp`
+
+`include/reloco/unicode_bidi.hpp`
+
+```cpp
+auto p = reloco::bidi_paragraph::try_create(text, reloco::bidi_direction::automatic, alloc);
+auto runs = p->try_line(from, to, alloc);          // from left to right as they are shown
+for (const reloco::bidi_run &r : *runs) draw(text.substr(r.position, r.size), r.is_right_to_left());
+```
+
+Text is stored as it is read, but Hebrew and Arabic are shown from right to left, with numbers and other words in them
+from left to right. `bidi_paragraph` finds the level of each byte in the first paragraph of a text, and `try_line` the
+order of the parts of one line; where lines end is for `unicode_lines.hpp` to say. `try_visual_line` gives a line as it is
+shown, for terminals that do not do this themselves; it does not join Arabic letters. `bidi_mirrored` is what is shown
+instead of a bracket that goes from right to left.
+
+UTF-8, of Unicode 17.0, checked with all of its `BidiTest.txt` and `BidiCharacterTest.txt`. The tables take 14 KB. It
+takes 20 bytes of memory for each code point while it works, and one for each byte afterwards. Text that is made to be
+difficult, with brackets and isolates in each other, does not make it slow.
 
 ## `text_map<T>`
 

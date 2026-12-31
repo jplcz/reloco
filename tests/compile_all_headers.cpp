@@ -327,6 +327,7 @@
 #include <reloco/typed_arena.hpp>
 #include <reloco/uds.hpp>
 #include <reloco/uf2.hpp>
+#include <reloco/unicode_bidi.hpp>
 #include <reloco/unicode_graphemes.hpp>
 #include <reloco/unicode_lines.hpp>
 #include <reloco/unicode_normalize.hpp>
