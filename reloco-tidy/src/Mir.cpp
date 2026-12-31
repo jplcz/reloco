@@ -250,7 +250,7 @@ private:
     thisCaptureField_ = thisField;
   }
 
-  // Whether every use of `this` in closure @p le's body (nested closures included) reads a field of it
+  // Whether every use of `this` in closure @p le's body (nested closures included) names a field of it
   // (`this->f`, `f`): then @p fields gets those fields, once each.
   static bool thisFieldsOnly(const LambdaExpr *le, llvm::SmallVectorImpl<const FieldDecl *> &fields) {
     struct V : RecursiveASTVisitor<V> {
@@ -796,7 +796,7 @@ private:
           // Rust 2021 (RFC 2229): a closure that only reads fields of the object captures those places, not the
           // whole of it, so the object's other fields stay free (`let same = || self.a == self.b; self.out.write()`).
           llvm::SmallVector<const FieldDecl *, 4> fields;
-          if (!facts_.lambdaWritesThis(le) && thisFieldsOnly(le, fields)) {
+          if ((!facts_.lambdaWritesThis(le) || !le->isGenericLambda()) && thisFieldsOnly(le, fields)) {
             for (const FieldDecl *fd : fields) {
               Place p = thisBase();
               p.path.push_back(fd);
@@ -804,7 +804,10 @@ private:
               body_.loans[id].closure = le;
               body_.loans[body_.loans[id].sharedTwin].closure = le;
               Source src{Source::loan, id};
-              src.shared = true;
+              if (facts_.lambdaWritesThis(le) && facts_.bodyWrites(le->getBody(), fd))
+                body_.loans[id].exclusive = true;
+              else
+                src.shared = true;
               out.push_back(src);
             }
             continue;
@@ -829,15 +832,19 @@ private:
             if (p->deref)
               out.push_back({Source::copy, p->root});
             // Rule B7: borrowed from here, mutably when the body writes it (Rust's FnMut capture by `&mut`).
-            const LoanId id = newLoan(*p, c.getLocation());
-            body_.loans[id].closure = le;
-            body_.loans[body_.loans[id].sharedTwin].closure = le;
-            Source src{Source::loan, id};
-            if (facts_.lambdaWritesCapture(le, c.getCapturedVar()))
-              body_.loans[id].exclusive = true;
-            else
-              src.shared = true;
-            out.push_back(src);
+            for (const Facts::CapturedPart &part : facts_.capturedParts(le, c.getCapturedVar())) {
+              Place of = *p;
+              of.path.append(part.path.begin(), part.path.end());
+              const LoanId id = newLoan(of, c.getLocation());
+              body_.loans[id].closure = le;
+              body_.loans[body_.loans[id].sharedTwin].closure = le;
+              Source src{Source::loan, id};
+              if (part.writes)
+                body_.loans[id].exclusive = true;
+              else
+                src.shared = true;
+              out.push_back(src);
+            }
           }
         } else if (ie) {
           value(ie, out);
@@ -1809,17 +1816,9 @@ private:
       for (const Expr *a : range)
         if (j++ >= skip)
           if (const LambdaExpr *le = closureOf(a))
-            for (const LambdaCapture &c : le->captures()) {
-              if (!c.capturesVariable() || c.getCaptureKind() != LCK_ByRef ||
-                  !facts_.lambdaWritesCapture(le, c.getCapturedVar()))
-                continue;
-              if (auto id = varLocal(c.getCapturedVar())) {
-                Place pl;
-                pl.root = *id;
-                pl.deref = c.getCapturedVar()->getType()->isReferenceType();
-                closureWrites.push_back({pl, le});
-              }
-            }
+            for (const ClosureBorrow &b : closureBorrows(le))
+              if (b.writes && b.place.root != thisLocal_) // TODO: what is written through `[this]` (Rust: E0499, E0502)
+                closureWrites.push_back({b.place, le});
     }
     holdEvaluatedArguments(fd, range, skip, at);
     // Handed to a thread (Rust's F: 'static): what the argument carries must live as long as the program.
@@ -1944,17 +1943,26 @@ private:
     }
     hold(true);
     // What one closure writes and another one only reads: both borrows last for the whole call (Rust: E0502). If both
-    // write it, taking the second borrow was the conflict. A closure's own loans do not count (`via`).
+    // write it (E0499), taking the second borrow was the conflict, but not for closures written in the call and taken
+    // by reference (`F &&`): those are only held once both are there. A closure's own loans do not count (`via`).
+    auto heldByReference = [&](const LambdaExpr *le) {
+      for (auto [p, a] : others)
+        if (closureOf(a) == le)
+          return fd->getParamDecl(p)->getType()->isReferenceType() && !a->IgnoreParenImpCasts()->isLValue() &&
+                 !placeIsNamed(a);
+      return false;
+    };
+    llvm::SmallPtrSet<const LambdaExpr *, 2> written; // whose conflicts with the later ones are reported
     for (const auto &[pl, le] : closureWrites) {
-      bool readByAnother = false;
+      bool sharedWithAnother = false;
       for (auto [p, a] : others)
         if (const LambdaExpr *other = closureOf(a); other && other != le)
-          for (const LambdaCapture &c : other->captures())
-            if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef &&
-                !facts_.lambdaWritesCapture(other, c.getCapturedVar()))
-              if (auto id = varLocal(c.getCapturedVar()); id && *id == pl.root)
-                readByAnother = true;
-      if (!readByAnother)
+          for (const ClosureBorrow &b : closureBorrows(other))
+            sharedWithAnother |=
+                overlap(pl, b.place) &&
+                (!b.writes || (!written.count(other) && heldByReference(le) && heldByReference(other)));
+      written.insert(le);
+      if (!sharedWithAnother)
         continue;
       Op op{Op::write};
       op.place = pl;
@@ -2478,6 +2486,15 @@ private:
         op.place.root = *id;
         // Through a reference: the part of its referent that is read (rule B1, a use while it is borrowed mutably).
         op.place.deref = dre->getDecl()->getType()->isReferenceType();
+        // Captured by reference: of the parts that the closure borrows.
+        if (const auto *le = llvm::dyn_cast_or_null<LambdaExpr>(pm_.getParent(dre)); le && capturedByRef(le, dre)) {
+          for (const Facts::CapturedPart &part : facts_.capturedParts(le, dre->getDecl())) {
+            Op use = op;
+            use.place.path.append(part.path.begin(), part.path.end());
+            emit(std::move(use));
+          }
+          return;
+        }
         usedPath(dre, op.place.path);
         emit(std::move(op));
       }
@@ -2935,6 +2952,57 @@ private:
   }
 
   // Calling a closure does to its by-reference captures what its body does.
+  // What a closure borrows of this function's variables and object: the parts that its body names.
+  struct ClosureBorrow {
+    Place place;
+    bool writes = false;
+  };
+  llvm::SmallVector<ClosureBorrow, 4> closureBorrows(const LambdaExpr *le) {
+    llvm::SmallVector<ClosureBorrow, 4> out;
+    for (const LambdaCapture &c : le->captures()) {
+      if (c.capturesThis() && c.getCaptureKind() == LCK_This && llvm::isa_and_nonnull<CXXMethodDecl>(fn_) &&
+          !llvm::cast<CXXMethodDecl>(fn_)->isStatic()) {
+        const bool writes = facts_.lambdaWritesThis(le);
+        llvm::SmallVector<const FieldDecl *, 4> fields;
+        if ((writes && le->isGenericLambda()) || !thisFieldsOnly(le, fields)) {
+          out.push_back({thisBase(), writes});
+          continue;
+        }
+        for (const FieldDecl *fd : fields) {
+          ClosureBorrow b{thisBase(), writes && facts_.bodyWrites(le->getBody(), fd)};
+          b.place.path.push_back(fd);
+          out.push_back(std::move(b));
+        }
+      } else if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef) {
+        if (auto id = varLocal(c.getCapturedVar()))
+          for (const Facts::CapturedPart &part : facts_.capturedParts(le, c.getCapturedVar())) {
+            ClosureBorrow b;
+            b.place.root = *id;
+            b.place.path.append(part.path.begin(), part.path.end());
+            b.place.deref = c.getCapturedVar()->getType()->isReferenceType();
+            b.writes = part.writes;
+            out.push_back(std::move(b));
+          }
+      }
+    }
+    return out;
+  }
+  static bool capturedByRef(const LambdaExpr *le, const DeclRefExpr *dre) {
+    return llvm::any_of(le->captures(), [&](const LambdaCapture &c) {
+      return c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && c.getCapturedVar() == dre->getDecl();
+    });
+  }
+  // Whether @p a is a variable, not a closure written in its place.
+  static bool placeIsNamed(const Expr *a) {
+    bool named = false;
+    for (const Expr *e = a; e && !named;) {
+      e = e->IgnoreParenImpCasts();
+      named = llvm::isa<DeclRefExpr>(e) || llvm::isa<MemberExpr>(e);
+      const auto *c = llvm::dyn_cast<CallExpr>(e); // std::move(f)
+      e = c && c->getNumArgs() == 1 ? c->getArg(0) : nullptr;
+    }
+    return named;
+  }
   // The lambda an argument is or names: `[&v] { ... }` itself, or a local closure.
   const LambdaExpr *closureOf(const Expr *a) {
     for (int hops = 0; hops < 8; ++hops) {
@@ -2971,26 +3039,21 @@ private:
       auto id = varLocal(c.getCapturedVar());
       if (!id)
         continue;
-      if (!facts_.lambdaWritesCapture(le, c.getCapturedVar())) {
+      for (const Facts::CapturedPart &part : facts_.capturedParts(le, c.getCapturedVar())) {
         // A capture the body only reads is read by the call: it must still hold its value (not moved from).
-        Op op{Op::use};
-        op.local = *id;
+        Op op{part.writes ? Op::write : Op::use};
+        if (part.writes)
+          op.access = AccessKind::write;
+        else
+          op.local = *id;
         op.place.root = *id;
+        op.place.path.append(part.path.begin(), part.path.end());
         op.place.deref = c.getCapturedVar()->getType()->isReferenceType();
         op.via = le;
         op.viaHolder = holder;
         op.loc = at;
         emit(std::move(op));
-        continue;
       }
-      Op op{Op::write};
-      op.place.root = *id;
-      op.place.deref = c.getCapturedVar()->getType()->isReferenceType();
-      op.access = AccessKind::write;
-      op.via = le;
-      op.viaHolder = holder;
-      op.loc = at;
-      emit(std::move(op));
     }
     closureAssignments(le, obj, at);
   }

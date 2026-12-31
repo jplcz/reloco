@@ -96,6 +96,9 @@ struct Place {
   bool deref = false;
 };
 
+// Whether an access of one place conflicts with a loan of the other.
+bool overlap(const Place &a, const Place &b);
+
 struct Loan {
   Place place;
   // A loan a closure holds for a by-reference capture: the closure touches the place only when called, and its

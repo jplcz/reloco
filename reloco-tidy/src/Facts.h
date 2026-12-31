@@ -214,6 +214,14 @@ public:
 
   // What a lambda's body does to a by-reference capture when it is called.
   bool lambdaWritesCapture(const clang::LambdaExpr *le, const clang::ValueDecl *captured);
+  // A part of a variable (the fields that lead to it; none: all of it) that a lambda captures by reference.
+  struct CapturedPart {
+    llvm::SmallVector<const clang::FieldDecl *, 2> path;
+    bool writes = false;
+  };
+  // What a lambda borrows of a variable it captures by reference: the parts that its body names, when it names only
+  // fields (Rust 2021, RFC 2229: closures capture disjoint fields), or else the whole variable.
+  llvm::SmallVector<CapturedPart, 2> capturedParts(const clang::LambdaExpr *le, const clang::ValueDecl *captured);
   // A closure class's call operator `op` writes what it captured by reference, or the object through `this`: it is
   // Rust's FnMut, which a shared (`Fn`) call may not run.
   bool closureWritesCaptures(const clang::CXXMethodDecl *op);
@@ -337,7 +345,9 @@ private:
   std::optional<bool> stdDropUses(const clang::CXXRecordDecl *rd);
   bool bodyUsesBorrows(const clang::Stmt *s, int depth);
   bool exprWritesObject(const clang::Stmt *s, clang::ASTContext &ctx);
-  bool writesVia(const clang::Stmt *body, const clang::ValueDecl *root, int depth);
+  // With @p part, only what is written of that part of @p root.
+  bool writesVia(const clang::Stmt *body, const clang::ValueDecl *root, int depth,
+                 llvm::ArrayRef<const clang::FieldDecl *> part = {});
   bool flows(const clang::Expr *e, const Origin &o, int depth);
   bool localFlows(const clang::VarDecl *vd, const Origin &o, int depth);
   // The shallowest level (see paramLevel) at which `e` relates to `o`; a place's level is its depth below the

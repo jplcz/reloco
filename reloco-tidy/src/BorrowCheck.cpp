@@ -116,6 +116,8 @@ static bool throughOneCapture(const PathStep &step) {
   return thisField == fd;
 }
 
+} // namespace
+
 // Whether an access of place `b` conflicts with a loan of place `a`: when one contains the other. Behind a
 // reference or pointer (`*data`, a parameter's referent) two sibling fields of the referent are disjoint, as Rust's
 // `&mut data.a` and `&mut data.b`; past a reference or pointer member the path reaches another object, which
@@ -165,6 +167,8 @@ bool overlap(const Place &a, const Place &b) {
   }
   return b.path.size() > a.path.size() || !behindSharedReference(a, b.path.size()); // one contains the other
 }
+
+namespace {
 
 class Analysis {
 public:

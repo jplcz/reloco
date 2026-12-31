@@ -54,6 +54,11 @@ template <class F, class G> void run_both_by_value(F f, G g) {
   f();
   sink(static_cast<long>(g()));
 }
+struct two_vecs {
+  toy::vec<int> a;
+  toy::vec<int> b;
+};
+inline int sizes(const two_vecs &p) { return static_cast<int>(p.a.size() + p.b.size()); }
 } // namespace b2
 
 // case: bad element_of_the_vector_it_grows run
@@ -244,6 +249,99 @@ void bad_closures_by_value_that_write_and_read() {
   toy::vec<int> v;
   b2::run_both_by_value([&v] { v.push(1); }, [&v] { return v.size(); }); // expect: reloco-borrow
 }
+
+// case: bad closures_that_both_write
+void bad_closures_that_both_write() {
+  int n = 0;
+  b2::run_both([&n] { n = 1; }, [&n] { return n = 2; }); // expect: reloco-borrow
+  sink(n);
+}
+
+// case: bad closures_that_both_change_an_owner
+void bad_closures_that_both_change_an_owner() {
+  toy::vec<int> v;
+  b2::run_both([&v] { v.push(1); }, // expect: reloco-borrow
+               [&v] {
+                 v.push(2);
+                 return 0;
+               });
+}
+
+// case: good closures_that_write_their_own
+void good_closures_that_write_their_own() {
+  int a = 0;
+  int b = 0;
+  b2::run_both([&a] { a = 1; }, [&b] { return b = 2; });
+  sink(a + b);
+}
+
+// Rust 2021 (RFC 2229): a closure borrows the fields that it names, not the whole variable.
+// case: good closures_that_write_different_fields
+void good_closures_that_write_different_fields() {
+  b2::two_vecs p;
+  b2::run_both([&p] { p.a.push(1); }, [&p] { return p.b.size(); });
+  b2::run_both([&p] { p.a.push(1); },
+               [&p] {
+                 p.b.push(2);
+                 return 0;
+               });
+  b2::run_both_by_value([&p] { sink(static_cast<long>(p.b.size())); },
+                        [&p] {
+                          p.a.push(1);
+                          return 0;
+                        });
+}
+
+// case: good named_closures_that_write_different_fields
+void good_named_closures_that_write_different_fields() {
+  b2::two_vecs p;
+  auto one = [&p] { p.a.push(1); };
+  auto other = [&p] {
+    p.b.push(2);
+    return 0;
+  };
+  b2::run_both(one, other);
+}
+
+// case: bad closures_that_write_one_field
+void bad_closures_that_write_one_field() {
+  b2::two_vecs p;
+  b2::run_both([&p] { p.a.push(1); }, // expect: reloco-borrow
+               [&p] {
+                 p.b.push(1);
+                 p.a.push(2);
+                 return 0;
+               });
+}
+
+// case: bad closure_that_writes_a_field_of_what_another_one_reads
+void bad_closure_that_writes_a_field_of_what_another_one_reads() {
+  b2::two_vecs p;
+  b2::run_both([&p] { p.a.push(1); }, [&p] { return b2::sizes(p); }); // expect: reloco-borrow
+}
+
+// case: bad closure_that_writes_a_field_while_it_is_borrowed
+void bad_closure_that_writes_a_field_while_it_is_borrowed() {
+  b2::two_vecs p;
+  p.a.push(1);
+  const int &first = p.a[0];
+  auto grow = [&p] { p.a.push(2); }; // expect: reloco-borrow
+  grow();                            // expect: reloco-borrow
+  sink(first);
+}
+
+// case: good closures_that_write_different_members
+struct good_closures_that_write_different_members {
+  toy::vec<int> a;
+  toy::vec<int> b;
+  void run() {
+    b2::run_both([this] { a.push(1); },
+                 [this] {
+                   b.push(2);
+                   return 0;
+                 });
+  }
+};
 
 // case: good closures_that_only_read
 void good_closures_that_only_read() {

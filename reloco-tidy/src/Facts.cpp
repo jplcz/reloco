@@ -1333,12 +1333,41 @@ bool Facts::ownerDeref(const CXXMethodDecl *md) {
   return true;
 }
 
-bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
+// The fields by which @p e, a part of a variable (`v.a.b`, `v.a[i].b`), is reached from it: up to the first one that is
+// a reference or a pointer, a member of a union, or not named directly.
+static llvm::SmallVector<const FieldDecl *, 2> fieldsFromRoot(const Expr *e) {
+  llvm::SmallVector<const FieldDecl *, 2> path;
+  for (e = strip(e);;) {
+    if (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && !me->isArrow()) {
+      const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
+      if (!fd || fd->getParent()->isUnion() || fd->getType()->isReferenceType() || fd->getType()->isPointerType())
+        path.clear();
+      else
+        path.push_back(fd);
+      e = strip(me->getBase());
+    } else {
+      break;
+    }
+  }
+  std::reverse(path.begin(), path.end());
+  return path;
+}
+
+bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int, llvm::ArrayRef<const FieldDecl *> part) {
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
     const ValueDecl *root;
+    llvm::ArrayRef<const FieldDecl *> part;
     const ParentMap *pm = nullptr;
     bool found = false;
+    // Whether @p e, which is rooted at `root`, and the part have storage in common.
+    bool inPart(const Expr *e) const {
+      if (part.empty())
+        return true;
+      const auto path = fieldsFromRoot(e);
+      const size_t n = std::min(path.size(), part.size());
+      return std::equal(path.begin(), path.begin() + n, part.begin());
+    }
     // std::forward and std::move hand on the argument itself: what happens to their result happens to it.
     static const Expr *passedOn(const Expr *e) {
       for (;;) {
@@ -1354,7 +1383,7 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
     bool at(const Expr *e, int depth = 0) const {
       e = passedOn(e);
       if (rootDecl(e) == root)
-        return true;
+        return inPart(e);
       // A member of the object, when the root is a field: `this->v`, `v` in a member function.
       if (const auto *me = llvm::dyn_cast<MemberExpr>(strip(e)); me && llvm::isa<FieldDecl>(root) &&
                                                                  me->getMemberDecl() == root &&
@@ -1448,6 +1477,7 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
   } v;
   v.facts = this;
   v.root = root;
+  v.part = part;
   const ParentMap pm(const_cast<Stmt *>(body));
   v.pm = &pm;
   v.TraverseStmt(const_cast<Stmt *>(body));
@@ -4201,6 +4231,48 @@ bool Facts::lambdaWritesCapture(const LambdaExpr *le, const ValueDecl *captured)
           return false;
       }
   return writesVia(le->getBody(), captured, 0);
+}
+
+llvm::SmallVector<Facts::CapturedPart, 2> Facts::capturedParts(const LambdaExpr *le, const ValueDecl *captured) {
+  struct V : RecursiveASTVisitor<V> {
+    const ValueDecl *root;
+    llvm::SmallVector<CapturedPart, 2> parts;
+    unsigned uses = 0;
+    unsigned named = 0;
+    bool whole = false;
+    bool VisitDeclRefExpr(DeclRefExpr *d) {
+      uses += d->getDecl() == root ? 1 : 0;
+      return true;
+    }
+    // Each chain once, from its outermost member.
+    bool TraverseMemberExpr(MemberExpr *me) {
+      if (rootDecl(me) != root)
+        return RecursiveASTVisitor<V>::TraverseMemberExpr(me);
+      const auto path = fieldsFromRoot(me);
+      if (path.empty()) { // a member function, a union, a reference
+        whole = true;
+        return true;
+      }
+      ++uses;
+      ++named;
+      if (llvm::none_of(parts, [&](const CapturedPart &p) { return p.path == path; }))
+        parts.push_back({path, false});
+      return true;
+    }
+    bool VisitLambdaExpr(LambdaExpr *inner) { // a copy of all of it
+      for (const LambdaCapture &c : inner->captures())
+        whole |= c.capturesVariable() && c.getCapturedVar() == root && c.getCaptureKind() != LCK_ByRef;
+      return true;
+    }
+  } v;
+  v.root = captured;
+  if (!le->isGenericLambda()) // its template leaves the calls unresolved
+    v.TraverseStmt(le->getBody());
+  if (le->isGenericLambda() || v.whole || v.named == 0 || v.uses != v.named)
+    return {{{}, lambdaWritesCapture(le, captured)}};
+  for (CapturedPart &p : v.parts)
+    p.writes = writesVia(le->getBody(), captured, 0, p.path);
+  return v.parts;
 }
 
 // ---- slots: Rust's lifetime parameters of a struct ----
