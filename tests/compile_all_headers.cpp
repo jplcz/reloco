@@ -390,6 +390,7 @@
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/address_map.hpp>
+#include <reloco/tpm2.hpp>
 #include <reloco/lwm2m.hpp>
 #include <reloco/lwm2m_content.hpp>
 #include <reloco/work_pool.hpp>

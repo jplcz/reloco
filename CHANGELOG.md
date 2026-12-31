@@ -43,6 +43,7 @@
 - `concurrent_hash_map.hpp`: a hash map for many threads, looked up without a lock.
 - `work_pool.hpp`: loops, sums and sorting on all processors.
 - `lwm2m.hpp`: lets a server manage a device: an LwM2M 1.1 client over CoAP, without I/O or allocation.
+- `tpm2.hpp`: seals secrets to the state of a machine, signs, quotes and measures with a TPM 2.0, without I/O or allocation.
 
 ### Changed
 

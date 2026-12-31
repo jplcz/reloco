@@ -149,6 +149,7 @@ where, not a tutorial.
 | `zstd_compress.hpp` | `zstd_compress`, `basic_zstd_workspace<WindowBits>`, `zstd_bound`, `zstd_level` | Zstandard compression, in memory of the caller: from 19 KiB on |
 | `heatshrink.hpp` | `heatshrink_decoder`, `heatshrink_compress`, `heatshrink_format` | Compression for the smallest devices: unpacking needs a window from 16 bytes on, in the format of the heatshrink library |
 | `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier`, `ecdsa_p384_signer`, `ecdsa_p384_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
+| `tpm2.hpp` | `tpm2::client`, `tpm2::policy`, `tpm2::session`, `tpm2::key_template` | A TPM 2.0: sealed secrets, keys, quotes, measurements, non-volatile memory; without I/O or allocation |
 | `rsa.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
 | `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256`, and the same for P-384 | ASN.1 DER, read value by value |
 | `x509.hpp`, `x509_verify.hpp` | `x509_certificate`, `x509_public_key`, `x509_check_issued` | Certificates: what they say, whom they are for, and who issued them |
@@ -5386,6 +5387,44 @@ floats. CoAP protects nothing: use DTLS, and give `handle` only what comes from 
 
 `lwm2m_content.hpp` has the formats alone: `content_writer` and `read_content`, for TLV, SenML JSON, SenML CBOR, CBOR,
 plain text and bytes.
+
+## `tpm2.hpp`
+
+`include/reloco/tpm2.hpp`
+
+`tpm2::client` talks to a TPM 2.0 through a transport of yours, a callable `result<size_t>(command, response)`: on Linux
+it writes to `/dev/tpmrm0` and reads the answer, on a small device it drives the chip. No I/O of its own, no allocation.
+
+```cpp
+tpm2::client tpm(transport, work, seed);                  // 4096 bytes, and 32 random ones for the nonces
+const auto nothing = tpm2::auth::password({});
+auto storage = tpm.create_primary(tpm2::owner, nothing, tpm2::key_template::storage());
+
+const tpm2::pcr_set boot{0, 2, 7};                         // a secret for this machine in this state
+tpm2::policy when;
+when.pcr(boot, digest);                                    // from tpm.pcr_digest(boot)
+auto blob = tpm.create(storage->who, nothing, tpm2::key_template::sealed(when.digest()), {}, disk_key, room);
+
+auto loaded = tpm.load(storage->who, nothing, *blob);      // after the next start
+auto s = tpm.start_policy();
+tpm.policy_pcr(*s, boot);
+auto secret = tpm.unseal(*loaded, tpm2::auth::by(*s), out);
+```
+
+| Use | Functions |
+|---|---|
+| Measurements | `pcr_read`, `pcr_digest`, `pcr_extend`, `pcr_reset`, `quote` with `statement::parse` for whoever checks it |
+| Keys and secrets | `create_primary`, `create`, `load`, `unseal`, `sign` (ECDSA P-256), `persist`, `find`, `find_key`, `flush` |
+| Sessions | `start_session`, `start_policy`, `policy_pcr`, `policy_auth_value`, `policy_command`, `policy_any_of` |
+| Non-volatile memory | `nv_define`, `nv_find`, `nv_read`, `nv_write`, `nv_increment`, `nv_counter`, `nv_undefine` |
+| The chip | `startup`, `shutdown`, `self_test`, `random`, `stir`, `property`, `change_password` |
+
+A failed call gives an `error`, and `last_code()` has the TPM's own. `auth::password` goes over the wires as it is; a
+session proves the password instead. Bound to something with a password, it also hides secrets (`session::hide`), as
+well as that password resists guessing. Sessions salted with a key of the TPM are not supported.
+
+> **Warning**: without a `RELOCO_CRYPTO_*` macro, reloco's own code makes the digests of sessions and policies. It is
+> NOT meant for security. Whatever needs to be secure must choose a proper crypto library (`digest.hpp`).
 
 ## `snmp.hpp`
 
