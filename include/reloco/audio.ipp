@@ -246,7 +246,8 @@ RELOCO_API resample_progress resample(const resample_rows &filter, resample_plac
     if (place.missing > 0 || p.made == outputs) {
       return p;
     }
-    const std::uint64_t where = ((place.at * scale + (place.rest * (scale >> 16U) >> 16U)) >> 16U) * filter.phases; // in 2^-32 of a phase
+    const std::uint64_t where =
+        ((place.at * scale + (place.rest * (scale >> 16U) >> 16U)) >> 16U) * filter.phases; // in 2^-32 of a phase
     const auto row = std::min(static_cast<std::size_t>(where >> 32U), filter.phases - 1);
     const auto part = static_cast<std::int64_t>(where >> 17U & 0x7FFFU);
     const span<const std::int16_t> before = filter.all.nth_chunk(row, taps);
