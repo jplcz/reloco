@@ -44,6 +44,35 @@ constexpr string_view blocks =
     "e808520b97cf701c4b00d09bf949cfdd11fc24c984718b958b02ec1900daee1a946e657e7a081c2d46f77d37ea134a73"
     "50957ce31da33f403bf1d1c4b89762d79d747afcb9febaad422237481d249b025e42fa53";
 
+// A dictionary that `zstd --train` could have made, with 512 bytes and the number 77, and three messages with it and
+// with two other messages in its place. Made with libzstd 1.5, at level 19.
+constexpr string_view trained =
+    "37a430ec4d0000001610e80ad3010000005122001ab794524a29c38be0849013040000000022284d0000000400001384"
+    "058203008081050b01110000000083100200000183bb1a770d000000000000000000a48814a0c0b8b111000000000000"
+    "0000000000000100000004000000080000006365223a2270756d70222c2222626f696c6572222c2274696d65223a3137"
+    "30303837333533342c227374617465223a226f6b222c2274656d7065726174757265223a3434387d7b22646576696365"
+    "223a2267617465776179222c2274696d65223a313730303039343337312c227374613333352c227374617465223a226f"
+    "6b222c2274656d7065726174757265223a3536357d7b22646576696365223a226d65746572222c2274696d65223a3137"
+    "30303739373734382c227374617465223a226f6b222c2274656d7065726174757265223a31376365223a2270756d7022"
+    "2c2274696d65223a313730303239313730362c227374617465223a226f6b222c2274656d7065726174757265223a3830"
+    "327d7b22646576696365223a226d65746572222c2274696d65223a313730303536313131392c22737461617475726522"
+    "3a3732387d7b22646576696365223a2276616c7665222c2274696d65223a313730303939353038332c22737461746522"
+    "3a226f6b222c2274656d7065726174757265223a3333357d7b22646576696365";
+constexpr string_view with_trained =
+    "28b52ffd214dcb7d0100d07b3236393431353435333838323831363130383234313636377d08fc40d1421c4d133e1108"
+    "14fa0f414bd06f1507";
+constexpr string_view with_raw =
+    "28b52ffd20cbed010064027b676174657761793639343135353570756d703533383832383136317d3830383234363637"
+    "7d0800706b882512c014f720e0c0c06885492be07005";
+
+/** A message of a device, as in the dictionary. */
+std::string message(std::uint32_t n) {
+  const std::vector<std::string> names{"boiler", "pump", "valve", "gateway", "meter"};
+  const std::uint32_t x = n * 1103515245U + 12345U;
+  return "{\"device\":\"" + names.at((x >> 16U) % 5U) + "\",\"time\":" + std::to_string(1700000000U + (x >> 12U)) +
+         ((x >> 20U) % 3U == 0 ? ",\"state\":\"no answer\"" : ",\"state\":\"ok\"") +
+         ",\"temperature\":" + std::to_string((x >> 8U) % 900U) + "}";
+}
 /** The same text as the program that made the frames had. */
 std::string words(std::size_t size) {
   const std::vector<std::string> all{"reactor ", "window ", "the ",      "block ",  "of ",
@@ -78,9 +107,9 @@ void append(std::string &to, span<const std::byte> from) {
 
 class Zstd : public ::testing::Test {
 protected:
-  std::string whole(const bytes &in, std::size_t size, error &why) const {
+  std::string whole(const bytes &in, std::size_t size, error &why, const bytes &dictionary = {}) const {
     bytes out(size);
-    const auto r = decoder->decompress(view(in), room(out));
+    const auto r = decoder->decompress(view(in), room(out), view(dictionary));
     why = r ? error{} : r.error();
     std::string got;
     if (r) {
@@ -88,9 +117,9 @@ protected:
     }
     return got;
   }
-  error refused(const bytes &in, std::size_t size = 4000) const {
+  error refused(const bytes &in, std::size_t size = 4000, const bytes &dictionary = {}) const {
     error e{};
-    (void)whole(in, size, e);
+    (void)whole(in, size, e, dictionary);
     return e;
   }
   const test_cell<reloco::zstd_decoder> decoder{};
@@ -181,6 +210,72 @@ TEST_F(Zstd, Refuses) {
       (void)refused(bad, 700);
     }
   }
+}
+
+TEST_F(Zstd, Dictionaries) {
+  const std::string three = message(1) + message(2) + message(3);
+  const bytes with = from_hex(trained);
+  const std::string text = message(5) + message(6);
+  bytes raw;
+  for (const char c : text) {
+    raw.push_back(static_cast<std::byte>(c));
+  }
+  error e{};
+  EXPECT_EQ(whole(from_hex(with_trained), 203, e, with), three);
+  EXPECT_EQ(e, error{});
+  EXPECT_EQ(whole(from_hex(with_raw), 203, e, raw), three);
+  EXPECT_EQ(e, error{});
+  EXPECT_EQ(whole(from_hex(small), 600, e, with), words(600)); // needs none
+  EXPECT_EQ(e, error{});
+
+  EXPECT_EQ(reloco::zstd_dictionary_id(view(with)).value_or(0), 77U);
+  EXPECT_FALSE(reloco::zstd_dictionary_id(view(raw)).has_value());
+  const auto head = reloco::zstd_read_header(view(from_hex(with_trained)));
+  ASSERT_TRUE(head && head->has_value());
+  EXPECT_EQ((*head)->dictionary, 77U);
+
+  // None, another kind, or another number.
+  EXPECT_EQ(refused(from_hex(with_trained)), error::unsupported_operation);
+  EXPECT_EQ(refused(from_hex(with_trained), 203, raw), error::unsupported_operation);
+  bytes other = with;
+  other.at(4) ^= std::byte{1};
+  EXPECT_EQ(refused(from_hex(with_trained), 203, other), error::unsupported_operation);
+  EXPECT_EQ(refused(from_hex(with_raw)), error::bad_message); // it does not say that it needs one
+  EXPECT_EQ(refused(from_hex(with_trained), 202, with), error::capacity_exceeded);
+  // One that ends too early, and any change: never outside of the memory.
+  for (std::size_t n = 8; n < 170; ++n) {
+    bytes part = with;
+    part.resize(n);
+    EXPECT_NE(refused(from_hex(with_trained), 203, part), error{}) << n;
+  }
+  for (std::size_t i = 8; i < with.size(); ++i) {
+    bytes bad = with;
+    bad.at(i) ^= std::byte{0xFF};
+    (void)refused(from_hex(with_trained), 203, bad);
+  }
+}
+
+TEST_F(Zstd, DictionaryInSteps) {
+  const std::string three = message(1) + message(2) + message(3);
+  const bytes with = from_hex(trained);
+  const bytes in = from_hex(with_trained);
+  bytes memory(203);
+  decoder->begin();
+  std::string got;
+  std::size_t at = 0;
+  for (bool done = false; !done;) {
+    // The head needs it as well as the blocks.
+    const auto s = decoder->next(view(in).subspan(at), room(memory), view(with));
+    ASSERT_TRUE(s && s->consumed != 0);
+    if (got.empty() && s->output.empty()) {
+      bytes other(203);
+      EXPECT_EQ(decoder->next(view(in).subspan(s->consumed), room(other)).error(), error::invalid_argument);
+    }
+    append(got, s->output);
+    at += s->consumed;
+    done = s->done;
+  }
+  EXPECT_EQ(got, three);
 }
 
 } // namespace zstd_tests

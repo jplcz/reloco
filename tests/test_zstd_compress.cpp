@@ -62,6 +62,13 @@ bytes noise(std::size_t size, std::size_t values) {
   }
   return out;
 }
+bytes copy_of(span<const std::byte> in) {
+  bytes out;
+  for (const std::byte b : in) {
+    out.push_back(b);
+  }
+  return out;
+}
 bytes joined(const bytes &a, const bytes &b) {
   bytes out(a);
   for (const std::byte v : b) {
@@ -202,6 +209,185 @@ TEST(ZstdCompress, PiecesWithAWindow) {
     in = in.subspan(step->consumed);
   }
   EXPECT_TRUE(back == joined(first, second));
+}
+
+void add(bytes &out, string_view s) {
+  for (const std::byte b : s.as_bytes()) {
+    out.push_back(b);
+  }
+}
+void add_digits(bytes &out, numbers &random, std::size_t digits) {
+  for (std::size_t i = 0; i < digits; ++i) {
+    add(out, string_view("0123456789").substr(random.below(10), 1));
+  }
+}
+/** @brief What a device reports, a little different each time. */
+bytes report(numbers &random) {
+  constexpr reloco::array<string_view, 4> names{{"boiler", "pump", "gateway", "roof sensor"}};
+  bytes out;
+  add(out, "{\"device\":\"");
+  add(out, names[random.below(4)]);
+  add(out, "\",\"time\":17");
+  add_digits(out, random, 8);
+  add(out, random.below(3) == 0 ? ",\"state\":\"no answer\"" : ",\"state\":\"ok\"");
+  add(out, ",\"temperature\":");
+  add_digits(out, random, 3);
+  add(out, "}");
+  return out;
+}
+
+/** @brief Compresses with a dictionary, checks that the same comes back, and gives the size. */
+template <unsigned WindowBits, unsigned ContentBits>
+std::size_t with_dictionary(const bytes &in, const bytes &dictionary, const reloco::zstd_options &options) {
+  std::vector<reloco::basic_zstd_workspace<WindowBits>> work(1);
+  std::vector<reloco::basic_zstd_dictionary<ContentBits>> prepared(1);
+  std::vector<reloco::zstd_decoder> decoder(1);
+  EXPECT_TRUE(prepared.at(0).load(dictionary));
+  bytes out(reloco::zstd_bound(in.size()));
+  const auto n = zstd_compress(in, out, work.at(0), prepared.at(0), options);
+  EXPECT_TRUE(n);
+  if (!n) {
+    return 0;
+  }
+  const auto frame = span<const std::byte>(out).first(*n);
+  const auto info = reloco::zstd_read_header(frame);
+  EXPECT_TRUE(info && info->has_value() && (*info)->checksum == options.checksum);
+  if (info && info->has_value()) {
+    EXPECT_EQ((*info)->dictionary, options.id ? prepared.at(0).id().value_or(0) : 0U);
+  }
+  bytes back(in.size());
+  const auto r = decoder.at(0).decompress(frame, back, dictionary);
+  EXPECT_TRUE(r && r->consumed == *n && r->produced == in.size());
+  EXPECT_TRUE(back == in);
+  bytes exact(*n);
+  EXPECT_TRUE(zstd_compress(in, exact, work.at(0), prepared.at(0), options)); // it needs no more than that
+  return *n;
+}
+
+TEST(ZstdCompress, DictionaryOfBytes) {
+  numbers random;
+  bytes dictionary;
+  for (int i = 0; i < 20; ++i) {
+    dictionary = joined(dictionary, report(random));
+  }
+  std::size_t plain = 0;
+  std::size_t with = 0;
+  for (int i = 0; i < 40; ++i) {
+    const bytes in = report(random);
+    plain += there_and_back<12>(in, zstd_level::balanced);
+    with += with_dictionary<12, 12>(in, dictionary, {zstd_level::balanced, false});
+    for (const zstd_level level : levels) {
+      (void)with_dictionary<10, 8>(in, dictionary, {level}); // only the end of the dictionary is used
+    }
+  }
+  EXPECT_LT(with, plain / 2);
+  // All of the dictionary and more, its very end, and something that goes on after it.
+  const zstd_level best = zstd_level::smallest;
+  EXPECT_LT((with_dictionary<12, 12>(dictionary, dictionary, {best})), 40U);
+  EXPECT_LT((with_dictionary<12, 12>(joined(dictionary, dictionary), dictionary, {best})), 40U);
+  const bytes tail = copy_of(span<const std::byte>(dictionary).last(9));
+  bytes repeated;
+  for (int i = 0; i < 30; ++i) {
+    repeated = joined(repeated, tail);
+  }
+  EXPECT_LT((with_dictionary<12, 12>(repeated, dictionary, {best})), 30U);
+  // More than the window: from there on the dictionary is out of reach.
+  bytes large = words(3000);
+  for (int i = 0; i < 60; ++i) {
+    large = joined(large, report(random));
+  }
+  (void)with_dictionary<10, 12>(large, dictionary, {best});
+  for (const bytes &in : {bytes(), bytes(1), bytes(500), noise(700, 256)}) {
+    (void)with_dictionary<10, 12>(in, dictionary, {});
+    (void)with_dictionary<10, 12>(in, bytes(), {});
+    (void)with_dictionary<10, 12>(in, bytes(3), {});
+  }
+}
+
+void add_number(bytes &out, std::uint32_t v) {
+  for (unsigned i = 0; i < 4; ++i) {
+    out.push_back(static_cast<std::byte>(v >> (8U * i) & 0xFFU));
+  }
+}
+/** @brief An FSE code of 32 symbols with one state each. */
+void add_equal_code(bytes &out) {
+  // First the logarithm less 5, then 2 for each share of 1, with fewer bits when less is left.
+  std::uint64_t bits = 0;
+  unsigned count = 4;
+  std::int32_t left = 33;
+  std::int32_t threshold = 32;
+  unsigned width = 6;
+  while (left > 1) {
+    const std::int32_t most = 2 * threshold - 1 - left;
+    const std::int32_t v = 2 >= threshold ? 2 + most : 2;
+    bits |= static_cast<std::uint64_t>(v) << count;
+    count += width - (v < most ? 1U : 0U);
+    --left;
+    while (left < threshold) {
+      --width;
+      threshold >>= 1U;
+    }
+    for (; count >= 8; count -= 8) {
+      out.push_back(static_cast<std::byte>(bits & 0xFFU));
+      bits >>= 8U;
+    }
+  }
+  if (count != 0) {
+    out.push_back(static_cast<std::byte>(bits & 0xFFU));
+  }
+}
+/** @brief A dictionary with codes in which all is equally likely, for the bytes below 128, and @p content. */
+bytes with_codes(const bytes &content, std::uint32_t id) {
+  bytes out;
+  add_number(out, 0xEC30A437U);
+  add_number(out, id);
+  out.push_back(std::byte{127 + 127}); // so many weights are told, and the last one follows
+  for (int i = 0; i < 64; ++i) {
+    out.push_back(i == 63 ? std::byte{0x10} : std::byte{0x11});
+  }
+  add_equal_code(out);
+  add_equal_code(out);
+  add_equal_code(out);
+  for (const std::uint32_t last : {1U, 4U, 8U}) {
+    add_number(out, last);
+  }
+  return joined(out, content);
+}
+
+TEST(ZstdCompress, DictionaryWithCodes) {
+  numbers random;
+  bytes content;
+  for (int i = 0; i < 10; ++i) {
+    content = joined(content, report(random));
+  }
+  for (const std::uint32_t id : {1U, 255U, 256U, 65536U, 0xFFFFFFFFU}) {
+    const bytes dictionary = with_codes(content, id);
+    EXPECT_EQ(reloco::zstd_dictionary_id(dictionary).value_or(0), id);
+    for (int i = 0; i < 10; ++i) {
+      const bytes in = i == 9 ? words(5000) : report(random);
+      for (const zstd_level level : levels) {
+        const std::size_t told = with_dictionary<11, 12>(in, dictionary, {level, false, true});
+        const std::size_t silent = with_dictionary<11, 12>(in, dictionary, {level, false, false});
+        EXPECT_EQ(told - silent, id < 256 ? 1U : id < 65536 ? 2U : 4U);
+      }
+    }
+  }
+  // Letters that come only once: too few for a code of their own, but the dictionary has one.
+  bytes letters;
+  for (unsigned i = 0; i < 88; ++i) {
+    letters.push_back(static_cast<std::byte>(40U + i));
+  }
+  EXPECT_LT((with_dictionary<11, 12>(letters, with_codes(content, 3), {zstd_level::balanced, false})),
+            (with_dictionary<11, 12>(letters, content, {zstd_level::balanced, false})));
+
+  std::vector<reloco::basic_zstd_dictionary<12>> prepared(1);
+  const bytes good = with_codes(content, 9);
+  ASSERT_TRUE(prepared.at(0).load(good));
+  for (const std::size_t size : {8U, 9U, 60U, 75U, 100U, 130U}) {
+    const bytes part = copy_of(span<const std::byte>(good).first(size));
+    EXPECT_EQ(prepared.at(0).load(part).error(), error::bad_message) << size;
+    EXPECT_FALSE(prepared.at(0).id().has_value());
+  }
 }
 
 } // namespace

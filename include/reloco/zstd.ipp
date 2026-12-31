@@ -11,6 +11,7 @@ namespace detail::zstd {
 
 inline constexpr std::uint32_t magic = 0xFD2FB528U;
 inline constexpr std::uint32_t skippable_magic = 0x184D2A50U; // to ...5F
+inline constexpr std::uint32_t dictionary_magic = 0xEC30A437U;
 inline constexpr std::size_t max_block = std::size_t{128} * 1024;
 
 [[nodiscard]] inline std::uint64_t load_le(span<const std::byte> in, std::size_t at, std::size_t size) noexcept {
@@ -104,21 +105,20 @@ struct length_code {
   std::uint8_t bits;
 };
 inline constexpr array<length_code, 20> larger_literal_lengths{
-      length_code{16, 1},    length_code{18, 1},     length_code{20, 1},     length_code{22, 1},
-      length_code{24, 2},    length_code{28, 2},     length_code{32, 3},     length_code{40, 3},
-      length_code{48, 4},    length_code{64, 6},     length_code{128, 7},    length_code{256, 8},
-      length_code{512, 9},   length_code{1024, 10},  length_code{2048, 11},  length_code{4096, 12},
-      length_code{8192, 13}, length_code{16384, 14}, length_code{32768, 15}, length_code{65536, 16}};
+    length_code{16, 1},    length_code{18, 1},     length_code{20, 1},     length_code{22, 1},
+    length_code{24, 2},    length_code{28, 2},     length_code{32, 3},     length_code{40, 3},
+    length_code{48, 4},    length_code{64, 6},     length_code{128, 7},    length_code{256, 8},
+    length_code{512, 9},   length_code{1024, 10},  length_code{2048, 11},  length_code{4096, 12},
+    length_code{8192, 13}, length_code{16384, 14}, length_code{32768, 15}, length_code{65536, 16}};
 [[nodiscard]] constexpr length_code literal_length_of(std::uint8_t code) noexcept {
   return code < 16 ? length_code{code, 0} : larger_literal_lengths[code - 16U];
 }
-inline constexpr array<length_code, 21> larger_match_lengths{length_code{35, 1},     length_code{37, 1},     length_code{39, 1},
-                                          length_code{41, 1},     length_code{43, 2},     length_code{47, 2},
-                                          length_code{51, 3},     length_code{59, 3},     length_code{67, 4},
-                                          length_code{83, 4},     length_code{99, 5},     length_code{131, 7},
-                                          length_code{259, 8},    length_code{515, 9},    length_code{1027, 10},
-                                          length_code{2051, 11},  length_code{4099, 12},  length_code{8195, 13},
-                                          length_code{16387, 14}, length_code{32771, 15}, length_code{65539, 16}};
+inline constexpr array<length_code, 21> larger_match_lengths{
+    length_code{35, 1},    length_code{37, 1},    length_code{39, 1},    length_code{41, 1},     length_code{43, 2},
+    length_code{47, 2},    length_code{51, 3},    length_code{59, 3},    length_code{67, 4},     length_code{83, 4},
+    length_code{99, 5},    length_code{131, 7},   length_code{259, 8},   length_code{515, 9},    length_code{1027, 10},
+    length_code{2051, 11}, length_code{4099, 12}, length_code{8195, 13}, length_code{16387, 14}, length_code{32771, 15},
+    length_code{65539, 16}};
 [[nodiscard]] constexpr length_code match_length_of(std::uint8_t code) noexcept {
   return code < 32 ? length_code{code + 3U, 0} : larger_match_lengths[code - 32U];
 }
@@ -136,7 +136,204 @@ inline constexpr array<std::int8_t, 29> usual_offsets{1, 1, 1, 1, 1, 1, 2, 2, 2,
 
 [[nodiscard]] inline result<void> damaged() noexcept { return reloco::unexpected(error::bad_message); }
 
+RELOCO_API result<std::size_t> code_reader::read_counts(span<const std::byte> in, unsigned max_log, unsigned max_symbol,
+                                                        unsigned &log, std::size_t &symbols) noexcept {
+  forward_bits bits(in);
+  log = bits.read(4) + 5U;
+  if (log > max_log) {
+    return reloco::unexpected(error::bad_message);
+  }
+  std::uint32_t left = 1U << log;
+  symbols = 0;
+  while (left != 0) {
+    if (symbols > max_symbol || bits.missing()) {
+      return reloco::unexpected(error::bad_message);
+    }
+    // A number up to `left` + 1; the smaller ones take a bit less.
+    const unsigned n = highest_bit(left + 1U) + 1U;
+    std::uint32_t v = bits.read(n);
+    const std::uint32_t mask = (1U << (n - 1U)) - 1U;
+    const std::uint32_t short_below = (1U << n) - 2U - left;
+    if ((v & mask) < short_below) {
+      bits.give_back();
+      v &= mask;
+    } else if (v > mask) {
+      v -= short_below;
+    }
+    const std::int32_t share = static_cast<std::int32_t>(v) - 1;
+    counts[symbols] = static_cast<std::int16_t>(share);
+    ++symbols;
+    left -= share < 0 ? 1U : static_cast<std::uint32_t>(share);
+    if (share == 0) { // and how many more zeros there are
+      std::uint32_t more = 0;
+      do {
+        more = bits.read(2);
+        if (saturating_sum(symbols, more) > saturating_sum(max_symbol, 1U) || bits.missing()) {
+          return reloco::unexpected(error::bad_message);
+        }
+        for (std::uint32_t i = 0; i < more; ++i) {
+          counts[symbols] = 0;
+          ++symbols;
+        }
+      } while (more == 3);
+    }
+  }
+  if (bits.missing()) {
+    return reloco::unexpected(error::bad_message);
+  }
+  return bits.used();
+}
+
+RELOCO_API result<void> code_reader::make_table(span<fse_entry> entries, unsigned log, std::size_t symbols) noexcept {
+  const std::size_t size = std::size_t{1} << log;
+  std::size_t high = size;
+  for (std::size_t s = 0; s < symbols; ++s) {
+    if (counts[s] == -1) { // less than one: a place at the end
+      if (high == 0) {
+        return damaged();
+      }
+      --high;
+      entries[high].symbol = static_cast<std::uint8_t>(s);
+      counts[s] = 1;
+    } else {
+      counts[s] = static_cast<std::int16_t>(-counts[s]); // those still have to be placed
+    }
+  }
+  const std::size_t step = (size >> 1U) + (size >> 3U) + 3U;
+  std::size_t at = 0;
+  for (std::size_t s = 0; s < symbols; ++s) {
+    if (counts[s] >= 0) {
+      continue;
+    }
+    counts[s] = static_cast<std::int16_t>(-counts[s]);
+    for (std::int16_t i = 0; i < counts[s]; ++i) {
+      entries[at].symbol = static_cast<std::uint8_t>(s);
+      do {
+        at = (at + step) & (size - 1U);
+      } while (at >= high && high != 0);
+    }
+  }
+  if (at != 0) {
+    return damaged();
+  }
+  for (std::size_t i = 0; i < size; ++i) {
+    fse_entry &e = entries[i];
+    const auto next = static_cast<std::uint32_t>(counts[e.symbol]);
+    ++counts[e.symbol];
+    e.bits = static_cast<std::uint8_t>(log - highest_bit(next));
+    e.base = static_cast<std::uint16_t>((next << e.bits) - size);
+  }
+  return {};
+}
+
+RELOCO_API result<std::size_t> code_reader::read_weights(span<const std::byte> in) noexcept {
+  // Compressed with an FSE code; two states take turns.
+  unsigned log = 0;
+  std::size_t symbols = 0;
+  const auto n = read_counts(in, 6, 255, log, symbols);
+  if (!n) {
+    return n;
+  }
+  RELOCO_RETURN_IF_ERROR(make_table(weight_codes_.entries.as_span(), log, symbols));
+  auto bits = backward_bits::open(in.subspan(*n));
+  if (!bits.has_value()) {
+    return reloco::unexpected(error::bad_message);
+  }
+  std::size_t now = bits->read(log);
+  std::size_t after = bits->read(log);
+  std::size_t count = 0;
+  if (bits->missing()) {
+    return reloco::unexpected(error::bad_message);
+  }
+  for (;;) {
+    if (count > 253) { // with the last one that is not told, 255 at most
+      return reloco::unexpected(error::bad_message);
+    }
+    const fse_entry e = weight_codes_.entries[now];
+    weights[count] = e.symbol;
+    ++count;
+    now = std::size_t{e.base} + bits->read(e.bits);
+    if (bits->missing()) { // the other state has one more
+      weights[count] = weight_codes_.entries[after].symbol;
+      return count + 1U;
+    }
+    const std::size_t other = after;
+    after = now;
+    now = other;
+  }
+}
+
+RELOCO_API result<code_reader::huffman_info> code_reader::read_huffman(span<const std::byte> in) noexcept {
+  if (in.empty()) {
+    return reloco::unexpected(error::bad_message);
+  }
+  const auto head = std::to_integer<std::size_t>(in[0]);
+  const std::size_t size = head < 128 ? head : (head - 126U) / 2U;
+  if (in.size() - 1 < size) {
+    return reloco::unexpected(error::bad_message);
+  }
+  std::size_t count = 0;
+  if (head < 128) {
+    const auto n = read_weights(in.subspan(1, size));
+    if (!n) {
+      return reloco::unexpected(n.error());
+    }
+    count = *n;
+  } else {
+    count = head - 127U;
+    for (std::size_t i = 0; i < count; ++i) {
+      weights[i] = std::to_integer<std::uint8_t>(i % 2U == 0 ? in[1 + i / 2U] >> 4U : in[1 + i / 2U] & std::byte{15});
+    }
+  }
+  std::uint32_t sum = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    if (weights[i] > max_huffman_bits) {
+      return reloco::unexpected(error::bad_message);
+    }
+    sum += weights[i] != 0 ? 1U << (weights[i] - 1U) : 0U;
+  }
+  if (sum == 0) {
+    return reloco::unexpected(error::bad_message);
+  }
+  const unsigned log = (highest_bit(sum) & 31U) + 1U;
+  if (log > max_huffman_bits) {
+    return reloco::unexpected(error::bad_message);
+  }
+  const std::uint32_t rest = (1U << log) - sum; // is that of the last symbol, which has to fill it up
+  if ((rest & (rest - 1U)) != 0) {
+    return reloco::unexpected(error::bad_message);
+  }
+  weights[count] = static_cast<std::uint8_t>(highest_bit(rest) + 1U);
+  ++count;
+  return huffman_info{1 + size, count, log};
+}
+
+RELOCO_API dictionary_parts split_dictionary(span<const std::byte> in) noexcept {
+  if (in.size() < 8 || load_le(in, 0, 4) != dictionary_magic) {
+    return {nullopt, in};
+  }
+  return {static_cast<std::uint32_t>(load_le(in, 4, 4)), in.subspan(8)};
+}
+
+RELOCO_API result<array<std::uint32_t, 3>> dictionary_offsets(span<const std::byte> in, std::size_t content) noexcept {
+  array<std::uint32_t, 3> offsets{};
+  if (in.size() < 12) {
+    return reloco::unexpected(error::bad_message);
+  }
+  for (std::size_t i = 0; i < offsets.size(); ++i) {
+    offsets[i] = static_cast<std::uint32_t>(load_le(in, 4 * i, 4));
+    if (offsets[i] == 0 || offsets[i] > content) {
+      return reloco::unexpected(error::bad_message);
+    }
+  }
+  return offsets;
+}
+
 } // namespace detail::zstd
+
+RELOCO_API optional<std::uint32_t> zstd_dictionary_id(span<const std::byte> dictionary) noexcept {
+  return detail::zstd::split_dictionary(dictionary).id;
+}
 
 RELOCO_API result<optional<zstd_frame_info>> zstd_read_header(span<const std::byte> in) noexcept {
   using detail::zstd::load_le;
@@ -179,13 +376,14 @@ RELOCO_API result<optional<zstd_frame_info>> zstd_read_header(span<const std::by
   return optional<zstd_frame_info>(f);
 }
 
-RELOCO_API result<zstd_result> zstd_decoder::decompress(span<const std::byte> in, span<std::byte> out) noexcept {
+RELOCO_API result<zstd_result> zstd_decoder::decompress(span<const std::byte> in, span<std::byte> out,
+                                                        span<const std::byte> dictionary) noexcept {
   begin();
   whole_ = true;
   zstd_result all;
   result<void> status{};
   for (;;) {
-    const auto step = next(in.subspan(all.consumed), out);
+    const auto step = next(in.subspan(all.consumed), out, dictionary);
     if (!step) {
       status = reloco::unexpected(step.error());
       break;
@@ -207,18 +405,21 @@ RELOCO_API result<zstd_result> zstd_decoder::decompress(span<const std::byte> in
   return all;
 }
 
-RELOCO_API result<zstd_step> zstd_decoder::next(span<const std::byte> in, span<std::byte> window) noexcept {
+RELOCO_API result<zstd_step> zstd_decoder::next(span<const std::byte> in, span<std::byte> window,
+                                                span<const std::byte> dictionary) noexcept {
   switch (stage_) {
   case stage::header:
-    return next_header(in);
+    return next_header(in, dictionary);
   case stage::block:
-    return window.size() < at_ ? reloco::unexpected(error::invalid_argument) : next_block(in, window);
+    return window.size() < at_ || dictionary.size() < dictionary_ ? reloco::unexpected(error::invalid_argument)
+                                                                  : next_block(in, window, dictionary);
   default:
     return next_checksum(in);
   }
 }
 
-RELOCO_API result<zstd_step> zstd_decoder::next_header(span<const std::byte> in) noexcept {
+RELOCO_API result<zstd_step> zstd_decoder::next_header(span<const std::byte> in,
+                                                       span<const std::byte> dictionary) noexcept {
   zstd_step step;
   if (in.size() < 8) {
     if (in.size() < 5 || (detail::zstd::load_le(in, 0, 4) & 0xFFFF'FFF0U) == detail::zstd::skippable_magic) {
@@ -238,7 +439,7 @@ RELOCO_API result<zstd_step> zstd_decoder::next_header(span<const std::byte> in)
   if (!f->has_value()) {
     return step;
   }
-  if ((*f)->dictionary != 0) {
+  if ((*f)->dictionary != 0 && zstd_dictionary_id(dictionary).value_or(0) != (*f)->dictionary) {
     return reloco::unexpected(error::unsupported_operation);
   }
   at_ = 0;
@@ -250,9 +451,47 @@ RELOCO_API result<zstd_step> zstd_decoder::next_header(span<const std::byte> in)
   hash_ = xxh64_hasher();
   repeated_ = {1, 4, 8};
   literal_lengths_.valid = offsets_.valid = match_lengths_.valid = huffman_.valid = false;
+  RELOCO_RETURN_IF_ERROR(read_dictionary(dictionary));
   stage_ = stage::block;
   step.consumed = (*f)->header_size;
   return step;
+}
+
+RELOCO_API result<void> zstd_decoder::read_dictionary(span<const std::byte> in) noexcept {
+  using namespace detail::zstd;
+  const dictionary_parts parts = split_dictionary(in);
+  dictionary_ = parts.rest.size();
+  if (!parts.id) {
+    return {};
+  }
+  span<const std::byte> rest = parts.rest;
+  auto n = read_huffman_table(rest);
+  if (!n) {
+    return reloco::unexpected(n.error());
+  }
+  rest = rest.subspan(*n);
+  n = read_table(rest, 2, offsets_, usual_offsets.as_span(), 5, max_offset_code);
+  if (!n) {
+    return reloco::unexpected(n.error());
+  }
+  rest = rest.subspan(*n);
+  n = read_table(rest, 2, match_lengths_, usual_match_lengths.as_span(), 6, max_match_code);
+  if (!n) {
+    return reloco::unexpected(n.error());
+  }
+  rest = rest.subspan(*n);
+  n = read_table(rest, 2, literal_lengths_, usual_literal_lengths.as_span(), 6, max_literal_code);
+  if (!n) {
+    return reloco::unexpected(n.error());
+  }
+  rest = rest.subspan(*n);
+  dictionary_ = rest.size() < 12 ? 0 : rest.size() - 12U;
+  const auto offsets = dictionary_offsets(rest, dictionary_);
+  if (!offsets) {
+    return reloco::unexpected(offsets.error());
+  }
+  repeated_ = *offsets;
+  return {};
 }
 
 RELOCO_API void zstd_decoder::make_room(span<std::byte> window) noexcept {
@@ -267,7 +506,8 @@ RELOCO_API void zstd_decoder::make_room(span<std::byte> window) noexcept {
   at_ = keep;
 }
 
-RELOCO_API result<zstd_step> zstd_decoder::next_block(span<const std::byte> in, span<std::byte> window) noexcept {
+RELOCO_API result<zstd_step> zstd_decoder::next_block(span<const std::byte> in, span<std::byte> window,
+                                                      span<const std::byte> dictionary) noexcept {
   zstd_step step;
   if (in.size() < 3) {
     return step;
@@ -291,6 +531,8 @@ RELOCO_API result<zstd_step> zstd_decoder::next_block(span<const std::byte> in, 
     detail::zstd::sink out;
     const std::size_t free = window.size() - at_;
     out.room = window.first(at_ + (free < block_max_ ? free : block_max_));
+    out.dictionary = dictionary.last(dictionary_);
+    out.gone = produced_ - at_;
     out.at = at_;
     out.all = window.size();
     RELOCO_RETURN_IF_ERROR(read_block(body, out));
@@ -397,101 +639,27 @@ RELOCO_API result<std::size_t> zstd_decoder::read_literals(span<const std::byte>
   return head + packed;
 }
 
-RELOCO_API result<std::size_t> zstd_decoder::read_weights(span<const std::byte> in) noexcept {
-  // Compressed with an FSE code; two states take turns.
-  unsigned log = 0;
-  std::size_t symbols = 0;
-  const auto n = read_counts(in, 6, 255, counts_, log, symbols);
-  if (!n) {
-    return n;
-  }
-  RELOCO_RETURN_IF_ERROR(make_table(weight_codes_.entries.as_span(), log, counts_, symbols));
-  auto bits = detail::zstd::backward_bits::open(in.subspan(*n));
-  if (!bits.has_value()) {
-    return reloco::unexpected(error::bad_message);
-  }
-  std::size_t now = bits->read(log);
-  std::size_t after = bits->read(log);
-  std::size_t count = 0;
-  if (bits->missing()) {
-    return reloco::unexpected(error::bad_message);
-  }
-  for (;;) {
-    if (count > 253) { // with the last one that is not told, 255 at most
-      return reloco::unexpected(error::bad_message);
-    }
-    const detail::zstd::fse_entry e = weight_codes_.entries[now];
-    weights_[count] = e.symbol;
-    ++count;
-    now = std::size_t{e.base} + bits->read(e.bits);
-    if (bits->missing()) { // the other state has one more
-      weights_[count] = weight_codes_.entries[after].symbol;
-      return count + 1U;
-    }
-    const std::size_t other = after;
-    after = now;
-    now = other;
-  }
-}
-
 RELOCO_API result<std::size_t> zstd_decoder::read_huffman_table(span<const std::byte> in) noexcept {
   huffman_.valid = false;
-  if (in.empty()) {
-    return reloco::unexpected(error::bad_message);
+  const auto h = codes_.read_huffman(in);
+  if (!h) {
+    return reloco::unexpected(h.error());
   }
-  const auto head = std::to_integer<std::size_t>(in[0]);
-  const std::size_t size = head < 128 ? head : (head - 126U) / 2U;
-  if (in.size() - 1 < size) {
-    return reloco::unexpected(error::bad_message);
-  }
-  std::size_t count = 0;
-  if (head < 128) {
-    const auto n = read_weights(in.subspan(1, size));
-    if (!n) {
-      return n;
-    }
-    count = *n;
-  } else {
-    count = head - 127U;
-    for (std::size_t i = 0; i < count; ++i) {
-      weights_[i] = std::to_integer<std::uint8_t>(i % 2U == 0 ? in[1 + i / 2U] >> 4U : in[1 + i / 2U] & std::byte{15});
-    }
-  }
-  std::uint32_t sum = 0;
-  for (std::size_t i = 0; i < count; ++i) {
-    if (weights_[i] > detail::zstd::max_huffman_bits) {
-      return reloco::unexpected(error::bad_message);
-    }
-    sum += weights_[i] != 0 ? 1U << (weights_[i] - 1U) : 0U;
-  }
-  if (sum == 0) {
-    return reloco::unexpected(error::bad_message);
-  }
-  const unsigned log = (detail::zstd::highest_bit(sum) & 31U) + 1U;
-  if (log > detail::zstd::max_huffman_bits) {
-    return reloco::unexpected(error::bad_message);
-  }
-  const std::uint32_t rest = (1U << log) - sum; // is that of the last symbol, which has to fill it up
-  if ((rest & (rest - 1U)) != 0) {
-    return reloco::unexpected(error::bad_message);
-  }
-  weights_[count] = static_cast<std::uint8_t>(detail::zstd::highest_bit(rest) + 1U);
-  ++count;
   std::size_t at = 0;
-  for (unsigned w = 1; w <= log; ++w) { // the longest codes come first
-    for (std::size_t s = 0; s < count; ++s) {
-      if (weights_[s] == w) {
+  for (unsigned w = 1; w <= h->log; ++w) { // the longest codes come first
+    for (std::size_t s = 0; s < h->count; ++s) {
+      if (codes_.weights[s] == w) {
         const std::size_t places = std::size_t{1} << (w - 1U);
         huffman_.entries.as_span()
             .subspan(at, places)
-            .fill({static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(log + 1U - w)});
+            .fill({static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(h->log + 1U - w)});
         at += places;
       }
     }
   }
-  huffman_.log = static_cast<std::uint8_t>(log);
+  huffman_.log = static_cast<std::uint8_t>(h->log);
   huffman_.valid = true;
-  return 1 + size;
+  return h->used;
 }
 
 RELOCO_API result<void> zstd_decoder::read_streams(span<const std::byte> in, span<std::byte> out, bool four) noexcept {
@@ -532,103 +700,10 @@ RELOCO_API result<void> zstd_decoder::read_streams(span<const std::byte> in, spa
 
 // ---- FSE codes ----------------------------------------------------------------------------------------------------
 
-RELOCO_API result<std::size_t> zstd_decoder::read_counts(span<const std::byte> in, unsigned max_log,
-                                                         unsigned max_symbol, counts_type &counts, unsigned &log,
-                                                         std::size_t &symbols) noexcept {
-  detail::zstd::forward_bits bits(in);
-  log = bits.read(4) + 5U;
-  if (log > max_log) {
-    return reloco::unexpected(error::bad_message);
-  }
-  std::uint32_t left = 1U << log;
-  symbols = 0;
-  while (left != 0) {
-    if (symbols > max_symbol || bits.missing()) {
-      return reloco::unexpected(error::bad_message);
-    }
-    // A number up to `left` + 1; the smaller ones take a bit less.
-    const unsigned n = detail::zstd::highest_bit(left + 1U) + 1U;
-    std::uint32_t v = bits.read(n);
-    const std::uint32_t mask = (1U << (n - 1U)) - 1U;
-    const std::uint32_t short_below = (1U << n) - 2U - left;
-    if ((v & mask) < short_below) {
-      bits.give_back();
-      v &= mask;
-    } else if (v > mask) {
-      v -= short_below;
-    }
-    const std::int32_t share = static_cast<std::int32_t>(v) - 1;
-    counts[symbols] = static_cast<std::int16_t>(share);
-    ++symbols;
-    left -= share < 0 ? 1U : static_cast<std::uint32_t>(share);
-    if (share == 0) { // and how many more zeros there are
-      std::uint32_t more = 0;
-      do {
-        more = bits.read(2);
-        if (saturating_sum(symbols, more) > saturating_sum(max_symbol, 1U) || bits.missing()) {
-          return reloco::unexpected(error::bad_message);
-        }
-        for (std::uint32_t i = 0; i < more; ++i) {
-          counts[symbols] = 0;
-          ++symbols;
-        }
-      } while (more == 3);
-    }
-  }
-  if (bits.missing()) {
-    return reloco::unexpected(error::bad_message);
-  }
-  return bits.used();
-}
-
-RELOCO_API result<void> zstd_decoder::make_table(span<detail::zstd::fse_entry> entries, unsigned log,
-                                                 counts_type &counts, std::size_t symbols) noexcept {
-  const std::size_t size = std::size_t{1} << log;
-  std::size_t high = size;
-  for (std::size_t s = 0; s < symbols; ++s) {
-    if (counts[s] == -1) { // less than one: a place at the end
-      if (high == 0) {
-        return detail::zstd::damaged();
-      }
-      --high;
-      entries[high].symbol = static_cast<std::uint8_t>(s);
-      counts[s] = 1;
-    } else {
-      counts[s] = static_cast<std::int16_t>(-counts[s]); // those still have to be placed
-    }
-  }
-  const std::size_t step = (size >> 1U) + (size >> 3U) + 3U;
-  std::size_t at = 0;
-  for (std::size_t s = 0; s < symbols; ++s) {
-    if (counts[s] >= 0) {
-      continue;
-    }
-    counts[s] = static_cast<std::int16_t>(-counts[s]);
-    for (std::int16_t i = 0; i < counts[s]; ++i) {
-      entries[at].symbol = static_cast<std::uint8_t>(s);
-      do {
-        at = (at + step) & (size - 1U);
-      } while (at >= high && high != 0);
-    }
-  }
-  if (at != 0) {
-    return detail::zstd::damaged();
-  }
-  for (std::size_t i = 0; i < size; ++i) {
-    detail::zstd::fse_entry &e = entries[i];
-    const auto next = static_cast<std::uint32_t>(counts[e.symbol]);
-    ++counts[e.symbol];
-    e.bits = static_cast<std::uint8_t>(log - detail::zstd::highest_bit(next));
-    e.base = static_cast<std::uint16_t>((next << e.bits) - size);
-  }
-  return {};
-}
-
 template <unsigned MaxLog>
 result<std::size_t> zstd_decoder::read_table(span<const std::byte> in, unsigned mode,
-                                             detail::zstd::fse_table<MaxLog> &table, counts_type &counts,
-                                             span<const std::int8_t> usual, unsigned usual_log,
-                                             unsigned max_symbol) noexcept {
+                                             detail::zstd::fse_table<MaxLog> &table, span<const std::int8_t> usual,
+                                             unsigned usual_log, unsigned max_symbol) noexcept {
   if (mode == 3) { // the one of the last block
     return table.valid ? result<std::size_t>(std::size_t{0}) : reloco::unexpected(error::bad_message);
   }
@@ -646,16 +721,16 @@ result<std::size_t> zstd_decoder::read_table(span<const std::byte> in, unsigned 
     std::size_t symbols = usual.size();
     if (mode == 0) {
       for (std::size_t s = 0; s < symbols; ++s) {
-        counts[s] = usual[s];
+        codes_.counts[s] = usual[s];
       }
     } else {
-      const auto n = read_counts(in, MaxLog, max_symbol, counts, log, symbols);
+      const auto n = codes_.read_counts(in, MaxLog, max_symbol, log, symbols);
       if (!n) {
         return n;
       }
       used = *n;
     }
-    RELOCO_RETURN_IF_ERROR(make_table(table.entries.as_span(), log, counts, symbols));
+    RELOCO_RETURN_IF_ERROR(codes_.make_table(table.entries.as_span(), log, symbols));
     table.log = static_cast<std::uint8_t>(log);
   }
   table.valid = true;
@@ -671,18 +746,17 @@ RELOCO_API result<std::size_t> zstd_decoder::read_tables(span<const std::byte> i
   }
   const auto modes = std::to_integer<unsigned>(in[0]);
   span<const std::byte> rest = in.subspan(1);
-  auto n =
-      read_table(rest, modes >> 6U, literal_lengths_, counts_, usual_literal_lengths.as_span(), 6, max_literal_code);
+  auto n = read_table(rest, modes >> 6U, literal_lengths_, usual_literal_lengths.as_span(), 6, max_literal_code);
   if (!n) {
     return reloco::unexpected(n.error());
   }
   rest = rest.subspan(*n);
-  n = read_table(rest, modes >> 4U & 3U, offsets_, counts_, usual_offsets.as_span(), 5, max_offset_code);
+  n = read_table(rest, modes >> 4U & 3U, offsets_, usual_offsets.as_span(), 5, max_offset_code);
   if (!n) {
     return reloco::unexpected(n.error());
   }
   rest = rest.subspan(*n);
-  n = read_table(rest, modes >> 2U & 3U, match_lengths_, counts_, usual_match_lengths.as_span(), 6, max_match_code);
+  n = read_table(rest, modes >> 2U & 3U, match_lengths_, usual_match_lengths.as_span(), 6, max_match_code);
   if (!n) {
     return reloco::unexpected(n.error());
   }
@@ -746,14 +820,29 @@ RELOCO_API result<void> zstd_decoder::run_sequences(span<const std::byte> in, st
     }
     out.at += literals;
     literals_ -= literals;
-    if (offset == 0 || offset > out.at || offset > reach_) {
+    if (offset == 0) {
       return damaged();
     }
-    const std::size_t back = out.at - static_cast<std::size_t>(offset);
-    for (std::size_t k = 0; k < match; ++k) { // forwards, as a match may repeat itself
-      out.room[out.at + k] = out.room[back + k];
+    std::size_t copied = 0;
+    if (offset > out.at) { // it begins in the dictionary, which can be used as long as the window would reach it
+      const std::uint64_t before = offset - out.at;
+      if (out.gone != 0 || out.at > reach_ || before > out.dictionary.size()) {
+        return damaged();
+      }
+      const auto from = static_cast<std::size_t>(before);
+      copied = match < from ? match : from;
+      out.room.subspan(out.at, copied).copy_from(out.dictionary.subspan(out.dictionary.size() - from, copied));
+      out.at += copied;
+    } else if (offset > reach_) {
+      return damaged();
     }
-    out.at += match;
+    if (copied != match) {
+      const std::size_t back = out.at - static_cast<std::size_t>(offset);
+      for (std::size_t k = 0; k < match - copied; ++k) { // forwards, as a match may repeat itself
+        out.room[out.at + k] = out.room[back + k];
+      }
+      out.at += match - copied;
+    }
   }
   if (!bits->finished()) {
     return damaged();

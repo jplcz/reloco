@@ -31,7 +31,10 @@
  * to 8 MiB; for a small device compress with `--zstd=wlog=14` or the like.
  * - The checksum of the content is checked if there is one. A frame that is skippable is skipped. Several frames in a
  *   row are decompressed one after the other, by further calls.
- * - Dictionaries are not supported: `unsupported_operation`.
+ * - What was compressed with a dictionary needs the same one again: give it to `decompress`, or to every `next` of the
+ *   frame. `zstd --train` makes them; any bytes that are like the data will do as well. `zstd_dictionary_id` and
+ *   `zstd_frame_info::dictionary` tell which one is meant. Without it, or with another, the error is
+ *   `unsupported_operation`.
  * - Damaged input gives `bad_message`, never anything outside of the output. What a frame says about its size is not to
  *   be trusted, any more than the frame.
  */
@@ -83,6 +86,9 @@ struct RELOCO_POINTER zstd_step {
   bool done{false}; ///< That was the frame.
 };
 
+/** @brief The number of a dictionary that `zstd --train` has made; nothing for other bytes, which can be one too. */
+[[nodiscard]] RELOCO_API optional<std::uint32_t> zstd_dictionary_id(span<const std::byte> dictionary) noexcept;
+
 namespace detail::zstd {
 
 /** @brief A state of an FSE code: what it stands for, and how the next one is found. */
@@ -106,9 +112,52 @@ struct huffman_table {
   std::uint8_t log{0};
   bool valid{false};
 };
+/** @brief Reads how codes are described; also for the dictionaries of the compressor. */
+class code_reader {
+public:
+  using counts_type = array<std::int16_t, 256>;
+  /** @brief What was read of a Huffman code. */
+  struct huffman_info {
+    std::size_t used{0};  ///< Bytes of the input.
+    std::size_t count{0}; ///< So many `weights` there are.
+    unsigned log{0};      ///< The longest code has so many bits.
+  };
+
+  /** @brief How often each symbol is, for an FSE code: the bytes that were used. */
+  [[nodiscard]] RELOCO_API result<std::size_t> read_counts(span<const std::byte> in, unsigned max_log,
+                                                           unsigned max_symbol, unsigned &log,
+                                                           std::size_t &symbols) noexcept;
+  /** @brief Makes the states of an FSE code from `counts`, which are used up. */
+  [[nodiscard]] RELOCO_API result<void> make_table(span<fse_entry> entries, unsigned log, std::size_t symbols) noexcept;
+  /** @brief The weights of a Huffman code. A symbol with weight w > 0 has a code of log + 1 - w bits. */
+  [[nodiscard]] RELOCO_API result<huffman_info> read_huffman(span<const std::byte> in) noexcept;
+
+  counts_type counts{};
+  array<std::uint8_t, 256> weights{};
+
+private:
+  [[nodiscard]] RELOCO_API result<std::size_t> read_weights(span<const std::byte> in) noexcept;
+
+  fse_table<6> weight_codes_{};
+};
+
+/** @brief The parts of a dictionary. */
+struct RELOCO_POINTER dictionary_parts {
+  optional<std::uint32_t> id{}; ///< Nothing: bytes without a head, which are all content.
+  /** @brief With a head, first the codes: Huffman, offsets, match lengths and literal lengths; then the last three
+   * offsets, and then the content. */
+  span<const std::byte> rest{};
+};
+[[nodiscard]] RELOCO_API dictionary_parts split_dictionary(span<const std::byte> in RELOCO_LIFETIMEBOUND) noexcept;
+/** @brief The last three offsets as a dictionary has them, for @p content bytes. */
+[[nodiscard]] RELOCO_API result<array<std::uint32_t, 3>> dictionary_offsets(span<const std::byte> in,
+                                                                            std::size_t content) noexcept;
+
 /** @brief Where output goes: a part of it was there before, and matches may refer to it. */
 struct RELOCO_POINTER sink {
   span<std::byte> room{};
+  span<const std::byte> dictionary{}; // comes before the first byte of the frame
+  std::uint64_t gone{0};              // bytes of the frame that are not in the window any more
   std::size_t at{0};
   std::size_t all{0}; // the size of the window, of which room may be the beginning
 };
@@ -123,7 +172,8 @@ public:
 
   /** @brief Decompresses the first frame of @p in into @p out; `capacity_exceeded` if it does not fit. What follows the
    * output in @p out may change. */
-  [[nodiscard]] RELOCO_API result<zstd_result> decompress(span<const std::byte> in, span<std::byte> out) noexcept;
+  [[nodiscard]] RELOCO_API result<zstd_result> decompress(span<const std::byte> in, span<std::byte> out,
+                                                          span<const std::byte> dictionary = {}) noexcept;
 
   /** @brief Begins a frame that is decompressed with `next`. */
   void begin() noexcept {
@@ -132,17 +182,21 @@ public:
     stage_ = stage::header;
   }
   /** @brief Takes the next step with @p in, which goes on where the last step has ended. After the end of a frame it
-   * begins with the next one. @p window has to be the same for all steps of a frame: matches refer to what is there. */
-  [[nodiscard]] RELOCO_API result<zstd_step> next(span<const std::byte> in,
-                                                  span<std::byte> window RELOCO_LIFETIMEBOUND) noexcept;
+   * begins with the next one. @p window and @p dictionary have to be the same for all steps of a frame: matches refer
+   * to what is there. */
+  [[nodiscard]] RELOCO_API result<zstd_step> next(span<const std::byte> in, span<std::byte> window RELOCO_LIFETIMEBOUND,
+                                                  span<const std::byte> dictionary = {}) noexcept;
 
 private:
   enum class stage : std::uint8_t { header, block, checksum };
-  using counts_type = array<std::int16_t, 256>;
 
-  [[nodiscard]] RELOCO_API result<zstd_step> next_header(span<const std::byte> in) noexcept;
+  [[nodiscard]] RELOCO_API result<zstd_step> next_header(span<const std::byte> in,
+                                                         span<const std::byte> dictionary) noexcept;
+  /** @brief Begins with the codes and offsets of a dictionary, if it has any. */
+  [[nodiscard]] RELOCO_API result<void> read_dictionary(span<const std::byte> in) noexcept;
   [[nodiscard]] RELOCO_API result<zstd_step> next_block(span<const std::byte> in,
-                                                        span<std::byte> window RELOCO_LIFETIMEBOUND) noexcept;
+                                                        span<std::byte> window RELOCO_LIFETIMEBOUND,
+                                                        span<const std::byte> dictionary) noexcept;
   [[nodiscard]] RELOCO_API result<zstd_step> next_checksum(span<const std::byte> in) noexcept;
   /** @brief Makes room for a block at the end of @p window. */
   RELOCO_API void make_room(span<std::byte> window) noexcept;
@@ -154,7 +208,6 @@ private:
   [[nodiscard]] RELOCO_API result<std::size_t> read_literals(span<const std::byte> in,
                                                              detail::zstd::sink &out) noexcept;
   [[nodiscard]] RELOCO_API result<std::size_t> read_huffman_table(span<const std::byte> in) noexcept;
-  [[nodiscard]] RELOCO_API result<std::size_t> read_weights(span<const std::byte> in) noexcept;
   [[nodiscard]] RELOCO_API result<void> read_streams(span<const std::byte> in, span<std::byte> out, bool four) noexcept;
   [[nodiscard]] RELOCO_API result<void> read_sequences(span<const std::byte> in, detail::zstd::sink &out) noexcept;
   /** @brief The size of the three tables at the beginning of @p in, after which the sequences begin. */
@@ -162,26 +215,20 @@ private:
   [[nodiscard]] RELOCO_API result<void> run_sequences(span<const std::byte> in, std::size_t count,
                                                       detail::zstd::sink &out) noexcept;
   template <unsigned MaxLog>
-  [[nodiscard]] static result<std::size_t>
-  read_table(span<const std::byte> in, unsigned mode, detail::zstd::fse_table<MaxLog> &table, counts_type &counts,
-             span<const std::int8_t> usual, unsigned usual_log, unsigned max_symbol) noexcept;
-  [[nodiscard]] static RELOCO_API result<std::size_t> read_counts(span<const std::byte> in, unsigned max_log,
-                                                                  unsigned max_symbol, counts_type &counts,
-                                                                  unsigned &log, std::size_t &symbols) noexcept;
-  [[nodiscard]] static RELOCO_API result<void> make_table(span<detail::zstd::fse_entry> entries, unsigned log,
-                                                          counts_type &counts, std::size_t symbols) noexcept;
+  [[nodiscard]] result<std::size_t> read_table(span<const std::byte> in, unsigned mode,
+                                               detail::zstd::fse_table<MaxLog> &table, span<const std::int8_t> usual,
+                                               unsigned usual_log, unsigned max_symbol) noexcept;
 
   detail::zstd::fse_table<9> literal_lengths_{};
   detail::zstd::fse_table<8> offsets_{};
   detail::zstd::fse_table<9> match_lengths_{};
   detail::zstd::huffman_table huffman_{};
-  detail::zstd::fse_table<6> weight_codes_{};
-  array<std::uint8_t, 256> weights_{};
-  counts_type counts_{};
+  detail::zstd::code_reader codes_{};
   array<std::uint32_t, 3> repeated_{1, 4, 8};
   std::size_t literals_{0}; // how many there are at the end of the sink
 
-  std::size_t at_{0}; // how much of the window is used
+  std::size_t dictionary_{0}; // how much of the end of the dictionary is content
+  std::size_t at_{0};         // how much of the window is used
   std::uint64_t reach_{0};
   std::uint64_t produced_{0};
   optional<std::uint64_t> expected_{};

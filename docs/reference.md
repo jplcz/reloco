@@ -163,8 +163,8 @@ where, not a tutorial.
 | `ptp.hpp` | `ptp::port`, `ptp::servo`, `read_message`, `write_message` | Keeps the clocks of a network together, to below a microsecond with stamps from the hardware (PTP, IEEE 1588), without I/O and in integers |
 | `raft.hpp` | `raft::node`, `raft::members`, `raft::snapshot`, `raft::settings` | Several machines agree on one sequence of commands, as long as more than half of them run (Raft), without I/O or allocation |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
-| `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size` | Zstandard decompression, at once or in steps with a window of the caller |
-| `zstd_compress.hpp` | `zstd_compress`, `basic_zstd_workspace<WindowBits>`, `zstd_bound`, `zstd_level` | Zstandard compression, in memory of the caller: from 19 KiB on |
+| `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size`, `zstd_dictionary_id` | Zstandard decompression, at once or in steps with a window of the caller |
+| `zstd_compress.hpp` | `zstd_compress`, `basic_zstd_workspace<WindowBits>`, `basic_zstd_dictionary<ContentBits>`, `zstd_options`, `zstd_bound`, `zstd_level` | Zstandard compression, in memory of the caller: from 19 KiB on |
 | `heatshrink.hpp` | `heatshrink_decoder`, `heatshrink_compress`, `heatshrink_format` | Compression for the smallest devices: unpacking needs a window from 16 bytes on, in the format of the heatshrink library |
 | `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier`, `ecdsa_p384_signer`, `ecdsa_p384_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
 | `quic_packet.hpp` | `quic::packet_head`, `quic::packet_keys`, `quic::initial_secrets`, `quic::connection_id` | The packets of QUIC version 1 and their protection, by your crypto library |
@@ -6047,7 +6047,10 @@ auto ok = reloco::read_proto(bytes, p, alloc);           // result<void>
 
 `zstd_decoder::decompress(in, out)` takes a whole frame. `begin()` and `next(in, window)` take it block by block with
 a window of the caller, which has to have `zstd_window_size(info)` bytes; for a small device, compress with a small one
-(`zstd --zstd=wlog=14`). The decoder has about 10 KiB of tables: keep it off the stack. No dictionaries.
+(`zstd --zstd=wlog=14`). The decoder has about 10 KiB of tables: keep it off the stack.
+
+What was compressed with a dictionary needs it again: `decompress(in, out, dictionary)`, or as the last argument of
+every `next`. `zstd_read_header` tells the number of the one that is needed, and `zstd_dictionary_id` that of one.
 
 ## `zstd_compress.hpp`
 
@@ -6073,6 +6076,31 @@ repetitions, and how much memory the decoder needs for its window:
 With the same window, `fastest` compresses better than `zstd -3`, and `balanced` about as well as `zstd -9`, but both
 take several times as long as those. `smallest` takes five times as long as `balanced`, for one or two percent. Data
 that comes in pieces may be compressed one by one: several frames in a row are one file for `zstd`.
+
+### Many small messages
+
+A small message has little to repeat. With a dictionary, it can repeat what others like it had:
+
+```cpp
+static reloco::basic_zstd_dictionary<12> words;                            // looks at 4 KiB of it; 34 KiB
+if (auto r = words.load(trained); !r) return r.error();                    // once; then for all threads
+auto n = reloco::zstd_compress(message, out, work, words, {reloco::zstd_level::balanced, false}); // no checksum
+auto r = decoder.decompress(out.first(*n), back, trained);
+```
+
+`zstd --train samples/* --maxdict=4096 -o trained` makes one from messages; any bytes that are like them do as well,
+such as a few messages in a row. For reports of a device in JSON, 473 bytes on average:
+
+| Dictionary | Bytes | `zstd -3` | `zstd -19` |
+|---|---|---|---|
+| none | 198 | | |
+| 4 KiB of messages | 90 | 113 | 90 |
+| 4 KiB, trained | 80 | 91 | 81 |
+| 60 KB, trained | 77 | 91 | 76 |
+
+Both sides need the same dictionary, byte for byte. Messages have its number, unless `zstd_options::id` is `false`;
+keep old ones for as long as there are old messages. The decoder reads the codes of a trained dictionary again for each
+frame.
 
 ## `heatshrink.hpp`
 

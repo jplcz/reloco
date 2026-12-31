@@ -23,8 +23,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   static std::vector<std::byte> out(400'000);
   reloco_fuzz::input in(data, size);
   const std::size_t piece = 1U + in.take_u16() % 5000U;
-  const auto bytes = in.bytes();
-  const auto whole = decoder.decompress(bytes, {out.data(), out.size()});
+  // The first part may be a dictionary.
+  const std::size_t dictionary_size = piece % 2U == 0 ? in.take_u16() : 0U;
+  const auto rest = in.bytes();
+  const auto dictionary = rest.first(std::min(dictionary_size, rest.size()));
+  const auto bytes = rest.subspan(dictionary.size());
+  const auto whole = decoder.decompress(bytes, {out.data(), out.size()}, dictionary);
   if (whole) {
     RELOCO_FUZZ_CHECK(whole->consumed <= bytes.size() && whole->produced <= out.size());
   }
@@ -41,7 +45,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   std::size_t have = 0;
   std::size_t produced = 0;
   for (;;) {
-    const auto s = decoder.next(bytes.subspan(at, have - at), {window.data(), window_size});
+    const auto s = decoder.next(bytes.subspan(at, have - at), {window.data(), window_size}, dictionary);
     if (!s) {
       RELOCO_FUZZ_CHECK(!whole);
       return 0;

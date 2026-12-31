@@ -239,19 +239,141 @@ cost_of(span<const std::uint32_t> count, span<const std::int16_t> normal, unsign
   return sum;
 }
 
+/** @brief The little-endian number of the four bytes at @p at, which are there. */
+[[nodiscard]] inline std::uint32_t four_at(span<const std::byte> in, std::size_t at) noexcept {
+  std::uint32_t v = 0;
+  RELOCO_UNSAFE("callers have compared at + 4 with the size") {
+    for (std::size_t i = 0; i < 4; ++i) {
+      v |= std::to_integer<std::uint32_t>(in.unchecked_at(at + i)) << (8U * i);
+    }
+  }
+  return v;
+}
+/** @brief Where chains of places with the bytes @p v begin, in a table of @p size, a power of 2. */
+[[nodiscard]] constexpr std::size_t slot_of(std::uint32_t v, std::size_t size) noexcept {
+  return (v * 0x9E3779B1U >> 14U) & (size - 1U);
+}
+
+/** @brief The codes for the lengths of a Huffman code, 11 at most, the longest first: how long that is. */
+RELOCO_NOINLINE inline unsigned assign_codes(const array<std::uint8_t, 256> &length,
+                                             array<std::uint16_t, 256> &codes) noexcept {
+  array<std::uint16_t, 13> next{};
+  for (const std::uint8_t l : length) {
+    ++next[l];
+  }
+  std::uint32_t code = 0;
+  unsigned longest = 0;
+  for (unsigned l = 11; l != 0; --l) {
+    const std::uint32_t n = next[l];
+    longest = n != 0 ? std::max(longest, l) : longest;
+    next[l] = static_cast<std::uint16_t>(code);
+    code = (code + n) >> 1U;
+  }
+  for (std::size_t s = 0; s < length.size(); ++s) {
+    const std::uint8_t l = length[s];
+    codes[s] = l != 0 ? next[l]++ : std::uint16_t{0};
+  }
+  return longest;
+}
+
+/** @brief Reads one of the FSE codes of a dictionary, and makes it one to write with: the bytes it took. */
+template <std::size_t States, std::size_t Symbols>
+[[nodiscard]] result<std::size_t> load_table(span<const std::byte> in, dictionary_codes &codes,
+                                             known_table<States, Symbols> &to) noexcept {
+  unsigned log = 0;
+  std::size_t symbols = 0;
+  const auto n = codes.reader.read_counts(in, log2_of(static_cast<std::uint32_t>(States)),
+                                          static_cast<unsigned>(Symbols - 1U), log, symbols);
+  if (!n) {
+    return n;
+  }
+  to.normal = {};
+  to.normal.as_span().first(symbols).copy_from(codes.reader.counts.as_span().first(symbols));
+  to.log = static_cast<std::uint8_t>(log);
+  (void)make_writer(to.normal, log, codes.spread, to.table.next, to.table.steps);
+  return n;
+}
+/** @brief Reads all codes of a dictionary: what comes after them is the content. */
+[[nodiscard]] RELOCO_NOINLINE inline result<span<const std::byte>>
+load_codes(span<const std::byte> in RELOCO_LIFETIMEBOUND, dictionary_codes &codes) noexcept {
+  const auto h = codes.reader.read_huffman(in);
+  if (!h) {
+    return reloco::unexpected(h.error());
+  }
+  codes.huffman_length = {};
+  for (std::size_t s = 0; s < h->count; ++s) {
+    const std::uint8_t w = codes.reader.weights[s];
+    codes.huffman_length[s] = static_cast<std::uint8_t>(w != 0 ? h->log + 1U - w : 0U);
+  }
+  (void)assign_codes(codes.huffman_length, codes.huffman_code);
+  span<const std::byte> rest = in.subspan(h->used);
+  auto n = load_table(rest, codes, codes.offsets);
+  if (!n) {
+    return reloco::unexpected(n.error());
+  }
+  rest = rest.subspan(*n);
+  n = load_table(rest, codes, codes.match_lengths);
+  if (!n) {
+    return reloco::unexpected(n.error());
+  }
+  rest = rest.subspan(*n);
+  n = load_table(rest, codes, codes.literal_lengths);
+  if (!n) {
+    return reloco::unexpected(n.error());
+  }
+  rest = rest.subspan(*n);
+  const auto last = dictionary_offsets(rest, rest.size() < 12 ? 0 : rest.size() - 12U);
+  if (!last) {
+    return reloco::unexpected(last.error());
+  }
+  codes.last = *last;
+  return rest.subspan(12);
+}
+
+RELOCO_API result<dictionary_info> load_dictionary(span<const std::byte> in, const dictionary_space &to) noexcept {
+  const dictionary_parts parts = split_dictionary(in);
+  span<const std::byte> content = parts.rest;
+  if (parts.id) {
+    const auto rest = load_codes(parts.rest, to.codes);
+    if (!rest) {
+      return reloco::unexpected(rest.error());
+    }
+    content = *rest;
+  }
+  content = content.last(std::min(content.size(), to.content.size()));
+  to.content.first(content.size()).copy_from(content);
+  to.head.fill(0);
+  for (std::size_t at = 0; content.size() - at >= 4; ++at) {
+    std::uint32_t &first = to.head[slot_of(four_at(content, at), to.head.size())];
+    to.previous[at] = first;
+    first = static_cast<std::uint32_t>(at);
+  }
+  return dictionary_info{content.size(), parts.id};
+}
+
 /** @brief Compresses one buffer, block by block. */
 class RELOCO_POINTER packer {
 public:
   packer(span<const std::byte> in RELOCO_LIFETIMEBOUND, span<std::byte> out RELOCO_LIFETIMEBOUND,
-         const pack_space &work RELOCO_LIFETIMEBOUND, zstd_level level) noexcept
+         const pack_space &work RELOCO_LIFETIMEBOUND, const dictionary_view &dictionary RELOCO_LIFETIMEBOUND,
+         const zstd_options &options) noexcept
       : in_(in), out_(out), head_(work.head), previous_(work.previous), literals_(work.literals),
-        sequences_(work.sequences), t_(work.tables), depth_(level == zstd_level::fastest    ? 4U
-                                                            : level == zstd_level::balanced ? 24U
-                                                                                            : 768U),
-        ahead_(level == zstd_level::fastest    ? 0U
-               : level == zstd_level::balanced ? 1U
-                                               : 2U),
-        hurry_(level == zstd_level::smallest ? 31U : 8U) {}
+        sequences_(work.sequences), t_(work.tables), known_(dictionary), checksum_(options.checksum),
+        id_(options.id ? dictionary.id : 0U), depth_(options.level == zstd_level::fastest    ? 4U
+                                                     : options.level == zstd_level::balanced ? 24U
+                                                                                             : 768U),
+        ahead_(options.level == zstd_level::fastest    ? 0U
+               : options.level == zstd_level::balanced ? 1U
+                                                       : 2U),
+        hurry_(options.level == zstd_level::smallest ? 31U : 8U) {
+    if (known_.codes) {
+      t_.old_length = known_.codes->huffman_length;
+      t_.old_code = known_.codes->huffman_code;
+      repeated_ = known_.codes->last;
+      has_old_ = true;
+      has_known_ = true;
+    }
+  }
 
   [[nodiscard]] result<std::size_t> run() noexcept {
     head_.fill(0);
@@ -266,6 +388,9 @@ public:
       }
       at = end;
     } while (at < in_.size());
+    if (!checksum_) {
+      return size_;
+    }
     if (out_.size() - size_ < 4) {
       return reloco::unexpected(error::capacity_exceeded);
     }
@@ -292,32 +417,25 @@ private:
     const std::uint64_t size = in_.size();
     const bool single = size <= previous_.size(); // the window is the content
     const unsigned form = size < 256 ? 0U : size < 65'536U + 256U ? 1U : size <= 0xFFFF'FFFFU ? 2U : 3U;
-    if (out_.size() < 5U + (single ? 0U : 1U) + (std::size_t{1} << form)) {
+    const unsigned id_form = id_ == 0 ? 0U : id_ < 0x100U ? 1U : id_ < 0x1'0000U ? 2U : 3U;
+    const std::size_t id_size = id_form == 3 ? 4U : id_form;
+    if (out_.size() < 5U + id_size + (single ? 0U : 1U) + (std::size_t{1} << form)) {
       return false;
     }
     put_le(0xFD2FB528U, 4);
-    put_le(form << 6U | (single ? 0x20U : 0U) | 4U, 1);
+    put_le(form << 6U | (single ? 0x20U : 0U) | (checksum_ ? 4U : 0U) | id_form, 1);
     if (!single) {
       put_le((log2_of(static_cast<std::uint32_t>(previous_.size())) - 10U) << 3U, 1);
     }
+    put_le(id_, id_size);
     put_le(form == 1 ? size - 256U : size, std::size_t{1} << form);
     return true;
   }
 
   // ---- repetitions: chains of earlier places with the same four bytes ----
 
-  [[nodiscard]] std::uint32_t four(std::size_t at) const noexcept {
-    std::uint32_t v = 0;
-    RELOCO_UNSAFE("callers have compared at + 4 with the size of the input") {
-      for (std::size_t i = 0; i < 4; ++i) {
-        v |= std::to_integer<std::uint32_t>(in_.unchecked_at(at + i)) << (8U * i);
-      }
-    }
-    return v;
-  }
-  [[nodiscard]] std::size_t slot(std::uint32_t v) const noexcept {
-    return (v * 0x9E3779B1U >> 14U) & (head_.size() - 1U);
-  }
+  [[nodiscard]] std::uint32_t four(std::size_t at) const noexcept { return four_at(in_, at); }
+  [[nodiscard]] std::size_t slot(std::uint32_t v) const noexcept { return slot_of(v, head_.size()); }
   /** @brief Everything before @p to can be found from now on. */
   void note_to(std::size_t to) noexcept {
     const std::size_t last = in_.size() < 4 ? 0 : std::min(to, in_.size() - 3U);
@@ -349,6 +467,60 @@ private:
     }
     return n;
   }
+  /** @brief Whether what is @p distance before @p at can be said: in the window, or in the dictionary, as long as the
+   * window has not left the beginning. */
+  [[nodiscard]] bool reaches(std::size_t at, std::size_t distance) const noexcept {
+    return distance <= at ? distance <= previous_.size()
+                          : at <= previous_.size() && distance - at <= known_.content.size();
+  }
+  /** @brief The byte @p distance before @p at, which `reaches` has said to be there. */
+  [[nodiscard]] std::byte before(std::size_t at, std::size_t distance) const noexcept {
+    return distance <= at ? in_[at - distance] : known_.content[known_.content.size() - (distance - at)];
+  }
+  /** @brief As `same`, for any distance that `reaches`: a repetition may begin in the dictionary, and go on with the
+   * beginning of the input. */
+  [[nodiscard]] std::size_t same_anywhere(std::size_t at, std::size_t distance, std::size_t end) const noexcept {
+    if (distance <= at) {
+      return same(at, distance, end);
+    }
+    const span<const std::byte> old = known_.content.last(distance - at);
+    const span<const std::byte> now = in_.subspan(at, std::min(old.size(), end - at));
+    std::size_t n = 0;
+    while (n < now.size() && now[n] == old[n]) {
+      ++n;
+    }
+    return n < old.size() ? n : n + same(at + n, distance, end);
+  }
+  /** @brief The best repetition at @p at of something in the dictionary, if it is better than @p best. */
+  void find_known(std::size_t at, std::size_t end, std::uint32_t here, match &best) const noexcept {
+    const std::size_t size = known_.content.size();
+    if (size < 4 || at > previous_.size()) {
+      return;
+    }
+    std::size_t place = known_.head[slot_of(here, known_.head.size())];
+    std::size_t last = size;
+    std::size_t longest = 3;
+    for (unsigned left = depth_; left != 0 && place < last; --left) { // to the front, until there is no more
+      if (size - place >= 4 && four_at(known_.content, place) == here) {
+        const std::size_t distance = at + (size - place);
+        const std::size_t n = same_anywhere(at, distance, end);
+        if (n > longest) {
+          longest = n;
+          const std::int32_t gain = gain_of(n, distance);
+          if (gain > best.gain) {
+            best = {static_cast<std::uint32_t>(n), static_cast<std::uint32_t>(distance), gain};
+          }
+        }
+      }
+      last = place;
+      place = known_.previous[place];
+    }
+  }
+  /** @brief The bits that are saved by @p n bytes from @p distance before. */
+  [[nodiscard]] std::int32_t gain_of(std::size_t n, std::size_t distance) const noexcept {
+    return (static_cast<std::int32_t>(n) * literal_cost_ >> 4U) -
+           static_cast<std::int32_t>(log2_of(static_cast<std::uint32_t>(distance))) - 7;
+  }
   /** @brief The best repetition at @p at, before which there are literals from @p from on. The places are kept modulo
    * 2^32, so an old one may be taken for a newer: harmless, since the bytes are compared, and distances only grow along
    * a chain. */
@@ -361,13 +533,13 @@ private:
     // One of the last distances costs nearly nothing.
     for (std::size_t i = at == from ? 1 : 0; i < repeated_.size(); ++i) {
       const std::uint32_t distance = repeated_[i];
-      if (distance > at || distance > previous_.size()) {
+      if (!reaches(at, distance) || (distance <= at && ((four(at - distance) ^ here) & 0xFF'FFFFU) != 0)) {
         continue;
       }
-      if (((four(at - distance) ^ here) & 0xFF'FFFFU) != 0) {
+      const auto n = static_cast<std::uint32_t>(same_anywhere(at, distance, end));
+      if (n < 3) {
         continue;
       }
-      const auto n = static_cast<std::uint32_t>(same(at, distance, end));
       const std::int32_t gain = (static_cast<std::int32_t>(n) * literal_cost_ >> 4U) - 2;
       if (gain > best.gain) {
         best = {n, distance, gain};
@@ -389,8 +561,7 @@ private:
           const std::size_t n = same(at, distance, end);
           if (n > longest) {
             longest = n;
-            const std::int32_t gain = (static_cast<std::int32_t>(n) * literal_cost_ >> 4U) -
-                                      static_cast<std::int32_t>(log2_of(static_cast<std::uint32_t>(distance))) - 7;
+            const std::int32_t gain = gain_of(n, distance);
             if (gain > best.gain) {
               best = {static_cast<std::uint32_t>(n), static_cast<std::uint32_t>(distance), gain};
             }
@@ -403,6 +574,7 @@ private:
         candidate = previous_.unchecked_at((at - distance) & (previous_.size() - 1U));
       }
     }
+    find_known(at, end, here, best);
     return best;
   }
 
@@ -433,9 +605,12 @@ private:
     for (const std::byte b : data) {
       ++t_.count[std::to_integer<std::size_t>(b)];
     }
-    std::uint64_t bits = 0;
+    const optional<std::uint64_t> known = has_known_ ? bits_with(t_.old_length) : nullopt;
+    std::uint64_t bits = known ? *known * 256U : 0U;
     for (const std::uint32_t n : t_.count) {
-      bits += n != 0 ? std::uint64_t{n} * (log2_of_256(static_cast<std::uint32_t>(data.size())) - log2_of_256(n)) : 0U;
+      bits += n != 0 && !known
+                  ? std::uint64_t{n} * (log2_of_256(static_cast<std::uint32_t>(data.size())) - log2_of_256(n))
+                  : 0U;
     }
     literal_cost_ = data.empty() ? 0 : static_cast<std::int32_t>(bits / data.size() / 16U);
     literal_cost_ = std::max(literal_cost_, 16); // a code has no less than one
@@ -464,7 +639,7 @@ private:
           i = 0;
         }
       }
-      while (at > from && at > held.distance && in_[at - 1U] == in_[at - 1U - held.distance]) {
+      while (at > from && reaches(at - 1U, held.distance) && in_[at - 1U] == before(at - 1U, held.distance)) {
         --at;
         ++held.length;
       }
@@ -492,11 +667,14 @@ private:
   [[nodiscard]] bool put_block(std::size_t from, std::size_t to) noexcept {
     const std::uint32_t last = to == in_.size() ? 1U : 0U;
     const span<const std::byte> data = in_.subspan(from, to - from);
-    if (out_.size() - size_ < 4) {
+    if (out_.size() - size_ < 3) {
       return false;
     }
     changed_ = false;
     if (data.size() > 3 && same(from + 1U, 1, to) == data.size() - 1U) {
+      if (out_.size() - size_ < 4) {
+        return false;
+      }
       repeated_ = before_;
       put_le(last | 1U << 1U | static_cast<std::uint32_t>(data.size()) << 3U, 3);
       put_le(std::to_integer<std::uint64_t>(data[0]), 1);
@@ -528,7 +706,11 @@ private:
       return 0;
     }
     const std::size_t rest = pack_sequences(out.subspan(literals));
-    return rest == 0 ? 0 : literals + rest;
+    if (rest == 0 || rest > out.size() - literals) {
+      return 0;
+    }
+    has_known_ = has_known_ && used_ == 0; // from now on the last codes are others
+    return literals + rest;
   }
 
   // ---- literals ----
@@ -557,7 +739,7 @@ private:
     if (most == data.size() && data.size() > 3) {
       return put_plain(out, 1, data);
     }
-    if (data.size() < 32 || most <= data.size() / 128U) {
+    if (data.size() < (has_known_ ? 6U : 32U) || (!has_known_ && most <= data.size() / 128U)) {
       return put_plain(out, 0, data);
     }
     // A new code, or the last one again.
@@ -571,10 +753,11 @@ private:
       return put_plain(out, 0, data);
     }
     const std::uint64_t expected = again ? *old / 8U : *fresh / 8U + tree_size;
-    if (saturating_sum(expected, data.size() / 64U, 8U) >= data.size()) {
+    const std::size_t more = has_known_ ? 3U : data.size() / 64U + 8U; // every byte counts in a small message
+    if (saturating_sum(expected, more) >= data.size()) {
       return put_plain(out, 0, data);
     }
-    const bool four = data.size() >= 256;
+    const bool four = data.size() >= (again && has_known_ ? 1024U : 256U);
     const unsigned form = !four ? 0U : data.size() < 1024 ? 1U : data.size() < 16384 ? 2U : 3U;
     const std::size_t head = form < 2 ? 3U : form + 2U;
     std::size_t at = head;
@@ -645,23 +828,7 @@ private:
       t_.frequency[s] = static_cast<std::uint16_t>(n != 0 ? std::max(n >> less, 1U) : 0U);
     }
     deflater::code_lengths(t_.frequency, t_.huffman_length, 11, t_.scratch, t_.order);
-    // The longest codes come first.
-    array<std::uint16_t, 13> next{};
-    for (const std::uint8_t l : t_.huffman_length) {
-      ++next[l];
-    }
-    std::uint32_t code = 0;
-    longest_ = 0;
-    for (unsigned l = 11; l != 0; --l) {
-      const std::uint32_t n = next[l];
-      longest_ = n != 0 ? std::max(longest_, l) : longest_;
-      next[l] = static_cast<std::uint16_t>(code);
-      code = (code + n) >> 1U;
-    }
-    for (std::size_t s = 0; s < t_.count.size(); ++s) {
-      const std::uint8_t l = t_.huffman_length[s];
-      t_.huffman_code[s] = l != 0 ? next[l]++ : std::uint16_t{0};
-    }
+    longest_ = assign_codes(t_.huffman_length, t_.huffman_code);
   }
   /** @brief How long the codes are, for the decoder: bytes written, 0 if it cannot be said. */
   [[nodiscard]] RELOCO_NOINLINE std::size_t put_weights(span<std::byte> out) noexcept {
@@ -747,17 +914,21 @@ private:
   };
   /** @brief How the codes of one kind are written: chooses it, writes its table, and gives the mode. */
   template <std::size_t States, std::size_t Symbols>
-  [[nodiscard]] RELOCO_NOINLINE static unsigned choose(bit_writer &out, const choice &how,
-                                                       fse_writer_table<States, Symbols> &table RELOCO_LIFETIMEBOUND,
-                                                       fse_writer &code) noexcept {
+  [[nodiscard]] RELOCO_NOINLINE static unsigned
+  choose(bit_writer &out, const choice &how, fse_writer_table<States, Symbols> &table RELOCO_LIFETIMEBOUND,
+         optional<const known_table<States, Symbols> &> known, fse_writer &code) noexcept {
     const span<const std::uint32_t> count = how.counts.first(Symbols);
     const span<std::int16_t> normal = how.normals.first(Symbols);
     unsigned log = 0;
-    const unsigned mode = choose_counts(out, how, count, normal, log);
+    const unsigned mode =
+        choose_counts(out, how, count, normal, known ? known->normal.as_span() : span<const std::int16_t>(),
+                      known ? known->log : 0U, log);
     if (mode == 1) { // a code of no bits
       table.steps.as_span().fill(fse_step{});
       table.next.as_span().fill(0);
       code = fse_writer{table.next, table.steps, 0, 0};
+    } else if (mode == 3) {
+      code = fse_writer{known->table.next, known->table.steps, known->log, 0};
     } else {
       code = make_writer(normal, log, how.spread, table.next, table.steps);
     }
@@ -765,7 +936,8 @@ private:
   }
   [[nodiscard]] RELOCO_NOINLINE static unsigned choose_counts(bit_writer &out, const choice &how,
                                                               span<const std::uint32_t> count,
-                                                              span<std::int16_t> normal, unsigned &log) noexcept {
+                                                              span<std::int16_t> normal, span<const std::int16_t> known,
+                                                              unsigned known_log, unsigned &log) noexcept {
     std::uint32_t kinds = 0;
     unsigned last = 0;
     for (std::size_t s = 0; s < count.size(); ++s) {
@@ -795,6 +967,12 @@ private:
       normal[s] = how.usual[s];
     }
     const optional<std::uint64_t> shared = cost_of(count, normal, how.usual_log);
+    const optional<std::uint64_t> old = known.empty() ? nullopt : cost_of(count, known, known_log);
+    if (old && (!shared || *old <= *shared) && (!own || out.full || *old <= *own)) {
+      out.size = begin;
+      out.full = was_full;
+      return 3;
+    }
     if (shared && (!own || out.full || *shared <= *own)) {
       out.size = begin;
       out.full = was_full;
@@ -808,6 +986,11 @@ private:
     log = own_log;
     normalize(count, how.total, log, normal);
     return 2;
+  }
+  /** @brief One of the codes of the dictionary, as long as the decoder has it. */
+  template <typename Table>
+  [[nodiscard]] optional<const Table &> known_code(Table dictionary_codes::*which) const noexcept {
+    return has_known_ ? optional<const Table &>((*known_.codes).*which) : optional<const Table &>();
   }
   [[nodiscard]] RELOCO_NOINLINE std::size_t pack_sequences(span<std::byte> room) noexcept {
     bit_writer out{room};
@@ -835,19 +1018,22 @@ private:
     for (const sequence &s : all) {
       ++t_.count[literal_code(s.literals)];
     }
-    unsigned mode =
-        choose(out, {total, t_.count, t_.normal, t_.spread, usual_literal_lengths, 6, 9}, t_.literal_lengths, literals)
-        << 6U;
+    unsigned mode = choose(out, {total, t_.count, t_.normal, t_.spread, usual_literal_lengths, 6, 9},
+                           t_.literal_lengths, known_code(&dictionary_codes::literal_lengths), literals)
+                    << 6U;
     t_.count.as_span().fill(0);
     for (const sequence &s : all) {
       ++t_.count[log2_of(s.offset)];
     }
-    mode |= choose(out, {total, t_.count, t_.normal, t_.spread, usual_offsets, 5, 8}, t_.offsets, offsets) << 4U;
+    mode |= choose(out, {total, t_.count, t_.normal, t_.spread, usual_offsets, 5, 8}, t_.offsets,
+                   known_code(&dictionary_codes::offsets), offsets)
+            << 4U;
     t_.count.as_span().fill(0);
     for (const sequence &s : all) {
       ++t_.count[match_code(s.length)];
     }
-    mode |= choose(out, {total, t_.count, t_.normal, t_.spread, usual_match_lengths, 6, 9}, t_.match_lengths, matches)
+    mode |= choose(out, {total, t_.count, t_.normal, t_.spread, usual_match_lengths, 6, 9}, t_.match_lengths,
+                   known_code(&dictionary_codes::match_lengths), matches)
             << 2U;
     if (out.full) {
       return 0;
@@ -893,6 +1079,9 @@ private:
   span<std::byte> literals_;
   span<sequence> sequences_;
   pack_tables &t_;
+  dictionary_view known_;
+  bool checksum_;
+  std::uint32_t id_; // 0: not to be told
   unsigned depth_;
   unsigned ahead_;
   unsigned hurry_;
@@ -903,13 +1092,20 @@ private:
   offsets_type repeated_{1, 4, 8};
   offsets_type before_{1, 4, 8}; // what they were at the beginning of the block
   unsigned longest_{0};
-  bool has_old_{false}; // the decoder has the code in old_length
-  bool changed_{false}; // in this block
+  bool has_old_{false};   // the decoder has the code in old_length
+  bool changed_{false};   // in this block
+  bool has_known_{false}; // the decoder has the FSE codes of the dictionary, as no block has had others
 };
 
 } // namespace detail::zstd
 
 RELOCO_API result<std::size_t> zstd_compress(span<const std::byte> in, span<std::byte> out,
                                              detail::zstd::pack_space work, zstd_level level) noexcept {
-  return detail::zstd::packer(in, out, work, level).run();
+  return detail::zstd::packer(in, out, work, {}, {level, true, false}).run();
+}
+
+RELOCO_API result<std::size_t> zstd_compress(span<const std::byte> in, span<std::byte> out,
+                                             detail::zstd::pack_space work, detail::zstd::dictionary_view dictionary,
+                                             const zstd_options &options) noexcept {
+  return detail::zstd::packer(in, out, work, dictionary, options).run();
 }

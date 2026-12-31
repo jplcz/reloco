@@ -24,6 +24,17 @@
  * - Data that comes in pieces may be compressed one by one: several frames in a row are one file for `zstd`, and for
  *   `zstd_decoder`, which goes on with the next. Pieces of some 100 KB or more lose little.
  * - The frame says how large its content is, and has a checksum of it.
+ *
+ * Small messages have little to repeat. A dictionary is what comes before them, made by `zstd --train` from messages
+ * like them, or just some bytes that are:
+ *
+ * @code
+ * static reloco::zstd_dictionary words;                                  // 0.9 MiB; prepared once, then for all
+ * threads if (auto r = words.load(trained); !r) return ...;                      // copies what it needs auto k =
+ * reloco::zstd_compress(message, out, work, words, {reloco::zstd_level::balanced, false});     // no checksum
+ *
+ * auto r = decoder.decompress(out.first(*k), back, trained);             // the bytes themselves
+ * @endcode
  */
 
 #include "array.hpp"
@@ -82,6 +93,46 @@ struct pack_tables {
   array<std::uint32_t, 288> scratch{};
   array<std::uint16_t, 288> order{};
 };
+/** @brief An FSE code that the decoder has from a dictionary. */
+template <std::size_t States, std::size_t Symbols> struct known_table {
+  array<std::int16_t, Symbols> normal{};
+  fse_writer_table<States, Symbols> table{};
+  std::uint8_t log{0};
+};
+/** @brief What a dictionary has besides bytes, and room for reading it. */
+struct dictionary_codes {
+  known_table<512, 36> literal_lengths{};
+  known_table<256, 32> offsets{};
+  known_table<512, 53> match_lengths{};
+  array<std::uint8_t, 256> huffman_length{};
+  array<std::uint16_t, 256> huffman_code{};
+  array<std::uint32_t, 3> last{1, 4, 8};
+  code_reader reader{};
+  array<std::uint8_t, 512> spread{};
+};
+/** @brief A dictionary of any size. */
+struct RELOCO_POINTER dictionary_view {
+  span<const std::byte> content{};
+  span<const std::uint32_t> head{}; // the last place in the content with the same four bytes, more or less
+  span<const std::uint32_t> previous{};
+  optional<const dictionary_codes &> codes{};
+  std::uint32_t id{0};
+};
+/** @brief The places for a dictionary that is loaded. */
+struct RELOCO_POINTER dictionary_space {
+  span<std::byte> content;
+  span<std::uint32_t> head;
+  span<std::uint32_t> previous;
+  dictionary_codes &codes;
+};
+/** @brief What was loaded. */
+struct dictionary_info {
+  std::size_t size{0};          ///< So many bytes of the content are kept.
+  optional<std::uint32_t> id{}; ///< If it has codes.
+};
+[[nodiscard]] RELOCO_API result<dictionary_info> load_dictionary(span<const std::byte> in,
+                                                                 const dictionary_space &to) noexcept;
+
 /** @brief A workspace of any size. */
 struct RELOCO_POINTER pack_space {
   span<std::uint32_t> head;
@@ -113,6 +164,56 @@ private:
 };
 using zstd_workspace = basic_zstd_workspace<>;
 
+/** @brief A dictionary that is prepared for `zstd_compress`, with a copy of what it needs. Once loaded it is only read,
+ * by any number of threads. It has room for 2^ContentBits bytes, and takes seven to nine times as much memory; of a
+ * larger dictionary the end is used, which is where `zstd --train` puts what is most useful. */
+template <unsigned ContentBits = 17> class basic_zstd_dictionary {
+  static_assert(ContentBits >= 8 && ContentBits <= 22, "zstd: a dictionary has 8 to 22 bits here");
+
+public:
+  /** @brief Takes a dictionary from `zstd --train`, or any bytes that are like the data. `bad_message` if it begins as
+   * the first kind does, but is damaged; then there is none. */
+  [[nodiscard]] result<void> load(span<const std::byte> dictionary) noexcept {
+    info_ = {};
+    const auto r =
+        detail::zstd::load_dictionary(dictionary, {content_.as_span(), head_.as_span(), previous_.as_span(), codes_});
+    if (!r) {
+      return reloco::unexpected(r.error());
+    }
+    info_ = *r;
+    return {};
+  }
+  /** @brief The number that frames have; nothing for bytes without one. */
+  [[nodiscard]] optional<std::uint32_t> id() const noexcept { return info_.id; }
+  /** @brief For `zstd_compress`. */
+  [[nodiscard]] operator detail::zstd::dictionary_view() const & noexcept RELOCO_LIFETIMEBOUND {
+    detail::zstd::dictionary_view v;
+    v.content = content_.as_span().first(info_.size);
+    v.head = head_.as_span();
+    v.previous = previous_.as_span();
+    if (info_.id) {
+      v.codes = codes_;
+      v.id = *info_.id;
+    }
+    return v;
+  }
+
+private:
+  array<std::byte, std::size_t{1} << ContentBits> content_{};
+  array<std::uint32_t, std::size_t{1} << (ContentBits < 18 ? ContentBits - 1U : 17U)> head_{};
+  array<std::uint32_t, std::size_t{1} << ContentBits> previous_{};
+  detail::zstd::dictionary_codes codes_{};
+  detail::zstd::dictionary_info info_{};
+};
+using zstd_dictionary = basic_zstd_dictionary<>;
+
+/** @brief How to compress with a dictionary. */
+struct zstd_options {
+  zstd_level level{zstd_level::balanced};
+  bool checksum{true}; ///< Four bytes, which are much for a small message, and may be there already on the way.
+  bool id{true};       ///< One to four bytes that say which dictionary it is, for decoders that have several.
+};
+
 /** @brief The most bytes that `zstd_compress` writes for @p size bytes of input. */
 [[nodiscard]] constexpr std::size_t zstd_bound(std::size_t size) noexcept { return size + size / 256U + 32U; }
 
@@ -120,6 +221,11 @@ using zstd_workspace = basic_zstd_workspace<>;
 [[nodiscard]] RELOCO_API result<std::size_t> zstd_compress(span<const std::byte> in, span<std::byte> out,
                                                            detail::zstd::pack_space work,
                                                            zstd_level level = zstd_level::balanced) noexcept;
+/** @brief Compresses @p in into a frame that can only be read with the same @p dictionary. */
+[[nodiscard]] RELOCO_API result<std::size_t> zstd_compress(span<const std::byte> in, span<std::byte> out,
+                                                           detail::zstd::pack_space work,
+                                                           detail::zstd::dictionary_view dictionary,
+                                                           const zstd_options &options = {}) noexcept;
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "zstd_compress.ipp"

@@ -34,8 +34,8 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_coap` | `coap.hpp` | What reads as a message is written again from its parts and reads the same |
 | `fuzz_fieldbus` | `modbus.hpp`, `isotp.hpp`, `uds.hpp` | A device answers everything and touches only what it allowed; frames in pieces read as whole ones; an ISO-TP message arrives whatever the flow control; an answer of UDS is one to its request |
 | `fuzz_protobuf` | `protobuf.hpp` | What was read is written in `proto_size` bytes and reads as the same again; only documented errors |
-| `fuzz_zstd` | `zstd.hpp` | At once and in steps, the same bytes or an error both times; nothing outside of the output |
-| `fuzz_zstd_compress` | `zstd_compress.hpp` | What is written is read back, and never more than `zstd_bound`; a smaller output is an error or enough |
+| `fuzz_zstd` | `zstd.hpp` | At once and in steps, with and without a dictionary, the same bytes or an error both times; nothing outside of the output |
+| `fuzz_zstd_compress` | `zstd_compress.hpp` | What is written is read back, with a dictionary too, and never more than `zstd_bound`; a smaller output is an error or enough |
 | `fuzz_x509` | `der.hpp`, `x509.hpp` | What a certificate gives lies in its bytes; names and keys read again on their own; an ECDSA signature has one form in DER |
 | `fuzz_big_uint` | `big_uint.hpp` | A quotient times the divisor, plus the rest, is the number again; text and bytes read again; `montgomery` gives what long division does |
 | `fuzz_cose` | `cbor_item.hpp`, `cose.hpp`, `cwt.hpp` | What they give lies in the input; an item has the size that `cbor.hpp` finds; claims come back after writing; a message is opened, and a changed one is not |
