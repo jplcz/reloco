@@ -686,6 +686,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_uds.cpp
         tests/test_can.cpp
         tests/test_sntp.cpp
+        tests/test_address_map.cpp
         tests/test_executable_memory.cpp
         tests/test_soa_vector.cpp
         tests/test_known_bits.cpp

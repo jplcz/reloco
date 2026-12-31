@@ -138,6 +138,9 @@ public:
     }
   }
 
+  /** @brief Where its memory comes from, and that of its `epoch_ptr`s. */
+  [[nodiscard]] allocator_ref get_allocator() const noexcept RELOCO_LIFETIMEBOUND { return alloc_; }
+
   /** @brief Adds the calling thread. The handle may move to another thread, but serves one at a time. */
   [[nodiscard]] result<epoch_thread> try_register() const & noexcept RELOCO_LIFETIMEBOUND;
 

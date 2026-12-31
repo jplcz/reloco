@@ -38,6 +38,7 @@
 - `known_bits.hpp`: what is certain about a number that is not known yet, by bits and as a range.
 - `soa_vector.hpp`: records whose fields are in columns of their own.
 - `executable_memory.hpp`: memory for code that a program makes itself, never writable and executable at one address.
+- `address_map.hpp`: what an address belongs to, looked up without a lock. `epoch_collector` has `get_allocator`.
 
 ### Changed
 

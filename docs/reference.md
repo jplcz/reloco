@@ -321,6 +321,7 @@ where, not a tutorial.
 | `broadcast.hpp` | `broadcast_channel<T>`, `broadcast_sender<T>`, `broadcast_receiver<T>` | Every receiver gets every value; one that falls more than the capacity behind is told how many it lost (blocking `tokio::sync::broadcast`) |
 | `arc_swap.hpp` | `arc_swap<T>` | A `shared_ptr<T>` that threads replace while others load it without a lock (Rust's `arc-swap`) |
 | `epoch_reclaim.hpp` | `epoch_collector`, `epoch_thread`, `epoch_pin`, `epoch_ptr<T>` | Values read by reference without a lock and freed once no reader can see them (Rust's `crossbeam-epoch`); handles are explicit, not thread-local |
+| `address_map.hpp` | `address_map<T>`, `address_range<T>` | What an address belongs to, looked up without a lock while others add and remove ranges |
 | `radix_map.hpp` | `radix_map<T>` | Sparse map from integers to values, read without a lock while others write (Linux's XArray) |
 | `park.hpp` | `thread_handle`, `this_thread::current/park/park_timeout/sleep_for` | Rust-like `thread::park`/`park_timeout`/`sleep`/`Thread`, built on `tls_provider.hpp` + `futex.hpp` + `instant.hpp` + `shared_ptr` |
 | `once_lock.hpp` | `once_lock<T>` | Write-once, read-many-times cell matching Rust's `std::sync::OnceLock<T>`, usable as a plain field/local (unlike `fallible_singleton.hpp`'s static, one-per-`T` global) |
@@ -4708,6 +4709,28 @@ RELOCO_UNSAFE("the code at 0 is a function of this type, and `ready` outlives th
 `live_code` has the same pages at two addresses, to add code while other parts run: on Linux, FreeBSD 13 and Windows,
 elsewhere `try_create` gives `unsupported_operation`. Both make the caches agree where the processor does not. A kernel,
 or another system, brings a `System` of its own.
+
+## `address_map<T>`
+
+`include/reloco/address_map.hpp`
+
+From a program counter to its function, for a profiler, an unwinder or a debugger, while a JIT compiler adds and
+removes functions.
+
+```cpp
+reloco::epoch_collector collector;                         // see epoch_reclaim.hpp
+reloco::address_map<function_info> functions(collector);
+// each thread:
+auto thread = collector.try_register();
+{
+  const auto pin = thread->pin();
+  auto ok = functions.try_insert(pin, begin, size, info);
+  if (const auto f = functions.find(pin, pc)) use(f->first, f->value);     // good until pin ends
+}
+```
+
+What was found stays as long as the pin, even if the range is removed meanwhile. Adding and removing take time for all
+ranges, so add many with one `try_insert_all`. For single numbers instead of ranges see `radix_map.hpp`.
 
 ## `slot_map<T>` / `slot_key`
 
