@@ -28,6 +28,7 @@
 - `list_pool.hpp`: very many short lists in one piece of memory, each named by 32 bits.
 - `interner.hpp`: stores each distinct value once, so that comparing numbers compares structures.
 - `scoped_map.hpp`: a map with scopes, for the names of a program.
+- `undo_log.hpp`: going back to an earlier state of a vector, or of any structure.
 
 ### Changed
 

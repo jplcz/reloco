@@ -45,6 +45,7 @@ where, not a tutorial.
 | `interner.hpp` | `interner<T, Id>` | Stores each distinct value once and numbers them; equal values have the same number |
 | `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
 | `scoped_map.hpp` | `scoped_map<Key, T>` | A map whose newer entries hide older ones until their scope ends |
+| `undo_log.hpp` | `undo_log<Change>`, `undo_vector<T>` | Trying something and going back: snapshots of any structure, and a vector that has them |
 | `typed_index.hpp` | `typed_index<Tag>`, `index_vector<Id, T>`, `index_map<Id, T>` | Numbers of things that cannot be mixed up, the vector they index, and further tables about the same things |
 | `list_pool.hpp` | `list_pool<T>`, `pooled_list<T>` | Very many short lists of numbers in one piece of memory; a list is 32 bits |
 | `flash_store.hpp` | `flash_store<Flash>`, `flash_geometry` | Named settings in flash memory that survive a loss of power at any moment, with wear levelling |
@@ -4490,6 +4491,31 @@ names.find(x);                                       // the global one again
 
 `try_insert` fails with `already_exists` only for a key of the same scope, and `find_here` looks only there. Leaving a
 scope takes time for what was added in it, not for all there is.
+
+## `undo_log<Change>` and `undo_vector<T>`
+
+`include/reloco/undo_log.hpp`
+
+Inferring types, searching, or a transaction in memory: change something, see whether it fits, and go back if not,
+without copying everything first.
+
+```cpp
+reloco::undo_vector<type_id> types(alloc);
+const auto before = types.snapshot();
+auto ok = types.try_set(3, guess);
+if (fits()) types.commit(before);
+else types.roll_back(before);                    // all as it was, also what was added
+
+// Any other structure: say what undoes a change, before making it.
+struct change { std::uint32_t node, old_parent; };
+reloco::undo_log<change> log(alloc);
+RELOCO_RETURN_IF_ERROR(log.try_record({node, parent[node]}));
+parent[node] = other;
+log.roll_back(start, [&](const change &c) noexcept { parent[c.node] = c.old_parent; });
+```
+
+Snapshots are inside of each other. `commit` keeps the changes, which an outer snapshot can still undo; nothing is
+recorded while there is none.
 
 ## `slot_map<T>` / `slot_key`
 
