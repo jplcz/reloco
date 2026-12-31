@@ -58,6 +58,7 @@
 - `consistent_hash.hpp`: rendezvous hashing with weights, and jump hashing. `sketch.hpp`: `min_hash`, for how much two sets have in common.
 - `text_buffer.hpp`: a text that is edited anywhere in a few steps, with its lines (a piece table in a tree).
 - `geometry.hpp`, `box_index.hpp` and `kd_tree.hpp`: exact geometry in the plane with integers, and what is near or inside among many (R-tree, k-d tree).
+- `number_theory.hpp`, `line_fit.hpp` and `curve.hpp`: `mul_div`, primes, inverses and nearest fractions; least squares; and smooth curves through points, with integers.
 
 ### Changed
 

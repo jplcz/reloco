@@ -390,6 +390,9 @@
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/address_map.hpp>
+#include <reloco/number_theory.hpp>
+#include <reloco/curve.hpp>
+#include <reloco/line_fit.hpp>
 #include <reloco/geometry.hpp>
 #include <reloco/box_index.hpp>
 #include <reloco/kd_tree.hpp>

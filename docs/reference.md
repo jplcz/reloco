@@ -204,6 +204,9 @@ where, not a tutorial.
 | `compact_graph.hpp` | `compact_graph`, `post_order`, `reverse_post_order` | A graph in two arrays, the same the other way round, and the order of a search in depth |
 | `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch`, `min_hash` | About how many different values went by, and how often each, in little fixed memory |
+| `number_theory.hpp` | `mul_div`, `gcd`, `lcm`, `mod_mul`, `mod_pow`, `mod_inverse`, `is_prime`, `nearest_fraction`, `solve_congruences` | Calculations with 64 bits that never overflow on the way |
+| `line_fit.hpp` | `line_fit` | The straight line nearest to many points, exactly, with integers |
+| `curve.hpp` | `curve` | A function from some points: straight or smooth between them |
 | `geometry.hpp` | `side_of`, `do_cross`, `is_inside`, `convex_hull`, `point2i`, `box2i` | Points, lines and polygons in the plane, exactly, with integers |
 | `box_index.hpp` | `box_index`, `box_node`, `near_item` | Which of many rectangles overlap one, or are nearest to a point |
 | `kd_tree.hpp` | `kd_tree`, `kd_point` | Which of many points are nearest to one |
@@ -5778,6 +5781,49 @@ const reloco::kd_tree<3> colors(palette.as_span());               // points: {{r
 colors.nearest({{200, 30, 30}})->item;                            // the number of the most similar one
 auto few_near = colors.nearest({{200, 30, 30}}, few.as_span());       // as many as there is room for
 colors.for_each_within({{200, 30, 30}}, 100, visit);              // squares of distances
+```
+
+## `number_theory.hpp`
+
+`include/reloco/number_theory.hpp`
+
+Calculations with whole numbers of 64 bits that never overflow on the way. Not for secrets.
+
+```cpp
+reloco::mul_div(ticks, 1'000'000'000, frequency);          // nanoseconds: result, rounded to the nearest
+reloco::nearest_fraction(48'000, 44'100, 100);             // 86 / 79 instead of 160 / 147: dividers, resampling
+reloco::gcd(12, 18);                                       // also lcm
+reloco::mod_inverse(3, 7);                                 // 5; also mod_mul, mod_pow
+reloco::is_prime(18'446'744'073'709'551'557U);             // for certain
+reloco::solve_congruences({2, 3}, {3, 5});                 // {8, 15}: 8 leaves 2 of 3 and 3 of 5
+```
+
+## `line_fit.hpp`
+
+`include/reloco/line_fit.hpp`
+
+The straight line that is nearest to many measured points (least squares). Exact until the result is rounded, with
+integers only.
+
+```cpp
+reloco::line_fit clock;
+for (auto s : samples) clock.add(s.local, s.remote);
+clock.at(now);                                     // result: what the line says there
+clock.slope(16);                                   // result: by how much it rises, in 1/65536
+clock.remove(oldest.local, oldest.remote);         // for the last so many
+```
+
+## `curve.hpp`
+
+`include/reloco/curve.hpp`
+
+A function that is known at some points, and what it is between them. Integers only.
+
+```cpp
+static constexpr reloco::array<reloco::point2i, 4> table{{{1000, 9000}, {3000, 5500}, {10000, 2500}, {33000, 0}}};
+RELOCO_ASSIGN_OR_RETURN(const auto temperature, reloco::curve::try_create(table.as_span()));
+temperature.linear(4700);
+temperature.smooth(4700);          // a cubic spline that never goes above or below both neighbours (Steffen)
 ```
 
 ## `snmp.hpp`
