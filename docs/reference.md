@@ -150,6 +150,7 @@ where, not a tutorial.
 | `heatshrink.hpp` | `heatshrink_decoder`, `heatshrink_compress`, `heatshrink_format` | Compression for the smallest devices: unpacking needs a window from 16 bytes on, in the format of the heatshrink library |
 | `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier`, `ecdsa_p384_signer`, `ecdsa_p384_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
 | `quic_packet.hpp` | `quic::packet_head`, `quic::packet_keys`, `quic::initial_secrets`, `quic::connection_id` | The packets of QUIC version 1 and their protection, by your crypto library |
+| `http3.hpp`, `qpack.hpp` | `http3::session`, `http3::storage`, `qpack::encode`, `qpack::decode` | HTTP/3 for servers and clients on a QUIC connection, without I/O or allocation |
 | `quic.hpp`, `io/quic_openssl.hpp` | `quic::connection`, `quic::storage`, `quic::handshake_link`, `io::openssl_quic` | Connections of QUIC version 1 with streams, for clients and servers; without I/O or allocation |
 | `tpm2.hpp` | `tpm2::client`, `tpm2::policy`, `tpm2::session`, `tpm2::key_template` | A TPM 2.0: sealed secrets, keys, quotes, measurements, non-volatile memory; without I/O or allocation |
 | `rsa.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
@@ -5481,6 +5482,41 @@ your own has `begin` and `advance`, and works on a `quic::handshake_link`. Packe
 A server makes a connection for a first datagram whose `packet_head` is `initial`, and gives it the later ones whose `to`
 is the connection's `id()`. Lost packets come again, the speed follows what the network carries (RFC 9002), and keys
 change by themselves. Not there: 0-RTT, asking a client for a retry, and moving to another address on purpose.
+
+## `http3.hpp` / `qpack.hpp`
+
+`include/reloco/http3.hpp`, `include/reloco/qpack.hpp`
+
+HTTP/3 (RFC 9114) for servers and clients, on a connection of `quic.hpp`: what is lost of one request does not hold up
+the others. Without I/O or allocation, and used as `http2.hpp` is.
+
+```cpp
+quic::storage<16> streams;                                      // 12 requests at once: HTTP/3 needs 4 for itself
+quic::connection c(quic::side::server, tls, streams.rooms(), http3::for_server(12), seed);    // with ALPN "h3"
+http3::storage<16> memory;
+http3::session server(c, memory.rooms());
+...                                                             // server.quic(): poll, handle, wake_at
+while (auto e = server.next(now())) {
+  if (e->kind == http3::event_kind::none) break;
+  if (e->kind == http3::event_kind::request) {                  // e->method, target, authority, scheme, headers
+    ok = server.respond(e->stream, 200, headers, false);
+    n = server.write(e->stream, text, true);                    // the rest at the event `writable`
+  }
+}
+```
+
+The events are those of HTTP/2, and two more: `may_request`, when a `request` that was `busy` may go on, and `closed`,
+the end of the connection. `e->data` lies in the memory of the connection until the next call of `next`.
+
+- The headers of a message may have half the window of a stream (`quic::storage`), and have to fit into `rooms::text`.
+- `pause(stream)` leaves what comes where it is until `resume`; `go_away` lets what has begun go on.
+- `qpack.hpp` writes and reads the headers with the table of the standard only: none waits for another, and nothing can
+  be guessed from their size.
+- Whoever breaks the rules is told why, on that stream or for the connection; whoever takes back requests all the time
+  is thrown out with `security_violation`.
+- A browser asks by HTTP/3 only once it was told so: by the header `alt-svc: h3=":443"` of an answer by HTTP/2 or 1.1.
+
+Not there: server push and priorities.
 
 ## `snmp.hpp`
 

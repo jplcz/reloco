@@ -1,0 +1,554 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// http3.hpp: a client and a server over a simulated network, and each of them against somebody who does not keep to the
+// rules. It needs the crypto library that RELOCO_CRYPTO_* names; without one there is nothing to test.
+
+#include <gtest/gtest.h>
+
+#include "quic_network.hpp"
+
+#include <reloco/http3.hpp>
+#include <reloco/unique_ptr.hpp>
+
+#include <algorithm>
+#include <map>
+#include <string>
+
+namespace quic_tests {
+namespace {
+
+namespace http = reloco::http;
+namespace http3 = reloco::http3;
+using http3::event_kind;
+using http3::reason;
+using reloco::error;
+
+constexpr std::size_t slots = 9;
+constexpr std::size_t window = 4096;
+
+/** @brief Two connections and what is between them. */
+template <typename Block> struct link {
+  using connection = quic::connection<toy_tls, Block>;
+  using memory = quic::storage<slots, window, 64>;
+
+  reloco::unique_ptr<memory> client_memory = reloco::unique_ptr<memory>::try_create().value();
+  reloco::unique_ptr<memory> server_memory = reloco::unique_ptr<memory>::try_create().value();
+  reloco::unique_ptr<wire> to_server = reloco::unique_ptr<wire>::try_create().value();
+  reloco::unique_ptr<wire> to_client = reloco::unique_ptr<wire>::try_create().value();
+  wire::conditions how{};
+  reloco::xoshiro256ss random{1};
+  std::uint64_t now{0};
+  reloco::array<std::byte, 1200> room{};
+
+  [[nodiscard]] instant time() const { return at_millis(now); }
+  void pump(connection &client, connection &server) {
+    while (const std::size_t n = client.poll(room.as_span(), time())) {
+      to_server->send(room.as_span().first(n), now, how, random);
+    }
+    while (const std::size_t n = server.poll(room.as_span(), time())) {
+      to_client->send(room.as_span().first(n), now, how, random);
+    }
+  }
+  /** @brief To the next moment when something happens, but no further than 20 ms. */
+  void step(connection &client, connection &server) {
+    pump(client, server);
+    now = std::min({now + 20, std::max(now + 1, to_server->next()), std::max(now + 1, to_client->next())});
+    while (const std::size_t n = to_server->receive(now, room.as_span())) {
+      EXPECT_TRUE(server.handle(room.as_span().first(n), time()));
+    }
+    while (const std::size_t n = to_client->receive(now, room.as_span())) {
+      EXPECT_TRUE(client.handle(room.as_span().first(n), time()));
+    }
+    pump(client, server);
+  }
+};
+
+template <typename Block> struct world {
+  using connection = typename link<Block>::connection;
+  using session = http3::session<connection>;
+
+  link<Block> net;
+  http3::storage<slots, 2048> client_rooms;
+  http3::storage<slots, 2048> server_rooms;
+  connection client_quic{quic::side::client, toy_tls(200), net.client_memory->rooms(), http3::for_client(), seed_of(1)};
+  connection server_quic{quic::side::server, toy_tls(200), net.server_memory->rooms(), http3::for_server(5),
+                         seed_of(100)};
+  session client{client_quic, client_rooms.rooms()};
+  session server{server_quic, server_rooms.rooms()};
+
+  world() { EXPECT_TRUE(client.quic().start(at_millis(0))); }
+  void step() { net.step(client.quic(), server.quic()); }
+};
+
+/** @brief What a program keeps of an event. */
+struct seen {
+  event_kind kind{event_kind::none};
+  http3::stream_id stream{0};
+  bool end{false};
+  unsigned status{0};
+  reason why{reason::none};
+  std::uint64_t code{0};
+  std::string text{}; // the target, then the headers; or the data
+};
+void add(std::string &to, string_view text) {
+  for (const char c : text) {
+    to.push_back(c);
+  }
+}
+[[maybe_unused]] seen keep(const http3::event &e) {
+  seen s;
+  s.kind = e.kind;
+  s.stream = e.stream;
+  s.end = e.end;
+  s.status = e.status;
+  s.why = e.why;
+  s.code = e.code;
+  add(s.text, e.method);
+  add(s.text, e.target);
+  for (const http::header &h : e.headers.all()) {
+    add(s.text, "|");
+    add(s.text, h.name);
+    add(s.text, "=");
+    add(s.text, h.value);
+  }
+  for (const std::byte b : e.data) {
+    s.text.push_back(static_cast<char>(std::to_integer<unsigned char>(b)));
+  }
+  return s;
+}
+template <typename World> seen wait(World &w, bool at_client, int most = 200) {
+  for (int i = 0; i < most; ++i) {
+    const auto e = at_client ? w.client.next(w.net.time()) : w.server.next(w.net.time());
+    EXPECT_TRUE(e);
+    if (!e) {
+      return {};
+    }
+    if (e->kind != event_kind::none) {
+      return keep(*e);
+    }
+    w.step();
+  }
+  return {};
+}
+
+QUIC_TEST(Http3, RequestAndResponse) {
+  world<Block> w;
+  EXPECT_EQ(w.client.request({}, true).error(), error::busy); // the connection is not there yet
+  seen e = wait(w, true);
+  ASSERT_EQ(e.kind, event_kind::may_request);
+  const reloco::array<http::header, 2> headers{{{"user-agent", "test"}, {"x-a", "b"}}};
+  http3::request_head head;
+  head.method = "POST";
+  head.target = "/a?b";
+  head.authority = "example.org";
+  head.headers = headers.as_span();
+  const auto id = w.client.request(head, false);
+  ASSERT_TRUE(id);
+  EXPECT_EQ(w.client.write(*id, string_view("hello").as_bytes(), true).value_or(0), 5U);
+  e = wait(w, false);
+  ASSERT_EQ(e.kind, event_kind::request);
+  EXPECT_EQ(e.text, "POST/a?b|user-agent=test|x-a=b");
+  EXPECT_FALSE(e.end);
+  e = wait(w, false);
+  ASSERT_EQ(e.kind, event_kind::data);
+  EXPECT_EQ(e.text, "hello");
+  EXPECT_TRUE(e.end);
+  EXPECT_EQ(w.server.write(e.stream, {}, true).error(), error::invalid_state); // no response yet
+  ASSERT_TRUE(w.server.respond(e.stream, 103, {}, false));
+  ASSERT_TRUE(w.server.respond(e.stream, 200, headers.as_span(), false));
+  EXPECT_EQ(w.server.respond(e.stream, 200, {}, false).error(), error::invalid_state);
+  ASSERT_TRUE(w.server.write(e.stream, string_view("answer").as_bytes(), false));
+  const reloco::array<http::header, 1> trailers{{{"x-sum", "1"}}};
+  ASSERT_TRUE(w.server.finish(e.stream, trailers.as_span()));
+  EXPECT_EQ(w.server.open(), 0U);
+  e = wait(w, true);
+  EXPECT_TRUE(e.kind == event_kind::response && e.status == 103 && !e.end);
+  e = wait(w, true);
+  EXPECT_TRUE(e.kind == event_kind::response && e.status == 200 && !e.end);
+  EXPECT_EQ(e.text, "|user-agent=test|x-a=b");
+  e = wait(w, true);
+  EXPECT_TRUE(e.kind == event_kind::data && e.text == "answer");
+  e = wait(w, true);
+  EXPECT_TRUE(e.kind == event_kind::trailers && e.end && e.text == "|x-sum=1");
+  EXPECT_EQ(wait(w, true, 10).kind, event_kind::none);
+  EXPECT_EQ(w.client.open(), 0U);
+  w.client.quic().close(static_cast<std::uint64_t>(reason::none), w.net.time());
+  e = wait(w, false);
+  EXPECT_EQ(e.kind, event_kind::closed);
+  EXPECT_EQ(e.code, 0x100U);
+}
+
+QUIC_TEST(Http3, ManyLargeOnesOnABadNetwork) {
+  world<Block> w;
+  w.net.how.lost = 10;
+  w.net.how.doubled = 10;
+  w.net.how.slowest = 15;
+  constexpr int requests = 40;
+  constexpr std::size_t size = 9000;
+  std::string body;
+  for (std::size_t i = 0; i < size; ++i) {
+    body.push_back(static_cast<char>('a' + (i * 7 + i / 100) % 26));
+  }
+  struct one {
+    std::size_t sent{0};
+    std::string got{};
+    bool done{false};
+  };
+  std::map<http3::stream_id, one> asked;
+  std::map<http3::stream_id, one> served;
+  int begun = 0;
+  int done = 0;
+  const auto more = [&body](auto &session, http3::stream_id id, one &o) {
+    while (o.sent < size) {
+      const auto n = session.write(id, string_view(body).substr(o.sent, size - o.sent).as_bytes(), true);
+      ASSERT_TRUE(n);
+      o.sent += *n;
+      if (*n == 0) {
+        break;
+      }
+    }
+  };
+  for (int turn = 0; done < requests; ++turn) {
+    ASSERT_LT(turn, 20000);
+    while (begun < requests) {
+      const auto id = w.client.request({}, false);
+      if (!id) {
+        ASSERT_EQ(id.error(), error::busy);
+        break;
+      }
+      ++begun;
+      more(w.client, *id, asked[*id]);
+    }
+    for (;;) {
+      const auto e = w.server.next(w.net.time());
+      ASSERT_TRUE(e);
+      if (e->kind == event_kind::none) {
+        break;
+      }
+      const seen s = keep(*e);
+      one &o = served[s.stream];
+      if (s.kind == event_kind::request) {
+        ASSERT_TRUE(w.server.respond(s.stream, 200, {}, false));
+        more(w.server, s.stream, o);
+      } else if (s.kind == event_kind::writable) {
+        more(w.server, s.stream, o);
+      } else {
+        ASSERT_EQ(s.kind, event_kind::data);
+        o.got += s.text;
+        if (s.end) {
+          EXPECT_TRUE(o.got == body);
+        }
+      }
+    }
+    for (;;) {
+      const auto e = w.client.next(w.net.time());
+      ASSERT_TRUE(e);
+      if (e->kind == event_kind::none) {
+        break;
+      }
+      const seen s = keep(*e);
+      if (s.kind == event_kind::writable) {
+        more(w.client, s.stream, asked[s.stream]);
+      } else if (s.kind == event_kind::data) {
+        one &o = asked[s.stream];
+        o.got += s.text;
+        if (s.end) {
+          EXPECT_TRUE(o.got == body);
+          ++done;
+        }
+      } else {
+        ASSERT_TRUE(s.kind == event_kind::response || s.kind == event_kind::may_request)
+            << static_cast<int>(s.kind) << ' ' << s.stream << " why " << std::hex << static_cast<std::uint64_t>(s.why)
+            << " code " << s.code;
+      }
+    }
+    w.step();
+  }
+  EXPECT_EQ(w.client.open(), 0U);
+}
+
+QUIC_TEST(Http3, GivingUp) {
+  world<Block> w;
+  (void)wait(w, true, 10);
+  const auto a = w.client.request({}, false);
+  const auto b = w.client.request({}, false);
+  ASSERT_TRUE(a && b);
+  EXPECT_EQ(wait(w, false).kind, event_kind::request);
+  EXPECT_EQ(wait(w, false).kind, event_kind::request);
+  w.client.reset(*a);
+  seen e = wait(w, false);
+  EXPECT_TRUE(e.kind == event_kind::reset && e.stream == *a && e.why == reason::cancelled);
+  EXPECT_EQ(w.server.respond(*a, 200, {}, true).error(), error::not_found);
+  w.server.reset(*b, reason::rejected);
+  e = wait(w, true);
+  EXPECT_TRUE(e.kind == event_kind::reset && e.stream == *b && e.why == reason::rejected);
+  EXPECT_EQ(w.client.open(), 0U);
+  EXPECT_EQ(w.server.open(), 0U);
+}
+
+QUIC_TEST(Http3, GoingAway) {
+  world<Block> w;
+  (void)wait(w, true, 10);
+  const auto a = w.client.request({}, true);
+  ASSERT_TRUE(a);
+  EXPECT_EQ(wait(w, false).kind, event_kind::request);
+  w.server.go_away();
+  const auto late = w.client.request({}, true); // crosses with it
+  ASSERT_TRUE(late);
+  seen e = wait(w, false, 10);
+  EXPECT_EQ(e.kind, event_kind::none); // that one is not for the program
+  e = wait(w, true);
+  EXPECT_TRUE(e.kind == event_kind::reset && e.stream == *late && e.why == reason::rejected);
+  EXPECT_EQ(wait(w, true).kind, event_kind::going_away);
+  EXPECT_EQ(w.client.request({}, true).error(), error::invalid_state);
+  ASSERT_TRUE(w.server.respond(*a, 204, {}, true));
+  e = wait(w, true);
+  EXPECT_TRUE(e.kind == event_kind::response && e.status == 204 && e.end);
+}
+
+QUIC_TEST(Http3, PausedStreamsStopTheOtherSide) {
+  world<Block> w;
+  (void)wait(w, true, 10);
+  const auto a = w.client.request({}, false);
+  ASSERT_TRUE(a);
+  EXPECT_EQ(wait(w, false).kind, event_kind::request);
+  w.server.pause(*a);
+  const reloco::array<std::byte, 4096> some{};
+  std::size_t taken = 0;
+  for (int i = 0; i < 60; ++i) {
+    const auto n = w.client.write(*a, some.as_span(), false);
+    ASSERT_TRUE(n);
+    taken += *n;
+    ASSERT_TRUE(w.client.next(w.net.time()));
+    const auto e = w.server.next(w.net.time());
+    ASSERT_TRUE(e);
+    EXPECT_EQ(e->kind, event_kind::none);
+    w.step();
+  }
+  EXPECT_LE(taken, 2 * window);
+  EXPECT_GT(taken, window);
+  w.server.resume(*a);
+  EXPECT_EQ(wait(w, false).kind, event_kind::data);
+}
+
+QUIC_TEST(Http3, WhatMayBeSent) {
+  world<Block> w;
+  (void)wait(w, true, 10);
+  const reloco::array<http::header, 1> large_name{{{"X-A", "b"}}};
+  const reloco::array<http::header, 1> of_connection{{{"connection", "close"}}};
+  http3::request_head head;
+  head.headers = large_name.as_span();
+  EXPECT_EQ(w.client.request(head, true).error(), error::invalid_argument);
+  head.headers = of_connection.as_span();
+  EXPECT_EQ(w.client.request(head, true).error(), error::invalid_argument);
+  head.headers = {};
+  head.target = "";
+  EXPECT_EQ(w.client.request(head, true).error(), error::invalid_argument);
+  head.target = "/";
+  std::string much;
+  for (int i = 0; i < 2100; ++i) {
+    much.push_back('~');
+  }
+  const reloco::array<http::header, 1> large{{{"x", string_view(much)}}};
+  head.headers = large.as_span();
+  EXPECT_EQ(w.client.request(head, true).error(), error::message_too_large);
+  EXPECT_EQ(w.client.open(), 0U);
+}
+
+/** @brief A session, and somebody who writes what they like. */
+template <typename Block> struct against {
+  using connection = typename link<Block>::connection;
+  link<Block> net;
+  http3::storage<slots, 2048> rooms;
+  connection raw;
+  connection own;
+  http3::session<connection> session;
+  bool server;
+
+  explicit against(bool is_server)
+      : raw(is_server ? quic::side::client : quic::side::server, toy_tls(0), net.client_memory->rooms(),
+            is_server ? http3::for_client() : http3::for_server(5), seed_of(1)),
+        own(is_server ? quic::side::server : quic::side::client, toy_tls(0), net.server_memory->rooms(),
+            http3::for_server(5), seed_of(100)), // a client would allow no streams: see what it says to them
+        session(own, rooms.rooms()), server(is_server) {
+    EXPECT_TRUE((server ? raw : session.quic()).start(at_millis(0)));
+    for (int i = 0; i < 10; ++i) {
+      EXPECT_TRUE(session.next(net.time()));
+      step();
+    }
+    while (raw.next().kind != quic::event_kind::none) {
+    }
+  }
+  void step() {
+    if (server) {
+      net.step(raw, session.quic());
+    } else {
+      net.step(session.quic(), raw);
+    }
+  }
+  template <std::size_t N> quic::stream_id send(quic::direction d, const reloco::array<int, N> &v, bool end) {
+    const auto id = raw.open(d);
+    EXPECT_TRUE(id);
+    const quic::stream_id where = id.value_or(0);
+    send_on(where, v, end);
+    return where;
+  }
+  template <std::size_t N> void send_on(quic::stream_id id, const reloco::array<int, N> &v, bool end) {
+    reloco::array<std::byte, N> b{};
+    for (std::size_t i = 0; i < N; ++i) {
+      b[i] = static_cast<std::byte>(v[i]);
+    }
+    EXPECT_TRUE(raw.write(id, b.as_span(), end));
+  }
+  /** @brief The next event, if there is one within a short time. */
+  seen event() {
+    for (int i = 0; i < 12; ++i) {
+      const auto e = session.next(net.time());
+      if (!e) {
+        return {};
+      }
+      if (e->kind != event_kind::none) {
+        return keep(*e);
+      }
+      step();
+    }
+    return {};
+  }
+  /** @brief With what the session ends the connection; 0 if it does not. */
+  std::uint64_t code() {
+    for (int i = 0; i < 12; ++i) {
+      (void)session.next(net.time());
+      step();
+      for (auto e = raw.next(); e.kind != quic::event_kind::none; e = raw.next()) {
+        if (e.kind == quic::event_kind::closed) {
+          return e.by_application ? e.code : 1;
+        }
+      }
+    }
+    return 0;
+  }
+  /** @brief With what it ends the stream. */
+  std::uint64_t reset_code() {
+    for (int i = 0; i < 12; ++i) {
+      EXPECT_TRUE(session.next(net.time()));
+      step();
+      for (auto e = raw.next(); e.kind != quic::event_kind::none; e = raw.next()) {
+        EXPECT_NE(e.kind, quic::event_kind::closed) << std::hex << e.code;
+        if (e.kind == quic::event_kind::reset) {
+          return e.code;
+        }
+      }
+    }
+    return 0;
+  }
+};
+constexpr auto both = quic::direction::both;
+constexpr auto one_way = quic::direction::send_only;
+template <typename... T> constexpr reloco::array<int, sizeof...(T)> these(T... v) { return {v...}; }
+
+template <typename Block, std::size_t N>
+std::uint64_t code_for(bool server, quic::direction d, const reloco::array<int, N> &v, bool end = false) {
+  against<Block> w(server);
+  (void)w.send(d, v, end);
+  return w.code();
+}
+template <typename Block, std::size_t N> std::uint64_t reset_for(const reloco::array<int, N> &v) {
+  against<Block> w(true);
+  (void)w.send(both, v, true);
+  return w.reset_code();
+}
+
+QUIC_TEST(Http3, BadControlStreams) {
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0)), 0U);           // no settings to speak of
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 7, 1, 0)), 0x10AU);    // something before them
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 4, 0)), 0x105U); // twice
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 2, 2, 0)), 0x109U); // a setting of HTTP/2
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 4, 6, 9, 6, 9)), 0x109U);
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 1, 6)), 0x106U);       // half a setting
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 0, 1, 1)), 0x105U); // data
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0), true), 0x104U);    // it may not end
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 7, 2, 0, 0)), 0x106U);
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 13, 1, 5, 13, 1, 4)), 0x108U); // allows fewer pushes
+  EXPECT_EQ(code_for<Block>(false, one_way, these(0, 4, 0, 13, 1, 5)), 0x105U);          // a server says nothing of it
+  EXPECT_EQ(code_for<Block>(false, one_way, these(0, 4, 0, 7, 1, 4, 7, 1, 8)), 0x108U);  // goes away later than it said
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 0x21, 3, 1, 2, 3, 0x21, 0)), 0U); // unknown ones
+  EXPECT_EQ(code_for<Block>(true, one_way, these(1, 0)), 0x103U);                           // a push of a client
+  EXPECT_EQ(code_for<Block>(false, one_way, these(1, 0)), 0x108U);
+  EXPECT_EQ(code_for<Block>(true, one_way, these(2, 0x20)), 0U);
+  EXPECT_EQ(code_for<Block>(true, one_way, these(2, 0x3F, 0x10)), 0x201U); // a table
+  EXPECT_EQ(code_for<Block>(true, one_way, these(3, 0x41, 0x7F, 0x80, 0x01)), 0U);
+  EXPECT_EQ(code_for<Block>(true, one_way, these(3, 0x81)), 0x202U); // saw headers that were never sent
+  EXPECT_EQ(code_for<Block>(false, both, these(0)), 0x103U);         // a server that asks
+  against<Block> w(true);
+  (void)w.send(one_way, these(0, 4, 0), false);
+  (void)w.send(one_way, these(0, 4, 0), false);
+  EXPECT_EQ(w.code(), 0x103U); // two
+}
+
+QUIC_TEST(Http3, BadRequests) {
+  // :method GET, :scheme https, :path /
+  EXPECT_EQ(code_for<Block>(true, both, these(0, 1, 1)), 0x105U);                            // data first
+  EXPECT_EQ(code_for<Block>(true, both, these(4, 0)), 0x105U);                               // settings
+  EXPECT_EQ(code_for<Block>(true, both, these(1, 5, 0, 0, 0xD1, 0xD7, 0xC1, 5, 0)), 0x105U); // a push
+  EXPECT_EQ(code_for<Block>(true, both, these(1, 5, 0, 0, 0xD1), true), 0x106U);             // cut off
+  EXPECT_EQ(code_for<Block>(true, both, these(1, 5, 0, 0, 0xD1, 0xD7, 0xC1, 0, 2, 1), true), 0x106U);
+  EXPECT_EQ(code_for<Block>(true, both, these(1, 3, 2, 0, 0x80)), 0x200U);        // needs a table
+  EXPECT_EQ(reset_for<Block>(these(0x21, 0)), 0x10DU);                            // no headers at all
+  EXPECT_EQ(reset_for<Block>(these(1, 4, 0, 0, 0xD1, 0xD7)), 0x10EU);             // no path
+  EXPECT_EQ(reset_for<Block>(these(1, 6, 0, 0, 0xD1, 0xD1, 0xD7, 0xC1)), 0x10EU); // two methods
+  EXPECT_EQ(reset_for<Block>(these(1, 6, 0, 0, 0xD1, 0xD7, 0xC1, 0xD9)), 0x10EU); // a status
+  EXPECT_EQ(reset_for<Block>(these(1, 8, 0, 0, 0xD1, 0xD7, 0xC1, 0x54, 1, '3', 0, 2, 1, 2)), 0x10EU); // not 3 bytes
+  EXPECT_EQ(reset_for<Block>(these(1, 8, 0, 0, 0xD1, 0xD7, 0xC1, 0x54, 1, '1', 0, 2, 1, 2)), 0x10EU);
+  EXPECT_EQ(reset_for<Block>(these(1, 0x4F, 0xFF, 0)), 0x107U); // larger than any
+}
+
+QUIC_TEST(Http3, UnusualButRight) {
+  against<Block> w(true);
+  // An unknown frame before, between and after; the end comes on its own.
+  const auto id = w.send(both, these(0x21, 1, 9, 1, 5, 0, 0, 0xD1, 0xD7, 0xC1, 0x40, 0x21, 0, 0, 1, 'x', 0, 0), false);
+  seen e = w.event();
+  EXPECT_TRUE(e.kind == event_kind::request && !e.end);
+  EXPECT_EQ(e.text, "GET/");
+  e = w.event();
+  EXPECT_TRUE(e.kind == event_kind::data && e.text == "x" && !e.end);
+  EXPECT_EQ(w.event().kind, event_kind::none);
+  w.send_on(id, these(0x21, 0), true);
+  e = w.event();
+  EXPECT_TRUE(e.kind == event_kind::data && e.text.empty() && e.end);
+  ASSERT_TRUE(w.session.respond(id, 200, {}, true));
+  EXPECT_EQ(w.session.open(), 0U);
+  // Byte by byte.
+  const auto slow = w.send(both, these(1), false);
+  for (const int b : {5, 0, 0, 0xD1, 0xD7}) {
+    EXPECT_EQ(w.event().kind, event_kind::none);
+    w.send_on(slow, these(b), false);
+  }
+  w.send_on(slow, these(0xC1), true);
+  e = w.event();
+  EXPECT_TRUE(e.kind == event_kind::request && e.end && e.stream == slow);
+}
+
+QUIC_TEST(Http3, TakingBackAllTheTime) {
+  against<Block> w(true);
+  for (int i = 0; i < 1000; ++i) {
+    const auto id = w.raw.open(both);
+    if (id) {
+      w.raw.reset(*id, 0x10C);
+    }
+    w.step();
+    while (w.raw.next().kind != quic::event_kind::none) {
+    }
+    const auto e = w.session.next(w.net.time());
+    if (!e) {
+      EXPECT_EQ(e.error(), error::security_violation);
+      EXPECT_GT(i, 100);
+      return;
+    }
+  }
+  FAIL();
+}
+
+} // namespace
+} // namespace quic_tests

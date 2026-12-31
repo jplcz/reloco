@@ -47,6 +47,7 @@
 #include "byte_cursor.hpp"
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
+#include "detail/http_message.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "hpack.hpp"

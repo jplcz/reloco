@@ -36,91 +36,16 @@ inline void write_head(span<std::byte> to, std::size_t size, std::uint8_t type, 
   RELOCO_ASSERT(ok, "http2: a frame begins with 9 bytes");
 }
 
-/** @brief A regular header, as HTTP/2 wants it: a name in small letters, and nothing about the connection. */
-[[nodiscard]] inline bool is_allowed(const http::header &h) noexcept {
-  for (const char c : h.name) {
-    if (c >= 'A' && c <= 'Z') {
-      return false;
-    }
-  }
-  return http::detail::is_token(h.name) && http::detail::all_of(h.value, http::detail::is_text_char) &&
-         h.name != "connection" && h.name != "keep-alive" && h.name != "proxy-connection" &&
-         h.name != "transfer-encoding" && h.name != "upgrade" && (h.name != "te" || h.value == "trailers");
-}
-[[nodiscard]] inline bool all_allowed(span<const http::header> list) noexcept {
-  for (const http::header &h : list) {
-    if (!is_allowed(h)) {
-      return false;
-    }
-  }
-  return true;
-}
-[[nodiscard]] inline bool is_target(string_view text) noexcept {
-  return !text.empty() && http::detail::all_of(text, http::detail::is_target_char);
-}
-
 /** @brief Takes the headers that begin with ':' into @p e; false if they are not those of such a message. */
-[[nodiscard]] inline bool read_pseudo(span<const http::header> list, event &e) noexcept {
-  bool has_status = false;
-  bool has_method = false;
-  bool has_target = false;
-  bool has_scheme = false;
-  bool has_authority = false;
-  const auto once = [](bool &had, string_view &to, string_view value) noexcept {
-    const bool ok = !had && is_target(value);
-    had = true;
-    to = value;
-    return ok;
-  };
-  for (const http::header &h : list) {
-    bool ok = false;
-    if (e.kind == event_kind::response) {
-      ok = h.name == ":status" && !has_status && h.value.size() == 3;
-      has_status = true;
-      for (const char c : h.value) {
-        ok = ok && http::detail::is_digit(c);
-        e.status = e.status * 10U + static_cast<unsigned>(c - '0');
-      }
-      ok = ok && e.status >= 100;
-    } else if (h.name == ":method") {
-      ok = once(has_method, e.method, h.value) && http::detail::is_token(h.value);
-    } else if (h.name == ":path") {
-      ok = once(has_target, e.target, h.value);
-    } else if (h.name == ":scheme") {
-      ok = once(has_scheme, e.scheme, h.value);
-    } else if (h.name == ":authority") {
-      ok = once(has_authority, e.authority, h.value);
-    }
-    if (!ok) {
-      return false;
-    }
-  }
-  if (e.kind == event_kind::response) {
-    return has_status;
-  }
-  if (has_method && e.method == "CONNECT") {
-    return has_authority && !has_scheme && !has_target;
-  }
-  return has_method && has_scheme && has_target;
-}
-
-/** @brief The size of the body, or -1 if it is not said; nothing if what is said makes no sense. */
-[[nodiscard]] inline optional<std::int64_t> read_length(http::header_list headers) noexcept {
-  const auto text = headers.find("content-length");
-  if (!text.has_value()) {
-    return std::int64_t{-1};
-  }
-  if (headers.count("content-length") != 1 || text->empty() || text->size() > 18) {
-    return nullopt;
-  }
-  std::int64_t v = 0;
-  for (const char c : *text) {
-    if (!http::detail::is_digit(c)) {
-      return nullopt;
-    }
-    v = v * 10 + (c - '0');
-  }
-  return v;
+[[nodiscard]] inline bool take_pseudo(span<const http::header> list, event &e) noexcept {
+  http::detail::pseudo_headers p;
+  const bool ok = http::detail::read_pseudo(list, e.kind == event_kind::response, p);
+  e.status = p.status;
+  e.method = p.method;
+  e.target = p.target;
+  e.scheme = p.scheme;
+  e.authority = p.authority;
+  return ok;
 }
 
 } // namespace detail
@@ -309,7 +234,7 @@ RELOCO_API result<void> session::offend() noexcept {
 
 RELOCO_API result<void> session::write_block(stream_id id, span<const http::header> first,
                                              span<const http::header> rest, bool end) noexcept {
-  if (!detail::all_allowed(rest)) {
+  if (!http::detail::all_allowed(rest)) {
     return reloco::unexpected(error::invalid_argument);
   }
   std::size_t most = hpack::encoder::most_to_begin;
@@ -357,8 +282,9 @@ RELOCO_API result<stream_id> session::request(const request_head &head, bool end
     return reloco::unexpected(error::invalid_state);
   }
   const bool connects = head.method == "CONNECT";
-  if (!http::detail::is_token(head.method) || (!connects && (!detail::is_target(head.target) || head.scheme.empty())) ||
-      (!head.authority.empty() && !detail::is_target(head.authority))) {
+  if (!http::detail::is_token(head.method) ||
+      (!connects && (!http::detail::is_target(head.target) || head.scheme.empty())) ||
+      (!head.authority.empty() && !http::detail::is_target(head.authority))) {
     return reloco::unexpected(error::invalid_argument);
   }
   if (!may_open()) {
@@ -793,9 +719,9 @@ RELOCO_API result<event> session::take_message(stream_id id, bool ends, http::he
   }
   const span<const http::header> rest = all.all().subspan(pseudo);
   e.headers = http::header_list(rest);
-  bool ok = detail::all_allowed(rest);
-  ok = ok && (trailers ? pseudo == 0 && ends : detail::read_pseudo(all.all().first(pseudo), e));
-  const optional<std::int64_t> length = trailers ? optional<std::int64_t>(-1) : detail::read_length(e.headers);
+  bool ok = http::detail::all_allowed(rest);
+  ok = ok && (trailers ? pseudo == 0 && ends : detail::take_pseudo(all.all().first(pseudo), e));
+  const optional<std::int64_t> length = trailers ? optional<std::int64_t>(-1) : http::detail::read_length(e.headers);
   if (!ok || !length.has_value() || (e.kind == event_kind::response && e.status < 200 && ends)) {
     return malformed(id, is_known);
   }

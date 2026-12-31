@@ -138,6 +138,8 @@ add_jplcz_reloco_fuzzer(fuzz_cron fuzz_cron.cpp)
 add_jplcz_reloco_fuzzer(fuzz_mdns fuzz_mdns.cpp)
 add_jplcz_reloco_fuzzer(fuzz_image_files fuzz_image_files.cpp)
 add_jplcz_reloco_fuzzer(fuzz_interval_map fuzz_interval_map.cpp)
+add_jplcz_reloco_fuzzer(fuzz_http3 fuzz_http3.cpp)
+target_include_directories(jplcz_reloco_fuzz_http3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}) # its crypto library
 add_jplcz_reloco_fuzzer(fuzz_quic fuzz_quic.cpp)
 target_include_directories(jplcz_reloco_fuzz_quic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}) # its crypto library
 add_jplcz_reloco_fuzzer(fuzz_quic_packet fuzz_quic_packet.cpp)

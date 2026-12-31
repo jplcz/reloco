@@ -158,6 +158,7 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "fault_injection.hpp"
 #include "heap_allocator.hpp"
 #include "hpack.hpp"
+#include "qpack.hpp"
 #include "http.hpp"
 #include "http2.hpp"
 #include "inflate.hpp"

@@ -687,6 +687,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_can.cpp
         tests/test_sntp.cpp
         tests/test_address_map.cpp
+        tests/test_http3.cpp
+        tests/test_qpack.cpp
         tests/test_quic.cpp
         tests/test_quic_buffers.cpp
         tests/test_quic_packet.cpp
@@ -837,7 +839,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     function(jplcz_reloco_add_digest_tests macro name includes libraries)
         string(TOLOWER "jplcz_reloco_digest_${macro}_tests" target)
         add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_xts.cpp tests/test_quic_packet.cpp tests/test_signature.cpp
-            tests/test_quic.cpp
+            tests/test_quic.cpp tests/test_http3.cpp
             tests/test_websocket.cpp tests/test_cose.cpp tests/test_hpke.cpp
             tests/test_suit.cpp tests/test_merkle_tree.cpp tests/test_rsa.cpp tests/test_password.cpp tests/test_x509.cpp
             tests/test_cms.cpp tests/test_x509_request.cpp tests/test_x509_revocation.cpp tests/test_webauthn.cpp tests/test_snmp.cpp

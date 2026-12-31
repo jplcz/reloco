@@ -157,13 +157,16 @@ inline constexpr array<http::header, 61> known{{{":authority", ""},
   return reloco::unexpected(error::bad_message);
 }
 
-[[nodiscard]] inline result<void> write_text(byte_writer &to, string_view text) noexcept {
+/** @brief Text after a number with @p bits of the first byte, of which the bit before them says that it has a code; the
+ * others are those of @p first. */
+[[nodiscard]] inline result<void> write_text(byte_writer &to, string_view text, std::uint8_t first = 0,
+                                             unsigned bits = 7) noexcept {
   const std::size_t size = huffman_size(text);
   if (size < text.size()) {
-    RELOCO_RETURN_IF_ERROR(write_number(to, 0x80, 7, size));
+    RELOCO_RETURN_IF_ERROR(write_number(to, static_cast<std::uint8_t>(first | 1U << bits), bits, size));
     return huffman_encode(text, to);
   }
-  RELOCO_RETURN_IF_ERROR(write_number(to, 0, 7, text.size()));
+  RELOCO_RETURN_IF_ERROR(write_number(to, first, bits, text.size()));
   return to.try_write_bytes(text.as_bytes());
 }
 
@@ -180,12 +183,16 @@ public:
   }
   [[nodiscard]] result<string_view> read(byte_reader &from) noexcept {
     RELOCO_ASSIGN_OR_RETURN(const std::uint8_t first, from.try_read_u8());
-    RELOCO_ASSIGN_OR_RETURN(const std::uint64_t size, read_number(from, first, 7));
+    return read(from, first, 7);
+  }
+  /** @brief Of the first byte the lowest @p bits belong to the size. */
+  [[nodiscard]] result<string_view> read(byte_reader &from, std::uint8_t first, unsigned bits) noexcept {
+    RELOCO_ASSIGN_OR_RETURN(const std::uint64_t size, read_number(from, first, bits));
     if (size > from.remaining()) {
       return reloco::unexpected(error::bad_message);
     }
     RELOCO_ASSIGN_OR_RETURN(const auto bytes, from.try_read_bytes(static_cast<std::size_t>(size)));
-    if ((first & 0x80U) == 0) {
+    if ((static_cast<unsigned>(first) >> bits & 1U) == 0) {
       return copy(string_view::from_bytes(bytes));
     }
     RELOCO_ASSIGN_OR_RETURN(const std::size_t n, huffman_decode(bytes, room_.subspan(used_)));
