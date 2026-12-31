@@ -5,8 +5,8 @@
 #pragma once
 
 /** @file sketch.hpp
- * @brief Counts what goes by in little, fixed memory, nearly right: how many different values (`hyperloglog`), and how
- * often each (`count_min_sketch`).
+ * @brief Counts what goes by in little, fixed memory, nearly right: how many different values (`hyperloglog`), how
+ * often each (`count_min_sketch`), and how much two sets have in common (`min_hash`).
  *
  * @code
  * reloco::hyperloglog<net::ipv4_address> visitors;          // 4 KiB, whatever comes
@@ -15,6 +15,10 @@
  *
  * reloco::count_min_sketch<reloco::string_view, 1024, 4> asked;             // 16 KiB
  * if (asked.add(name) > 1000) slow_down(name);              // never too few, seldom too many
+ *
+ * reloco::min_hash<reloco::string_view> page, other;        // 512 bytes each
+ * for (auto w : words) page.add(w);
+ * page.likeness(other);                                     // 0 to 1000: 1000 if they have the same words
  * @endcode
  *
  * - `hyperloglog<T, Precision>` has 2^Precision bytes. Two of three estimates are off by less than
@@ -22,6 +26,8 @@
  *   Below a precision of 7, now and then an estimate is twice the number or more.
  * - `count_min_sketch<T, Width, Depth>`: of all that was added, `n`, at most `e * n / Width` are counted with a value
  *   that they are not, but once in e^Depth. So it finds those that come often, among any number of others.
+ * - `min_hash<T, Count>` tells what part of all that is in one of two sets is in both. The result is off by about
+ *   500 / sqrt(Count) thousandths, or less: 44 for 128. Similar texts have similar parts: add each few words in a row.
  * - Sketches of several threads or machines are put together with `merge`; then a value that went by at two of them is
  *   one value for `hyperloglog`.
  * - Values need `hash_traits` (`hash.hpp`). Whoever knows the hash can choose values that spoil the result: where that
@@ -191,6 +197,51 @@ private:
 
   array<Count, Width * Depth> counters_{};
   std::uint64_t total_{0};
+};
+
+/** @brief How much two sets have in common, without having them; see the file comment. */
+template <typename T, std::size_t Count = 128, typename H = mix_hasher> class min_hash {
+  static_assert(Count != 0, "min_hash: at least one number");
+  static_assert(is_hashable_v<T, H>, "min_hash: no hash_traits<T> for this type");
+
+public:
+  constexpr min_hash() noexcept { clear(); }
+
+  /** @brief Adds a value; more than once is the same as once. */
+  constexpr void add(const T &value) noexcept {
+    std::uint64_t hash = hash_one<H>(value);
+    for (std::uint32_t &least : least_) {
+      hash += 0x9E3779B97F4A7C15U; // another hash of the value for each, as splitmix64 makes them
+      std::uint64_t h = (hash ^ hash >> 30U) * 0xBF58476D1CE4E5B9U;
+      h = (h ^ h >> 27U) * 0x94D049BB133111EBU;
+      least = std::min(least, static_cast<std::uint32_t>(h >> 32U));
+    }
+  }
+  /** @brief Of 1000 values that are in one of the sets, about how many are in both. Two empty sets are alike. */
+  [[nodiscard]] constexpr unsigned likeness(const min_hash &other) const noexcept {
+    std::uint64_t same = 0;
+    for (std::size_t i = 0; i < Count; ++i) {
+      same += least_[i] == other.least_[i] ? 1U : 0U;
+    }
+    return static_cast<unsigned>((same * 1000U + Count / 2U) / Count);
+  }
+  /** @brief Now it is about all that was added to either. */
+  constexpr void merge(const min_hash &other) noexcept {
+    for (std::size_t i = 0; i < Count; ++i) {
+      least_[i] = std::min(least_[i], other.least_[i]);
+    }
+  }
+  constexpr void clear() noexcept { least_.as_span().fill(std::numeric_limits<std::uint32_t>::max()); }
+  /** @name To keep it, or to send it. Sets with many equal numbers are alike. */
+  ///@{
+  [[nodiscard]] constexpr const array<std::uint32_t, Count> &numbers() const noexcept RELOCO_LIFETIMEBOUND {
+    return least_;
+  }
+  constexpr void load(const array<std::uint32_t, Count> &numbers) noexcept { least_ = numbers; }
+  ///@}
+
+private:
+  array<std::uint32_t, Count> least_{};
 };
 
 } // namespace reloco

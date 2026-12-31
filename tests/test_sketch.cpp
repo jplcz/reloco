@@ -150,4 +150,31 @@ TEST(CountMinSketch, Counters) {
   EXPECT_EQ(s.total(), 0U);
 }
 
+TEST(MinHash, HowMuchIsTheSame) {
+  for (const std::uint32_t same : {0U, 100U, 500U, 900U, 1000U}) {
+    reloco::min_hash<std::uint32_t, 1024> a;
+    reloco::min_hash<std::uint32_t, 1024> b;
+    reloco::min_hash<std::uint32_t, 1024> both;
+    for (std::uint32_t i = 0; i < 1000; ++i) {
+      a.add(i);
+      a.add(i);
+      const std::uint32_t other = i < same ? i : i + 5000;
+      b.add(other);
+      both.add(i);
+      both.add(other);
+    }
+    const unsigned expected = same * 1000 / (2000 - same);
+    EXPECT_NEAR(a.likeness(b), expected, 50);
+    EXPECT_EQ(a.likeness(b), b.likeness(a));
+    EXPECT_EQ(a.likeness(a), 1000U);
+    a.merge(b);
+    EXPECT_EQ(a.likeness(both), 1000U);
+    reloco::min_hash<std::uint32_t, 1024> loaded;
+    loaded.load(a.numbers());
+    EXPECT_EQ(loaded.likeness(both), 1000U);
+    a.clear();
+    EXPECT_EQ(a.likeness(reloco::min_hash<std::uint32_t, 1024>()), 1000U);
+  }
+}
+
 } // namespace

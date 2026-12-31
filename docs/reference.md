@@ -203,7 +203,8 @@ where, not a tutorial.
 | `assignment.hpp` | `assign`, `assignment_node` | Who does what for the lowest total cost |
 | `compact_graph.hpp` | `compact_graph`, `post_order`, `reverse_post_order` | A graph in two arrays, the same the other way round, and the order of a search in depth |
 | `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
-| `sketch.hpp` | `hyperloglog`, `count_min_sketch` | About how many different values went by, and how often each, in little fixed memory |
+| `sketch.hpp` | `hyperloglog`, `count_min_sketch`, `min_hash` | About how many different values went by, and how often each, in little fixed memory |
+| `consistent_hash.hpp` | `pick_node`, `pick_nodes`, `jump_hash`, `hash_node` | Which server a key belongs to, so that few keys move when one is added or goes |
 | `sorting.hpp` | `radix_sort`, `radix_sort_by_key`, `run_merger`, `top_n` | Sorting without comparisons, merging of sorted runs, and the best few of many |
 | `range_query.hpp` | `fenwick_tree`, `segment_tree`, `range_table`, `range_sum`, `range_min`, `range_max` | The sum, the least or anything else of a part of a sequence, in a few steps |
 | `text_search.hpp`, `suffix_array.hpp` | `substring_finder`, `pattern_set`, `pattern_scanner`, `suffix_array` | Search for one text, many texts at once, or often in one text |
@@ -5700,6 +5701,23 @@ if (!bad.might_contain(serial)) return {};                     // certain, after
 file.write(bad.header(), bad.marks());                         // made on a computer, used on a device:
 auto there = reloco::fuse_filter_view<reloco::string_view>::open(header, marks);     // no memory needed
 ```
+
+## `consistent_hash.hpp`
+
+`include/reloco/consistent_hash.hpp`
+
+Which of several servers, disks or queues a key belongs to, so that nearly all keys stay where they are when one is added
+or goes.
+
+```cpp
+const reloco::array<reloco::hash_node, 3> servers{{{101}, {102}, {103, 2}}};         // the third takes twice as much
+auto at = reloco::pick_node(reloco::hash_one(name), servers.as_span());              // the number of one of them
+reloco::pick_nodes(reloco::hash_one(name), servers.as_span(), copies.as_span());     // where to keep copies
+
+reloco::jump_hash(reloco::hash_one(name), 16);                                       // 0 to 15, for numbered parts
+```
+
+With `pick_node` (rendezvous hashing) any of them may go; `jump_hash` is faster for many, but only the last one can go.
 
 ## `snmp.hpp`
 
