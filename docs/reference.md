@@ -149,6 +149,7 @@ where, not a tutorial.
 | `zstd_compress.hpp` | `zstd_compress`, `basic_zstd_workspace<WindowBits>`, `zstd_bound`, `zstd_level` | Zstandard compression, in memory of the caller: from 19 KiB on |
 | `heatshrink.hpp` | `heatshrink_decoder`, `heatshrink_compress`, `heatshrink_format` | Compression for the smallest devices: unpacking needs a window from 16 bytes on, in the format of the heatshrink library |
 | `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier`, `ecdsa_p384_signer`, `ecdsa_p384_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
+| `quic_packet.hpp` | `quic::packet_head`, `quic::packet_keys`, `quic::initial_secrets`, `quic::connection_id` | The packets of QUIC version 1 and their protection, by your crypto library |
 | `tpm2.hpp` | `tpm2::client`, `tpm2::policy`, `tpm2::session`, `tpm2::key_template` | A TPM 2.0: sealed secrets, keys, quotes, measurements, non-volatile memory; without I/O or allocation |
 | `rsa.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
 | `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256`, and the same for P-384 | ASN.1 DER, read value by value |
@@ -5425,6 +5426,24 @@ well as that password resists guessing. Sessions salted with a key of the TPM ar
 
 > **Warning**: without a `RELOCO_CRYPTO_*` macro, reloco's own code makes the digests of sessions and policies. It is
 > NOT meant for security. Whatever needs to be secure must choose a proper crypto library (`digest.hpp`).
+
+## `quic_packet.hpp`
+
+`include/reloco/quic_packet.hpp`
+
+The packets of QUIC version 1 (RFC 9000 and 9001), for whoever needs only these: a load balancer, a filter, a tool that
+looks at traffic.
+
+```cpp
+auto head = quic::packet_head::parse(datagram, 8);         // kind, version, connection IDs, token; 8: size of ours
+auto secrets = quic::initial_secrets(head->to);            // everybody can make these
+quic::packet_keys theirs(secrets->client);
+auto p = theirs.open(datagram.first(head->size), head->number_at, expected);    // in place: p->number, p->content
+```
+
+`packet_keys::seal` is the other way, `next_secret` is for a change of keys, `retry_tag` for retry packets, and `writer`
+and `reader` have the variable-length numbers. Only AES-128-GCM with SHA-256, which every implementation has, by the
+crypto library of a `RELOCO_CRYPTO_*` macro (`digest.hpp`): without one, `packet_keys` does not compile.
 
 ## `snmp.hpp`
 
