@@ -6,7 +6,8 @@
 
 /** @file graph.hpp
  * @brief What depends on what, and the way there: an order in which everything comes after what it needs, the shortest
- * paths, and which things belong together. In memory of the caller, without recursion.
+ * paths, the cheapest way to connect all, colours for neighbours, and which things belong together. In memory of the
+ * caller, without recursion.
  *
  * @code
  * // the edges are whatever you have: a function that calls visit(to), or visit(to, length), for each one of a node
@@ -17,6 +18,12 @@
  * reloco::array<reloco::path_node, 64> nodes;
  * auto known = reloco::shortest_paths(stations.size(), tracks, start, nodes.as_span());
  * auto way = known->path_to(goal, room);                    // result: the nodes from start to goal
+ *
+ * auto one = reloco::shortest_path_to(cells, tracks, start, goal, straight_line, nodes.as_span());    // A*: only as
+ * far
+ *                                                                                                   // as is needed
+ * auto tree = reloco::spanning_forest(cells, cables.as_span(), parents.as_span());    // the shortest that connect all
+ * auto colors = reloco::color_graph(cells, conflicts, color_of, memory);              // no two neighbours alike
  *
  * reloco::array<std::uint32_t, 64> parents;
  * reloco::union_find groups(parents.as_span());             // 64 groups of one
@@ -137,6 +144,9 @@ public:
 private:
   template <typename Edges>
   friend result<path_table> shortest_paths(std::size_t, const Edges &, std::uint32_t, span<path_node>) noexcept;
+  template <typename Edges, typename Estimate>
+  friend result<path_table> shortest_path_to(std::size_t, const Edges &, std::uint32_t, std::uint32_t, const Estimate &,
+                                             span<path_node>) noexcept;
   explicit path_table(span<const path_node> nodes RELOCO_LIFETIMEBOUND) noexcept : nodes_(nodes) {}
   [[nodiscard]] bool reached(std::uint32_t node) const noexcept {
     return node < nodes_.size() && nodes_[node].previous != path_node::none;
@@ -240,6 +250,74 @@ template <typename Edges>
   return path_table(nodes);
 }
 
+/**
+ * @brief The shortest way from @p start to @p goal only (A*). `estimate(node)` says how far it is at least from there
+ * to the goal, such as the straight line on a map: the better it is, the fewer nodes are looked at. It must never say
+ * more than is true; one that always says 0 is right, too. `not_found` if there is no way.
+ *
+ * In the table only the way to @p goal, and the nodes on it, are sure to be the shortest.
+ */
+template <typename Edges, typename Estimate>
+[[nodiscard]] result<path_table> shortest_path_to(std::size_t count, const Edges &edges, std::uint32_t start,
+                                                  std::uint32_t goal, const Estimate &estimate,
+                                                  span<path_node> memory RELOCO_LIFETIMEBOUND) noexcept {
+  if (memory.size() < count || count >= path_node::none) {
+    return reloco::unexpected(error::capacity_exceeded);
+  }
+  if (start >= count || goal >= count) {
+    return reloco::unexpected(error::out_of_range);
+  }
+  const span<path_node> nodes = memory.first(count);
+  nodes.fill(path_node{0, path_node::none, path_node::none, 0});
+  // As long as it works, `distance` is that from the start plus the estimate: the heap is ordered by it.
+  const auto left = [&estimate](std::uint32_t node) noexcept -> std::uint64_t { return estimate(node); };
+  nodes[start].previous = start;
+  nodes[start].distance = left(start);
+  detail::graph::path_heap heap(nodes);
+  heap.push(start);
+  error wrong = error::not_found;
+  while (!heap.empty() && wrong == error::not_found) {
+    const std::uint32_t from = heap.pop();
+    if (from == goal) {
+      wrong = error{};
+      break;
+    }
+    const std::uint64_t so_far = nodes[from].distance - left(from);
+    edges(from, [&](std::uint32_t to, std::uint64_t length) noexcept {
+      if (to >= count) {
+        wrong = error::out_of_range;
+        return;
+      }
+      const std::uint64_t more = left(to);
+      if (length > ~std::uint64_t{0} - so_far) {
+        wrong = error::integer_overflow;
+        return;
+      }
+      const std::uint64_t here = so_far + length;
+      if (more > ~std::uint64_t{0} - here) {
+        wrong = error::integer_overflow;
+        return;
+      }
+      const std::uint64_t whole = here + more;
+      path_node &node = nodes[to];
+      if (node.previous == path_node::none || whole < node.distance) {
+        node.distance = whole;
+        node.previous = from;
+        heap.push(to);
+      }
+    });
+  }
+  if (wrong != error{}) {
+    return reloco::unexpected(wrong);
+  }
+  for (std::size_t n = 0; n < count; ++n) {
+    if (nodes[n].previous != path_node::none) {
+      nodes[n].distance -= left(static_cast<std::uint32_t>(n));
+    }
+  }
+  return path_table(nodes);
+}
+
 /** @brief Groups that only ever grow together: which nodes are connected (disjoint sets). Practically constant time.
  */
 class RELOCO_POINTER union_find {
@@ -293,5 +371,129 @@ private:
   span<std::uint32_t> parents_;
   std::size_t groups_;
 };
+
+/** @brief A connection of two nodes, in both directions. */
+struct graph_edge {
+  std::uint32_t from{0};
+  std::uint32_t to{0};
+  std::uint64_t length{0};
+};
+
+/**
+ * @brief The shortest edges that together connect all that @p edges connect (a minimum spanning tree, by Kruskal): one
+ * fewer than there are nodes, or one fewer for each further group that is not connected to the others. It sorts
+ * @p edges, and moves these to its beginning. @p memory has a number for each node; `capacity_exceeded` if not.
+ */
+[[nodiscard]] inline result<span<const graph_edge>>
+spanning_forest(std::size_t count, span<graph_edge> edges RELOCO_LIFETIMEBOUND, span<std::uint32_t> memory) noexcept {
+  if (memory.size() < count || count >= 0x80000000U) {
+    return reloco::unexpected(error::capacity_exceeded);
+  }
+  for (const graph_edge &e : edges) {
+    if (e.from >= count || e.to >= count) {
+      return reloco::unexpected(error::out_of_range);
+    }
+  }
+  edges.sort_by([](const graph_edge &a, const graph_edge &b) noexcept { return a.length < b.length; });
+  union_find groups(memory.first(count));
+  std::size_t taken = 0;
+  for (std::size_t i = 0; i < edges.size() && groups.groups() > 1; ++i) {
+    const graph_edge e = edges[i];
+    if (groups.unite(e.from, e.to)) {
+      edges[i] = edges[taken];
+      edges[taken++] = e;
+    }
+  }
+  return span<const graph_edge>(edges.first(taken));
+}
+
+/**
+ * @brief Gives each node a colour, a number from 0 on, in @p colors, so that no edge connects two of the same, and
+ * returns how many there are: registers for values that live at the same time, times for exams, channels for stations.
+ * The fewest possible are too hard to find; these are few if each part of the graph has a node with few edges, as the
+ * node with the fewest is always put off to the end. Never more than the most edges of one node plus 1.
+ *
+ * Each edge has to be there from both of its nodes. An edge from a node to itself does not count. @p memory has four
+ * numbers for each node; `capacity_exceeded` if not. Time in proportion to nodes and edges.
+ */
+template <typename Edges>
+[[nodiscard]] result<std::uint32_t> color_graph(std::size_t count, const Edges &edges, span<std::uint32_t> colors,
+                                                span<std::uint32_t> memory) noexcept {
+  if (colors.size() < count || memory.size() / 4U < count || count >= path_node::none) {
+    return reloco::unexpected(error::capacity_exceeded);
+  }
+  const span<std::uint32_t> degree = memory.first(count);         // of a node, without those that are put off
+  const span<std::uint32_t> order = memory.subspan(count, count); // the nodes by their degree
+  const span<std::uint32_t> rest = memory.subspan(count).subspan(count);
+  const span<std::uint32_t> place = rest.first(count);          // of a node in it
+  const span<std::uint32_t> begin = rest.subspan(count, count); // of the nodes with a degree
+  begin.fill(0);
+  bool ok = true;
+  for (std::size_t n = 0; n < count; ++n) {
+    std::size_t size = 0;
+    edges(static_cast<std::uint32_t>(n), [&](std::uint32_t to) noexcept {
+      ok = ok && to < count;
+      size += to != n && size + 1U < count ? 1U : 0U;
+    });
+    degree[n] = static_cast<std::uint32_t>(size);
+    ++begin[size];
+  }
+  if (!ok) {
+    return reloco::unexpected(error::out_of_range);
+  }
+  std::uint32_t before = 0;
+  for (std::uint32_t &b : begin) {
+    const std::uint32_t here = b;
+    b = before;
+    before += here;
+  }
+  for (std::size_t n = 0; n < count; ++n) {
+    place[n] = begin[degree[n]]++;
+    order[place[n]] = static_cast<std::uint32_t>(n);
+  }
+  for (std::size_t d = count; d > 1; --d) { // each has moved to the begin of the next
+    begin[d - 1U] = begin[d - 2U];
+  }
+  if (count != 0) {
+    begin[0] = 0;
+  }
+  // The first in `order` has the fewest neighbours among those behind it; then these have one fewer.
+  for (std::size_t i = 0; i < count; ++i) {
+    const std::uint32_t node = order[i];
+    edges(node, [&](std::uint32_t to) noexcept {
+      const std::uint32_t d = degree[to];
+      if (d > degree[node]) { // it goes to the begin of its degree, which then begins behind it
+        const std::uint32_t first = begin[d];
+        const std::uint32_t other = order[first];
+        order[place[to]] = other;
+        place[other] = place[to];
+        order[first] = to;
+        place[to] = first;
+        ++begin[d];
+        --degree[to];
+      }
+    });
+  }
+  constexpr std::uint32_t none = ~std::uint32_t{0};
+  const span<std::uint32_t> taken = degree; // by a neighbour of this node
+  taken.fill(none);
+  colors.first(count).fill(none);
+  std::uint32_t most = 0;
+  for (std::size_t i = count; i != 0; --i) {
+    const std::uint32_t node = order[i - 1U];
+    edges(node, [&](std::uint32_t to) noexcept {
+      if (colors[to] != none) {
+        taken[colors[to]] = node;
+      }
+    });
+    std::uint32_t color = 0;
+    while (taken[color] == node) {
+      ++color;
+    }
+    colors[node] = color;
+    most = most > color ? most : color + 1U;
+  }
+  return most;
+}
 
 } // namespace reloco

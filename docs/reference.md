@@ -195,7 +195,9 @@ where, not a tutorial.
 | `ini.hpp` | `ini_reader`, `ini_find` | Settings as `key = value` in `[sections]`, read in place |
 | `net/ip_network.hpp` | `net::ipv4_network`, `net::ipv6_network`, `is_private`, `is_link_local`, `is_loopback`, `is_multicast` | Networks such as `10.1.0.0/16`: what is in them, masks, splitting; for many at once, `prefix_table.hpp` |
 | `net/stun.hpp` | `net::stun::write_request`, `read_response`, `message`, `writer` | By which address others see a socket (STUN), without I/O |
-| `graph.hpp` | `topological_sort`, `shortest_paths`, `union_find` | An order in which everything comes after what it needs, the shortest ways, and what is connected; in memory of the caller |
+| `graph.hpp` | `topological_sort`, `shortest_paths`, `shortest_path_to`, `spanning_forest`, `color_graph`, `union_find` | An order in which everything comes after what it needs, the shortest ways (also A*), the cheapest way to connect all, colours for neighbours, and what is connected; in memory of the caller |
+| `max_flow.hpp` | `max_flow`, `flow_edge`, `flow_result` | How much gets through a network, and where it is narrowest |
+| `assignment.hpp` | `assign`, `assignment_node` | Who does what for the lowest total cost |
 | `compact_graph.hpp` | `compact_graph`, `post_order`, `reverse_post_order` | A graph in two arrays, the same the other way round, and the order of a search in depth |
 | `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch` | About how many different values went by, and how often each, in little fixed memory |
@@ -5593,6 +5595,35 @@ best.end_of(10, [](int least) { return least >= 5; });        // so far from 10 
 | `fenwick_tree` | n | log n | log n | sums |
 | `segment_tree` | 2 n to 4 n | log n | log n | whatever can be put together from its parts, in their order |
 | `range_table` | n log n | no | 1 | the least, the largest, and what else may count a value twice |
+
+## `max_flow.hpp`
+
+`include/reloco/max_flow.hpp`
+
+How much gets through a network of edges with limits, and where it is narrowest (Dinic). In memory of the caller.
+
+```cpp
+reloco::array<reloco::flow_edge, 3> pipes{{{0, 1, 10}, {1, 2, 4}, {0, 2, 3}}};
+reloco::array<std::uint32_t, reloco::max_flow_memory_for(3, 3)> memory;
+auto flow = reloco::max_flow(3, pipes.as_span(), 0, 2, memory.as_span());
+flow->total();                    // 7; pipes[i].flow says how much goes through each
+flow->is_before_cut(1);           // true: the edges from there to the others are the narrow place
+```
+
+## `assignment.hpp`
+
+`include/reloco/assignment.hpp`
+
+Who does what, so that all of it together costs the least (the Hungarian algorithm). In memory of the caller.
+
+```cpp
+const auto cost = [&](std::size_t seen, std::size_t known) noexcept { return distance(now[seen], before[known]); };
+reloco::array<std::uint32_t, 16> known_of;
+reloco::array<reloco::assignment_node, 17> memory;    // one more than there are columns
+auto total = reloco::assign(now.size(), before.size(), cost, known_of.as_span(), memory.as_span());
+```
+
+Costs are `int32_t`, also negative. The time grows with rows * rows * columns.
 
 ## `snmp.hpp`
 
