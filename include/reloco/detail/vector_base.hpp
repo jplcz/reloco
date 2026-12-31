@@ -774,7 +774,7 @@ public:
       RELOCO_LIKELY {
         RELOCO_UNSAFE("size_ is below capacity, checked above: the slot at size_ is allocated and holds no element") {
           T *ptr = static_cast<T *>(this->data_) + this->size_;
-          auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
+          auto res = construction_helpers::try_construct<T>(this->get_allocator(), ptr, std::forward<Args>(args)...);
           if (!res)
             RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
@@ -805,11 +805,12 @@ public:
 
   /**
    * @brief Copies the elements into a new container of type @p Other (e.g. `vector<T>`, `sso_vector<T, N>`,
-   * `boxed_slice<T>`) via its `try_create_from`. `T` must be copy-constructible.
+   * `boxed_slice<T>`), in memory of this container's allocator. `T` must be copy-constructible.
    */
   template <typename Other> [[nodiscard]] result<Other> try_convert_to() const noexcept {
     RELOCO_UNSAFE("data_ holds size() live elements of T") {
-      return Other::try_create_from(span<const T>(static_cast<const T *>(this->data_), this->size()));
+      return detail::copy_with<Other>(this->get_allocator(),
+                                      span<const T>(static_cast<const T *>(this->data_), this->size()));
     }
   }
 
@@ -857,7 +858,7 @@ private:
       } else {
         const size_type old_size = this->size_;
         for (std::size_t i = 0; i < count; ++i) {
-          auto res = construction_helpers::try_construct<T>(default_allocator(), at + i, from[i]);
+          auto res = construction_helpers::try_construct<T>(this->get_allocator(), at + i, from[i]);
           if (!res)
             RELOCO_UNLIKELY {
               truncate(old_size); // roll back
@@ -998,7 +999,7 @@ public:
     }
     const size_type first = resolved->start;
     const size_type count = resolved->end - resolved->start;
-    Container out;
+    auto out = detail::empty_with<Container>(this->get_allocator());
     if (auto reserved = out.try_reserve(count); !reserved) {
       return reloco::unexpected(reserved.error());
     }
@@ -1380,7 +1381,7 @@ public:
     }
     const size_type first = resolved->start;
     const size_type last = resolved->end;
-    Container out;
+    auto out = detail::empty_with<Container>(this->get_allocator());
     if (auto reserved = out.try_reserve(last - first); !reserved) {
       return reloco::unexpected(reserved.error());
     }
@@ -1696,10 +1697,9 @@ private:
   template <typename... Args>
   [[nodiscard]] result<T &> try_emplace_back_slow(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     // Named so it can bind to the lvalue-only function_ref parameter below.
-    auto construct_fn = [&args...](void *dest) noexcept -> result<void> {
+    auto construct_fn = [alloc = this->get_allocator(), &args...](void *dest) noexcept -> result<void> {
       RELOCO_UNSAFE("try_insert_at_base passes dest, a slot of this vector's storage that holds no element yet") {
-        return construction_helpers::try_construct<T>(default_allocator(), static_cast<T *>(dest),
-                                                      std::forward<Args>(args)...);
+        return construction_helpers::try_construct<T>(alloc, static_cast<T *>(dest), std::forward<Args>(args)...);
       }
     };
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type; the returned pointer "
@@ -2017,7 +2017,7 @@ public:
             "len_ is below cap_, checked above: the slot before head_ (wrapping) is allocated and holds no element") {
           T *ptr = static_cast<T *>(this->data_) + this->head_;
 
-          auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
+          auto res = construction_helpers::try_construct<T>(this->get_allocator(), ptr, std::forward<Args>(args)...);
           if (!res)
             RELOCO_UNLIKELY {
               // Rollback head on failure
@@ -2079,7 +2079,7 @@ public:
 
         RELOCO_UNSAFE("len_ is below cap_, checked above: the slot at tail is allocated and holds no element") {
           T *ptr = static_cast<T *>(this->data_) + tail;
-          auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
+          auto res = construction_helpers::try_construct<T>(this->get_allocator(), ptr, std::forward<Args>(args)...);
 
           if (!res)
             RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
@@ -2382,7 +2382,7 @@ private:
         this->len_ += count;
       } else {
         for (std::size_t i = 0; i < count; ++i) {
-          auto res = construction_helpers::try_construct<T>(default_allocator(), to + i, from[i]);
+          auto res = construction_helpers::try_construct<T>(this->get_allocator(), to + i, from[i]);
           if (!res)
             RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
           ++this->len_;
@@ -2558,7 +2558,7 @@ private:
     RELOCO_UNSAFE(
         "the reserve above left len_ below cap_, checked: the slot before head_ (wrapping) holds no element") {
       T *ptr = static_cast<T *>(this->data_) + this->head_;
-      auto ctor_res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
+      auto ctor_res = construction_helpers::try_construct<T>(this->get_allocator(), ptr, std::forward<Args>(args)...);
       if (!ctor_res) {
         this->head_ = (this->head_ == this->cap_ - 1) ? 0 : this->head_ + 1;
         return reloco::unexpected(ctor_res.error());
@@ -2582,7 +2582,7 @@ private:
 
     RELOCO_UNSAFE("the reserve above left len_ below cap_, checked: the slot at tail holds no element") {
       T *ptr = static_cast<T *>(this->data_) + tail;
-      auto ctor_res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
+      auto ctor_res = construction_helpers::try_construct<T>(this->get_allocator(), ptr, std::forward<Args>(args)...);
       if (!ctor_res)
         return reloco::unexpected(ctor_res.error());
 

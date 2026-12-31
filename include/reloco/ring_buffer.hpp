@@ -1929,37 +1929,25 @@ public:
 
     return {};
   }
+};
 
-  /**
-   * @brief Deep-copies the ring buffer using the provided allocator.
-   * Linearizes the layout into the new clone automatically!
-   */
-
-  [[nodiscard]] result<typed_ring_buffer> try_clone(allocator_ref alloc = Base::get_allocator()) const noexcept {
-    RELOCO_UNSAFE("Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.") {
-      typed_ring_buffer clone(alloc);
-
-      if (this->len_ > 0) {
-        auto res = clone.try_reserve(this->len_);
-        if (!res)
-          return reloco::unexpected(res.error());
-
-        // Because T is trivial, we can just use our own read_slices!
-        auto [s1, s2] = this->read_slices();
-
-        // We can bypass try_write because we know capacity is exact
-        std::memcpy(static_cast<T *>(clone.data_), s1.data(), s1.size() * sizeof(T));
-        if (!s2.empty()) {
-          std::memcpy(static_cast<T *>(clone.data_) + s1.size(), s2.data(), s2.size() * sizeof(T));
-        }
-
-        clone.len_ = this->len_;
+/** A copy of @p from in memory of @p alloc, whose elements begin at the start of its buffer. */
+template <typename Ring>
+[[nodiscard]] result<Ring> clone_ring(const Ring &from, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
+  Ring clone(alloc);
+  if (!from.empty()) {
+    if (auto r = clone.try_reserve(from.size()); !r) {
+      return reloco::unexpected(r.error());
+    }
+    const auto [first, second] = from.read_slices();
+    for (const auto &part : {first, second}) {
+      if (auto r = clone.try_write(part); !r) {
+        return reloco::unexpected(r.error());
       }
-
-      return clone;
     }
   }
-};
+  return clone;
+}
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "ring_buffer.ipp"
@@ -1990,6 +1978,13 @@ public:
     this->move_assign_from_base(sizeof(T), std::move(other));
     return *this;
   }
+
+  /** @brief A deep copy in memory of @p alloc. */
+  [[nodiscard]] result<ring_buffer> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
+    return detail::clone_ring(*this, alloc);
+  }
+  /** @brief A deep copy in memory of this buffer's allocator. */
+  [[nodiscard]] result<ring_buffer> try_clone() const noexcept { return try_clone(this->get_allocator()); }
 };
 
 template <typename T>
@@ -2085,6 +2080,13 @@ public:
     this->move_assign_from_base(sizeof(T), std::move(other));
     return *this;
   }
+
+  /** @brief A deep copy in memory of @p alloc. */
+  [[nodiscard]] result<sso_ring_buffer> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
+    return detail::clone_ring(*this, alloc);
+  }
+  /** @brief A deep copy in memory of this buffer's allocator. */
+  [[nodiscard]] result<sso_ring_buffer> try_clone() const noexcept { return try_clone(this->get_allocator()); }
 };
 
 /**

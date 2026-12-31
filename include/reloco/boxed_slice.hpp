@@ -239,10 +239,10 @@ public:
 
   [[nodiscard]] constexpr size_type size() const noexcept { return size_; }
 
-  /// Copies the elements into a new container of type @p Other (e.g. `vector<T>`) via `Other::try_create_from`.
+  /// Copies the elements into a new container of type @p Other (e.g. `vector<T>`), in memory of this slice's allocator.
   template <typename Other> [[nodiscard]] result<Other> try_convert_to() const noexcept {
     RELOCO_UNSAFE("ptr_ points to this slice's size_ elements") {
-      return Other::try_create_from(span<const T>(ptr_, size_));
+      return detail::copy_with<Other>(alloc_, span<const T>(ptr_, size_));
     }
   }
   [[nodiscard]] constexpr bool empty() const noexcept { return size_ == 0; }

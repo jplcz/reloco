@@ -37,6 +37,7 @@
  * only entries matching a `(const Key &, Mapped &)` predicate).
  */
 
+#include "construction_helpers.hpp"
 #include "container_ref.hpp"
 #include "default_allocator.hpp"
 #include "detail/tree_base.hpp"
@@ -309,7 +310,7 @@ public:
    * the map is empty.
    */
   template <typename Container> [[nodiscard]] result<Container> into_keys() && noexcept {
-    Container out;
+    auto out = detail::empty_with<Container>(base::get_allocator());
     if (auto reserved = out.try_reserve(base::size()); !reserved) {
       return reloco::unexpected(reserved.error());
     }
@@ -323,7 +324,7 @@ public:
 
   /** @brief Rust `BTreeMap::into_values` equivalent; see `into_keys`. Values come out in key order. */
   template <typename Container> [[nodiscard]] result<Container> into_values() && noexcept {
-    Container out;
+    auto out = detail::empty_with<Container>(base::get_allocator());
     if (auto reserved = out.try_reserve(base::size()); !reserved) {
       return reloco::unexpected(reserved.error());
     }

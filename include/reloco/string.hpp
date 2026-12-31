@@ -51,6 +51,7 @@
 
 #include "allocator.hpp"
 #include "array.hpp"
+#include "concepts.hpp"
 #include "default_allocator.hpp"
 #include "detail/assert.hpp"
 #include "detail/string_ops_base.hpp"
@@ -715,7 +716,11 @@ public:
    * `inline_string<N>`) via its `try_create(view)`.
    */
   template <typename Other> [[nodiscard]] result<Other> try_convert_to() const noexcept {
-    return Other::try_create(view());
+    if constexpr (has_try_allocate_v<Other, decltype(view())>) {
+      return Other::try_allocate(alloc_, view());
+    } else {
+      return Other::try_create(view());
+    }
   }
 
   /// `try_convert_to` with an explicit allocator (`Other::try_allocate`); not available for `inline_string`.

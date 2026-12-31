@@ -120,7 +120,8 @@ public:
     return clone;
   }
 
-  [[nodiscard]] result<vec_deque> try_clone() const noexcept { return try_clone(default_allocator()); }
+  /** @brief A deep copy in memory of this deque's allocator. */
+  [[nodiscard]] result<vec_deque> try_clone() const noexcept { return try_clone(this->get_allocator()); }
 
   [[nodiscard]] static result<void> try_clone_at(const allocator_ref alloc, vec_deque *storage,
                                                  const vec_deque &source) noexcept {

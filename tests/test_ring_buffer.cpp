@@ -1049,3 +1049,35 @@ TEST(PackedFrame, FrameLargerThanBufferIsRejected) {
   inline_ring_buffer<char, 8> ring;
   EXPECT_FALSE(write_packed(ring, 1, "way too long for this ring").has_value());
 }
+
+TEST(RingBufferCloneTest, CopiesAWrappedBufferInOrder) {
+  reloco::ring_buffer<int> r;
+  ASSERT_TRUE(r.try_reserve(4));
+  for (int i = 0; i < 4; ++i) {
+    ASSERT_TRUE(r.try_push_back(i));
+  }
+  r.consume(2);
+  ASSERT_TRUE(r.try_push_back(4));
+  ASSERT_TRUE(r.try_push_back(5));
+  auto copy = r.try_clone();
+  ASSERT_TRUE(copy);
+  r.clear();
+  ASSERT_EQ(copy->size(), 4U);
+  for (std::size_t i = 0; i < 4; ++i) {
+    EXPECT_EQ((*copy)[i], static_cast<int>(i) + 2);
+  }
+}
+
+TEST(RingBufferCloneTest, CopiesInlineSpilledAndEmptyBuffers) {
+  reloco::sso_ring_buffer<int, 2> r;
+  auto none = r.try_clone();
+  ASSERT_TRUE(none);
+  EXPECT_TRUE(none->empty());
+  for (std::size_t i = 0; i < 5; ++i) {
+    ASSERT_TRUE(r.try_push_back(static_cast<int>(i)));
+    auto copy = r.try_clone();
+    ASSERT_TRUE(copy);
+    EXPECT_EQ(copy->size(), i + 1);
+    EXPECT_EQ((*copy)[i], static_cast<int>(i));
+  }
+}

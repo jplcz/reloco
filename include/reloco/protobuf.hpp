@@ -47,6 +47,7 @@
 
 #include "allocator.hpp"
 #include "array.hpp"
+#include "construction_helpers.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "inline_string.hpp"
@@ -578,7 +579,7 @@ template <typename T>
       return {};
     }
   }
-  T one{};
+  T one = reloco::detail::empty_with<T>(alloc);
   if (auto r = read_value(f, one, alloc); !r) {
     return r;
   }
@@ -590,7 +591,7 @@ template <typename T>
                                       allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(out)) noexcept {
   if constexpr (maybe<T>::value) {
     if (!out.has_value()) {
-      out.emplace();
+      out.emplace(reloco::detail::empty_with<typename T::value_type>(alloc));
     }
     return read_value(f, *out, alloc);
   } else if constexpr (repeated<T>::value) {

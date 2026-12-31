@@ -328,4 +328,37 @@ struct is_try_clone_atable<T, std::void_t<decltype(construction_helpers::try_clo
 
 template <typename T> inline constexpr bool is_try_clone_atable_v = is_try_clone_atable<T>::value;
 
+namespace detail {
+
+/** An empty @p T that takes its memory from @p alloc if it can be told one, such as the container that a caller names
+ * for a result. */
+template <typename T> [[nodiscard]] T empty_with(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
+  // A bool could be made from an allocator_ref too: it says whether there is one.
+  if constexpr (std::is_class_v<T> && !std::is_aggregate_v<T> && std::is_constructible_v<T, allocator_ref>) {
+    return T(alloc);
+  } else {
+    (void)alloc;
+    return T();
+  }
+}
+
+template <typename T, typename From, typename = void> struct has_try_allocate_from : std::false_type {};
+template <typename T, typename From>
+struct has_try_allocate_from<
+    T, From, std::void_t<decltype(T::try_allocate_from(std::declval<allocator_ref>(), std::declval<const From &>()))>>
+    : std::true_type {};
+
+/** `T::try_allocate_from(alloc, from)`, or `T::try_create_from(from)` for a container without an allocator. */
+template <typename T, typename From>
+[[nodiscard]] result<T> copy_with(allocator_ref alloc RELOCO_LIFETIMEBOUND, const From &from) noexcept {
+  if constexpr (has_try_allocate_from<T, From>::value) {
+    return T::try_allocate_from(alloc, from);
+  } else {
+    (void)alloc;
+    return T::try_create_from(from);
+  }
+}
+
+} // namespace detail
+
 } // namespace reloco

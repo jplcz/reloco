@@ -293,10 +293,10 @@ The thin, capacity-management layer every leaf container derives from:
 `max_capacity()`, `try_reserve(new_cap)`, `try_push_back(value)`/
 `try_push_front(value)` (both grow the buffer by 1.5x + 1 when full,
 mirroring `vector<T>`'s growth factor), `try_resize(new_len, value)`
-(truncates trivially if shrinking, else reserves and fills), and
-`try_clone(alloc)` (deep-copies, using `read_slices()` to linearize the
-source's layout into the destination in at most two `memcpy`s regardless
-of whether the source is currently wrapped).
+(truncates trivially if shrinking, else reserves and fills). `ring_buffer` and
+`sso_ring_buffer` also have `try_clone()` and `try_clone(alloc)` (deep copies in
+memory of the buffer's own or another allocator; the elements of the copy begin
+at the start of its buffer).
 
 ## The four public containers
 

@@ -109,6 +109,12 @@ public:
     construct_owned(std::move(value));
   }
 
+  /** @brief Takes ownership of @p value, using @p alloc for any later clone. */
+  cow(T &&value, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept(std::is_nothrow_move_constructible_v<T>)
+      : alloc_(alloc) {
+    construct_owned(std::move(value));
+  }
+
   cow(const cow &) = delete;
   cow &operator=(const cow &) = delete;
 
@@ -209,7 +215,7 @@ public:
     auto cloned = traits_type::try_clone(alloc_, get());
     if (!cloned)
       return reloco::unexpected(cloned.error());
-    return cow(std::move(*cloned));
+    return cow(std::move(*cloned), alloc_);
   }
 
 private:

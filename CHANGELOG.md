@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Changed
+
+- `try_convert_to`, `try_drain`, `try_extract_if`, `into_keys` and `into_values` make their result in memory of the
+  container's allocator, no longer of the default one. A result that has to outlive that allocator takes another:
+  `try_convert_to<Other>(alloc)`.
+
+### Fixed
+
+- Elements that `vector`, `sso_vector`, `vec_deque` and `sso_vec_deque` construct (`try_emplace_back`,
+  `try_emplace_front`, `try_append`) get the container's allocator, as with `try_insert_at` and `try_resize`. They got the
+  default one.
+- `vec_deque::try_clone()` and `cow::try_clone()` keep the allocator, and `mqtt_client` uses its own for all buffers.
+- `read_proto` reads repeated and optional strings into memory of the given allocator only.
+- `ring_buffer::try_clone` and `sso_ring_buffer::try_clone` compile.
+
 ## v0.15.0
 
 ### Added

@@ -76,7 +76,7 @@ public:
 
   explicit mqtt_client(const mqtt_client_options &options = {},
                        allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
-      : options_(options), state_(alloc) {}
+      : options_(options), alloc_(alloc), state_(alloc) {}
   mqtt_client(const mqtt_client &) = delete;
   mqtt_client &operator=(const mqtt_client &) = delete;
   ~mqtt_client() = default;
@@ -160,6 +160,7 @@ private:
   }
 
   mqtt_client_options options_;
+  allocator_ref alloc_; // also of the buffers of its runs, which the queue is swapped with
   RELOCO_UNSAFE("a lock: its own operations synchronize")
   mutable detail::channel_mutex<Reactor> lock_{};
   RELOCO_UNSAFE("only used under lock_")
@@ -177,8 +178,8 @@ public:
   using handler_type = inplace_function<void(result<void>), RELOCO_IO_HANDLER_CAPACITY>;
 
   mqtt_run(const reactor_type &r RELOCO_LIFETIMEBOUND, const client_type &client RELOCO_LIFETIMEBOUND) noexcept
-      : reactor_(std::addressof(r)), client_(std::addressof(client)), strand_(r), stop_(r), read_(r, strand_),
-        write_(r, strand_), step_(r, strand_), done_(r) {
+      : reactor_(std::addressof(r)), client_(std::addressof(client)), out_(client.alloc_), strand_(r), stop_(r),
+        read_(r, strand_), write_(r, strand_), step_(r, strand_), done_(r) {
     // The handlers reach this run through a raw pointer, as its members hold them (Rust: Pin + Drop).
     RELOCO_UNSAFE("a run does not move, and what holds its handlers dies with it, so they never run on a dead one") {
       const detail::pinned_self<mqtt_run> self(this);
@@ -255,7 +256,7 @@ private:
   [[nodiscard]] result<void> enter_client(const mqtt::connect_options &options) noexcept {
     const client_type &c = client();
     if (!in_.has_value()) {
-      auto in = read_buffer::try_create(c.options_.receive_buffer);
+      auto in = read_buffer::try_create(c.options_.receive_buffer, c.alloc_);
       if (!in) {
         return reloco::unexpected(in.error());
       }
@@ -533,7 +534,7 @@ private:
   result<void> outcome_{};
   duration pause_{};
   optional<read_buffer> in_{};
-  vector<std::byte> out_{};
+  vector<std::byte> out_;
   std::size_t sent_{0};
   std::size_t sending_{0};         // what is left of out_; 0: no write runs
   optional<mqtt::event> answer_{}; // the event that the server has not been answered yet, without its views
