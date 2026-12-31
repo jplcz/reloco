@@ -323,6 +323,12 @@ public:
   }
 
   [[nodiscard]] constexpr std::uint16_t port() const noexcept { return port_; }
+  /** @brief The same address with another port. */
+  [[nodiscard]] constexpr socket_address with_port(std::uint16_t port) const noexcept {
+    socket_address a = *this;
+    a.port_ = port;
+    return a;
+  }
   [[nodiscard]] constexpr bool is_ipv4() const noexcept { return !is_v6_; }
   [[nodiscard]] constexpr bool is_ipv6() const noexcept { return is_v6_; }
   /** @brief The address, if it is an IPv4 one. */

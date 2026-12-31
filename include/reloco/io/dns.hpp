@@ -21,10 +21,11 @@
  * once, the first server first and the next one after `timeout` or a failure, and over TCP what does not fit in a
  * datagram.
  *
- * - What the system does beyond that it does not: mDNS (`.local`), `nsswitch.conf`, DNSSEC, encrypted DNS. On systems
- *   where these matter, a local service such as systemd-resolved does them for whoever asks it with DNS.
+ * - What the system does beyond that it does not: mDNS (`.local`), `nsswitch.conf`, DNSSEC. On systems where these
+ *   matter, a local service such as systemd-resolved does them for whoever asks it with DNS.
  * - Nothing is remembered. Keep connections, or have a server on the machine that caches.
- * - The answers are not authenticated: whoever is on the way can change them. TLS notices.
+ * - The answers are not authenticated: whoever is on the way can change them. TLS notices. `dns_tls.hpp` asks the
+ *   servers over TLS.
  * - `system_resolver` exists on POSIX systems. Elsewhere, or without those files, fill in a
  *   `net::dns::resolver_config`. It must outlive the lookups, and not change during them.
  *
@@ -109,17 +110,35 @@ system_resolver(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) 
 }
 #endif
 
-/** @brief Looks up one name at a time; see the file comment. */
-template <typename Reactor> class dns_lookup {
+namespace detail {
+/** @brief How a lookup reaches the servers of a @p Source; here plainly. `dns_tls.hpp` has one with TLS. */
+template <typename Reactor, typename Source> struct dns_wire {
+  static constexpr bool encrypted = false;
+  using stream = reloco::net::tcp_stream;
+  using write = write_operation<Reactor>;
+  using read = read_operation<Reactor>;
+  struct opening {
+    opening(const Reactor &, const typename Reactor::strand &) noexcept {}
+  };
+  [[nodiscard]] static const Source &settings(const Source &s RELOCO_LIFETIMEBOUND) noexcept { return s; }
+};
+} // namespace detail
+
+/** @brief Looks up one name at a time; see the file comment. @p Source is a `net::dns::resolver_config`, or a
+ * `dns_over_tls`. */
+template <typename Reactor, typename Source = reloco::net::dns::resolver_config> class dns_lookup {
+  using wire = detail::dns_wire<Reactor, Source>;
+
 public:
   using config = reloco::net::dns::resolver_config;
   using addresses = vector<reloco::net::socket_address>;
   using handler_type = inplace_function<void(result<addresses>), RELOCO_IO_HANDLER_CAPACITY>;
   using cancel_signal = typename Reactor::cancel_signal;
 
-  dns_lookup(const Reactor &r RELOCO_LIFETIMEBOUND, const config &names RELOCO_LIFETIMEBOUND) noexcept
-      : reactor_(std::addressof(r)), config_(std::addressof(names)), strand_(r), send_(r, strand_),
-        receive_(r, strand_), connect_(r, strand_), write_(r, strand_), read_(r, strand_), step_(r, strand_), done_(r) {
+  dns_lookup(const Reactor &r RELOCO_LIFETIMEBOUND, const Source &names RELOCO_LIFETIMEBOUND) noexcept
+      : reactor_(std::addressof(r)), source_(std::addressof(names)), strand_(r), send_(r, strand_),
+        receive_(r, strand_), connect_(r, strand_), opening_(r, strand_), write_(r, strand_), read_(r, strand_),
+        step_(r, strand_), done_(r) {
     // The handlers reach this lookup through a raw pointer, as its members hold them (Rust: Pin + Drop).
     RELOCO_UNSAFE("a lookup does not move, and what holds its handlers dies with it, so they never run on a dead one") {
       const detail::pinned_self<dns_lookup> self(this);
@@ -164,6 +183,8 @@ private:
   using record_type = reloco::net::dns::record_type;
   using status = reloco::net::dns::response_status;
   using self_pointer = detail::pinned_self<dns_lookup>;
+
+  static constexpr std::size_t padded_size = 384; // of any query
 
   /** @brief The question for one type of address. */
   struct question {
@@ -221,6 +242,9 @@ private:
     send_.cancel();
     receive_.cancel();
     connect_.cancel();
+    if constexpr (wire::encrypted) {
+      opening_.cancel();
+    }
     write_.cancel();
     read_.cancel();
   }
@@ -251,8 +275,9 @@ private:
     }
     return found.try_push_back(a);
   }
-  [[nodiscard]] const config &names() const noexcept {
-    RELOCO_UNSAFE("the constructor's, which outlives this") { return *config_; }
+  [[nodiscard]] const config &names() const noexcept { return wire::settings(source()); }
+  [[nodiscard]] const Source &source() const noexcept {
+    RELOCO_UNSAFE("the constructor's, which outlives this") { return *source_; }
   }
 
   /** @brief What needs no server. */
@@ -323,6 +348,13 @@ private:
       random >>= 16U;
     }
     attempt_ = 0;
+    if constexpr (wire::encrypted) {
+      if (stream_.has_value()) { // it knew the last name, or rather did not
+        restart_timer();
+        ask_secretly();
+        return;
+      }
+    }
     next_server();
   }
   [[nodiscard]] static bool random_bits(std::uint32_t &out) noexcept {
@@ -342,16 +374,21 @@ private:
     while (attempt_ < saturating_product(servers.size(), names().attempts)) {
       server_ = servers[attempt_ % servers.size()];
       ++attempt_;
-      auto s = udp_bind(server_->is_ipv4() ? reloco::net::socket_address(reloco::net::ipv4_address::any(), 0)
-                                           : reloco::net::socket_address(reloco::net::ipv6_address::any(), 0));
-      if (!s) {
-        failure_ = s.error();
-        continue;
+      if constexpr (wire::encrypted) {
+        connect_secretly();
+        return;
+      } else {
+        auto s = udp_bind(server_->is_ipv4() ? reloco::net::socket_address(reloco::net::ipv4_address::any(), 0)
+                                             : reloco::net::socket_address(reloco::net::ipv6_address::any(), 0));
+        if (!s) {
+          failure_ = s.error();
+          continue;
+        }
+        socket_.emplace(std::move(*s)); // a new port each time, which is hard to guess
+        restart_timer();
+        send_from(0);
+        return;
       }
-      socket_.emplace(std::move(*s)); // a new port each time, which is hard to guess
-      restart_timer();
-      send_from(0);
-      return;
     }
     if (!found_.empty()) { // of one type
       finish();
@@ -440,6 +477,142 @@ private:
                                                                std::uint16_t port, addresses &found) noexcept {
     const auto keep = [&found](const reloco::net::socket_address &a) noexcept { return add(found, a); };
     return reloco::net::dns::read_response(message, q.datagram(), port, keep);
+  }
+
+  // With TLS, both questions go on one connection, which stays for the next name.
+
+  void connect_secretly() noexcept {
+    stream_.reset();
+    restart_timer();
+    const reloco::net::socket_address to = wire::address(*server_);
+    RELOCO_UNSAFE("as in the constructor") {
+      const self_pointer self(this);
+      async_tcp_connect(connect_, to, [self](result<reloco::net::tcp_stream> s) noexcept {
+        if (self->proceed_secretly(s)) {
+          self->agree(std::move(*s));
+        }
+      });
+    }
+  }
+  /** @brief `proceed`, and after a failure the next server. */
+  template <typename T> [[nodiscard]] bool proceed_secretly(const result<T> &r) noexcept {
+    if (!proceed()) {
+      return false;
+    }
+    if (due_ || !r) {
+      try_another(due_ ? error::timed_out : r.error());
+      return false;
+    }
+    return true;
+  }
+  void try_another(error e) noexcept {
+    failure_ = e;
+    stream_.reset();
+    next_server();
+  }
+  void agree(reloco::net::tcp_stream &&s) noexcept {
+    RELOCO_UNSAFE("as in the constructor; the stream stays while the operation runs") {
+      auto made = wire::wrap(*reactor_, source(), std::move(s), host_.get_allocator());
+      if (!made) {
+        try_another(made.error());
+        return;
+      }
+      stream_.emplace(std::move(*made));
+      const self_pointer self(this);
+      async_handshake(opening_, *stream_, [self](result<void> r) noexcept {
+        if (self->proceed_secretly(r)) {
+          self->ask_secretly();
+        }
+      });
+    }
+  }
+  void ask_secretly() noexcept {
+    if (const auto r = write_questions(); !r) {
+      finish(r.error());
+      return;
+    }
+    RELOCO_UNSAFE("as in the constructor; the stream and the buffer stay while the operation runs") {
+      const self_pointer self(this);
+      async_write(write_, *stream_, span<const std::byte>(long_answer_), [self](result<std::size_t> n) noexcept {
+        if (self->proceed_secretly(n)) {
+          self->read_secretly(true);
+        }
+      });
+    }
+  }
+  /** @brief Those that are open, each with its size. */
+  [[nodiscard]] result<void> write_questions() noexcept {
+    long_answer_.clear();
+    for (const question &q : questions_) {
+      if (!q.open) {
+        continue;
+      }
+      const std::size_t at = long_answer_.size();
+      RELOCO_RETURN_IF_ERROR(long_answer_.try_resize(at + 2U + padded_size));
+      const span<std::byte> to = span<std::byte>(long_answer_).subspan(at).subspan(2);
+      to.first(q.size).copy_from(q.datagram());
+      const auto size = reloco::net::dns::pad_query(to, q.size, padded_size); // all look alike
+      if (!size) {
+        return reloco::unexpected(size.error());
+      }
+      reloco::net::dns::detail::store_u16(long_answer_, at, static_cast<std::uint16_t>(*size));
+    }
+    return {};
+  }
+  void read_secretly(bool size) noexcept {
+    wanted_ = size ? 2 : long_answer_.size();
+    reads_size_ = size;
+    RELOCO_UNSAFE("as in the constructor; the stream and both buffers stay while the operation runs") {
+      const self_pointer self(this);
+      const span<std::byte> to = size ? datagram_.as_span().first(2) : span<std::byte>(long_answer_);
+      async_read(read_, *stream_, to, [self](result<std::size_t> n) noexcept {
+        if (self->proceed_secretly(n)) {
+          self->has_read_secretly(*n);
+        }
+      });
+    }
+  }
+  void has_read_secretly(std::size_t n) noexcept {
+    if (n != wanted_) {
+      try_another(error::connection_reset);
+      return;
+    }
+    if (reads_size_) {
+      if (const auto r = long_answer_.try_resize(reloco::net::dns::detail::load_u16(datagram_.as_span(), 0)); !r) {
+        finish(r.error());
+        return;
+      }
+      read_secretly(false);
+      return;
+    }
+    bool answers = false;
+    for (question &q : questions_) { // the answers are in any order
+      if (!q.open || answers) {
+        continue;
+      }
+      const auto r = read(q, span<const std::byte>(long_answer_), port_, found_);
+      if (r) {
+        if (r->status == status::server_failed) {
+          try_another(error::try_again);
+          return;
+        }
+        q.open = false;
+        answers = true;
+      } else if (r.error() != error::bad_message) {
+        finish(r.error());
+        return;
+      }
+    }
+    if (!answers) {
+      try_another(error::bad_message);
+    } else if (questions_[0].open || questions_[1].open) {
+      read_secretly(true);
+    } else if (found_.empty()) {
+      failure_ = error::not_found;
+      next_name();
+    } else {
+      finish();
+    }
   }
 
   /** @brief Asks over TCP what did not fit. If that fails, what did fit has to do. */
@@ -533,7 +706,7 @@ private:
   }
 
   value_ptr<const Reactor> reactor_;
-  value_ptr<const config> config_;
+  value_ptr<const Source> source_;
   handler_type handler_{};
   string host_{};
   std::uint16_t port_{0};
@@ -549,7 +722,7 @@ private:
   vector<std::byte> long_answer_{};
   optional<reloco::net::socket_address> server_{};
   optional<reloco::net::udp_socket> socket_{};
-  optional<reloco::net::tcp_stream> stream_{};
+  optional<typename wire::stream> stream_{};
   bool active_{false};
   bool due_{false};
   bool reads_size_{false};
@@ -560,8 +733,9 @@ private:
   send_to_operation<Reactor> send_;
   receive_from_operation<Reactor> receive_;
   tcp_connect_operation<Reactor> connect_;
-  write_operation<Reactor> write_;
-  read_operation<Reactor> read_;
+  typename wire::opening opening_;
+  typename wire::write write_;
+  typename wire::read read_;
   typename Reactor::timer timer_{};
   typename Reactor::completion step_;
   typename Reactor::completion done_;
@@ -578,14 +752,14 @@ template <typename Reactor> struct lookup_with<Reactor, reloco::net::dns::resolv
 } // namespace reloco::io
 
 namespace reloco {
-template <typename Platform>
+template <typename Platform, typename Source>
 struct RELOCO_UNSAFE("under a multi-threaded reactor the lookup's callbacks run one at a time, on its strand, which "
                      "begun_ and done_ order with its owner; the handler is Send (start requires it), and the reactor "
                      "and the settings are Sync and outlive it")
-    is_send<io::dns_lookup<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
-template <typename Platform>
+    is_send<io::dns_lookup<io::basic_reactor<Platform, io::multi_threaded>, Source>> : std::true_type {};
+template <typename Platform, typename Source>
 struct RELOCO_UNSAFE("shared access only reads busy(), an atomic")
-    is_sync<io::dns_lookup<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+    is_sync<io::dns_lookup<io::basic_reactor<Platform, io::multi_threaded>, Source>> : std::true_type {};
 } // namespace reloco
 
 #if RELOCO_HAS_COROUTINES

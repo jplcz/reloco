@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/io/dns_tls.hpp>
 #include <reloco/io/https.hpp>
 #include <reloco/io/memory_stream.hpp>
 #include <reloco/io/platform.hpp>
@@ -44,6 +45,7 @@
 #endif
 
 #include <atomic>
+#include <initializer_list>
 #include <string>
 #include <utility>
 #include <vector>
@@ -596,7 +598,219 @@ TEST_F(IoTlsKeychainTest, TrustsWhatTheSystemDoes) {
 }
 #endif
 
+#if RELOCO_IO_HAS_SOCKETS
+
+namespace dns = reloco::net::dns;
+
+struct found_addresses {
+  int calls{0};
+  error e{};
+  std::vector<net::socket_address> all{};
+};
+template <typename Lookup>
+void look_up(Lookup &op, reloco::string_view host,
+             const test_cell<found_addresses> &to RELOCO_LIFETIME_CAPTURE_BY(op)) {
+  *to = found_addresses();
+  op.start(get(reloco::string::try_allocate(given_allocator<6>(), host)), 443,
+           [&to](result<reloco::vector<net::socket_address>> v) noexcept {
+             ++to->calls;
+             if (v) {
+               to->all.assign(v->begin(), v->end());
+             } else {
+               to->e = v.error();
+             }
+           });
+}
+
+TYPED_TEST(IoTlsTest, DnsWithoutAServer) {
+  const auto closed = get(io::tcp_listen(net::socket_address(net::ipv4_address::loopback(), 0)));
+  const auto port = get(closed.local_address()).port();
+  dns::resolver_config config;
+  config.timeout = duration::from_millis(100);
+  ASSERT_TRUE(config.servers.try_push_back(net::socket_address(net::ipv4_address::loopback(), port)));
+  const io::dns_over_tls names(config, "localhost", this->ct);
+  const test_cell<found_addresses> got{};
+  io::dns_lookup<reactor, io::dns_over_tls<typename TypeParam::client>> op(this->r, names);
+  look_up(op, "192.0.2.7", got); // needs none
+  ASSERT_TRUE(this->r.run());
+  EXPECT_EQ(got->all.size(), 1U);
+  look_up(op, "example.org", got); // it takes the connection, but says nothing
+  ASSERT_TRUE(this->r.run());
+  EXPECT_EQ(got->calls, 1);
+  EXPECT_EQ(got->e, error::timed_out);
+  look_up(op, "example.org", got);
+  op.cancel();
+  ASSERT_TRUE(this->r.run());
+  EXPECT_EQ(got->e, error::operation_canceled);
+  {
+    look_up(op, "example.org", got);
+    ASSERT_TRUE(run_ready(this->r, duration::from_millis(5)));
+    op.cancel(); // in the middle of the handshake
+    ASSERT_TRUE(this->r.run());
+    EXPECT_EQ(got->e, error::operation_canceled);
+  }
+}
+
+#endif
+
 #if RELOCO_IO_HAS_SOCKETS && RELOCO_HAS_COROUTINES
+
+/** What a DNS server answers: a name that begins with "no" is unknown, "bad" fails, "cut" ends the connection, "odd" is
+ * nonsense. */
+struct dns_answers {
+  int connections{0};
+  int queries{0};
+};
+void put(std::vector<std::byte> &to, std::initializer_list<int> bytes) {
+  for (const int b : bytes) {
+    to.push_back(static_cast<std::byte>(b));
+  }
+}
+std::vector<std::byte> dns_answer(span<const std::byte> q) {
+  std::size_t end = 12;
+  while (q[end] != std::byte{0}) {
+    end += std::to_integer<std::size_t>(q[end]) + 1;
+  }
+  end += 5;
+  EXPECT_EQ(q.size() % 128, 0U); // filled up
+  EXPECT_EQ(q[11], std::byte{1});
+  EXPECT_EQ(q[end + 2], std::byte{41});
+  const char first = std::to_integer<char>(q[13]);
+  const bool six = q[end - 3] == std::byte{28};
+  std::vector<std::byte> m;
+  put(m, {0, 0}); // the size, below
+  for (const std::byte b : q.first(end)) {
+    m.push_back(b);
+  }
+  m.at(4) = std::byte{0x81};
+  m.at(5) = static_cast<std::byte>(0x80 | (first == 'n' ? 3 : first == 'b' ? 2 : 0));
+  m.at(13) = std::byte{0};
+  if (first == 'o') {
+    m.at(2) ^= std::byte{0x55};
+  }
+  if (first != 'n' && first != 'b') {
+    m.at(9) = std::byte{1};
+    put(m, {0xC0, 12, 0, six ? 28 : 1, 0, 1, 0, 0, 0, 60, 0, six ? 16 : 4});
+    if (six) {
+      put(m, {0x20, 1, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    } else {
+      put(m, {10, 0, 0});
+    }
+    put(m, {7});
+  }
+  m.at(0) = static_cast<std::byte>((m.size() - 2) >> 8U);
+  m.at(1) = static_cast<std::byte>((m.size() - 2) & 0xFFU);
+  return m;
+}
+
+/** Of each two answers, the second goes first. */
+template <typename Tls>
+reloco::task<void> answer_dns(const reactor &r, net::tcp_stream socket, const Tls &tls,
+                              const test_cell<dns_answers> &n) {
+  using stream = io::tls_stream<io::tcp_transport<reactor>, typename Tls::session_type>;
+  const auto s = get(stream::try_create(r, io::tcp_transport<reactor>(std::move(socket)), get(tls.server_session())));
+  const auto agreed = co_await io::async_handshake(r, s);
+  std::vector<std::byte> late;
+  while (agreed) {
+    std::vector<std::byte> in(2);
+    const auto size = co_await io::async_read(r, s, room(in));
+    if (!size || *size != 2) {
+      break;
+    }
+    in.resize(std::to_integer<std::size_t>(in.at(0)) << 8U | std::to_integer<std::size_t>(in.at(1)));
+    const auto rest = co_await io::async_read(r, s, room(in));
+    if (!rest || *rest != in.size()) {
+      break;
+    }
+    ++n->queries;
+    if (in.at(13) == std::byte{'c'}) {
+      break;
+    }
+    if (late.empty()) {
+      late = dns_answer(view(in));
+      continue;
+    }
+    std::vector<std::byte> both = dns_answer(view(in));
+    for (const std::byte b : late) {
+      both.push_back(b);
+    }
+    late.clear();
+    if (!co_await io::async_write(r, s, view(both))) {
+      break;
+    }
+  }
+}
+template <typename Tls>
+reloco::task<void> serve_dns(const reactor &r, const net::tcp_listener &on, const Tls &tls, int connections,
+                             const test_cell<dns_answers> &n) {
+  *n = dns_answers();
+  for (; n->connections < connections; ++n->connections) {
+    auto peer = co_await io::async_accept(r, on);
+    if (!peer) {
+      break;
+    }
+    co_await co_await answer_dns(r, std::move(peer->stream), tls, n);
+  }
+}
+
+TYPED_TEST(IoTlsTest, Dns) {
+  const auto l = get(io::tcp_listen(net::socket_address(net::ipv4_address::loopback(), 0)));
+  dns::resolver_config config;
+  config.attempts = 2;
+  config.timeout = duration::from_secs(20);
+  ASSERT_TRUE(config.search.try_append("example org"));
+  ASSERT_TRUE(config.servers.try_push_back(get(l.local_address())));
+  const io::dns_over_tls names(config, "localhost", this->ct);
+  using source = io::dns_over_tls<typename TypeParam::client>;
+  const test_cell<found_addresses> got{};
+  const test_cell<dns_answers> served{};
+  io::dns_lookup<reactor, source> op(this->r, names);
+  auto ask = [&](reloco::string_view host, int connections, const auto &tls) {
+    ASSERT_TRUE(io::spawn(this->r, serve_dns(this->r, l, tls, connections, served)));
+    look_up(op, host, got);
+    ASSERT_TRUE(this->r.run());
+    EXPECT_EQ(got->calls, 1);
+    EXPECT_EQ(served->connections, connections);
+  };
+  ask("www.example.org", 1, this->st);
+  EXPECT_EQ(got->all, (std::vector{get(net::socket_address::parse("10.0.0.7:443")),
+                                   get(net::socket_address::parse("[2001:db8::7]:443"))}));
+  EXPECT_EQ(served->queries, 2);
+  ask("nobody", 1, this->st); // all of its names on one connection
+  EXPECT_EQ(got->e, error::not_found);
+  EXPECT_EQ(served->queries, 6);
+  ask("bad.example.org", 2, this->st);
+  EXPECT_EQ(got->e, error::try_again);
+  ask("odd.example.org", 2, this->st);
+  EXPECT_EQ(got->e, error::bad_message);
+  ask("cut.example.org", 2, this->st);
+  EXPECT_FALSE(got->e == error{});
+  EXPECT_TRUE(got->all.empty());
+
+  // Nobody else is asked.
+  const io::dns_over_tls others(config, "example.org", this->ct);
+  const auto fails = [&](const source &whom) {
+    io::dns_lookup<reactor, source> lookup(this->r, whom);
+    ASSERT_TRUE(io::spawn(this->r, serve_dns(this->r, l, this->st, 2, served)));
+    look_up(lookup, "www.example.org", got);
+    ASSERT_TRUE(this->r.run());
+    EXPECT_EQ(got->e, error::security_violation);
+    EXPECT_EQ(served->queries, 0);
+  };
+  fails(others);
+
+  // As a coroutine, and to connect.
+  const auto connects = [&]() -> reloco::task<void> {
+    const auto a = co_await io::resolve(this->r, names, get(reloco::string::try_create("www.example.org")), 80);
+    EXPECT_TRUE(a && a->size() == 2);
+    const auto s = co_await io::connect_host(this->r, names, get(reloco::string::try_create("127.0.0.1")),
+                                             get(l.local_address()).port());
+    EXPECT_TRUE(s);
+  };
+  ASSERT_TRUE(io::spawn(this->r, serve_dns(this->r, l, this->st, 1, served)));
+  ASSERT_TRUE(io::spawn(this->r, connects()));
+  ASSERT_TRUE(this->r.run());
+}
 
 /** One of two dialers. */
 template <bool Second, typename A, typename B>

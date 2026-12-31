@@ -184,6 +184,39 @@ TEST(DnsTest, Queries) {
   EXPECT_FALSE(n);
 }
 
+TEST(DnsTest, Padding) {
+  for (std::size_t length = 1; length < 250; length += 7) {
+    std::string name;
+    while (name.size() < length) {
+      name += name.size() % 60 == 59 ? '.' : 'a';
+    }
+    if (name.at(name.size() - 1) == '.') {
+      name.at(name.size() - 1) = 'b';
+      name.at(name.size() - 2) = '.';
+    }
+    const bytes q = query_for(name, dns::record_type::a);
+    bytes room = q;
+    room.resize(384, std::byte{0xEE});
+    const auto n = dns::pad_query({room.data(), room.size()}, q.size());
+    ASSERT_TRUE(n);
+    EXPECT_EQ(*n % 128, 0U);
+    EXPECT_LE(q.size() + 15, *n);
+    EXPECT_LT(*n, q.size() + 15 + 128);
+    EXPECT_EQ(part(room, 12, q.size()), part(q, 12, q.size()));
+    bytes record;
+    put(record, 41, 3); // the root, OPT
+    put(record, 1232);
+    put(record, 0, 4);
+    put(record, static_cast<unsigned>(*n - q.size() - 11));
+    put(record, 12);
+    put(record, static_cast<unsigned>(*n - q.size() - 15));
+    record.resize(*n - q.size());
+    EXPECT_EQ(part(room, q.size(), *n), record);
+    EXPECT_EQ(part(room, 6, 12), (bytes{{}, {}, {}, {}, {}, std::byte{1}}));
+    EXPECT_FALSE(dns::pad_query(reloco::span<std::byte>(room).first(*n - 1), q.size()));
+  }
+}
+
 TEST(DnsTest, Responses) {
   const bytes q = query_for("www.example.org", dns::record_type::a);
   bytes m = response_to(q, 2);

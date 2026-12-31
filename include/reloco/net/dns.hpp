@@ -240,6 +240,30 @@ struct record {
   return at + 4U;
 }
 
+/** @brief Fills up the @p size bytes of a query in @p out, so that its length says little about the name (RFC 7830, RFC
+ * 8467); its new size, a multiple of @p block. For encrypted connections. `read_response` takes the query without it.
+ */
+[[nodiscard]] inline result<std::size_t> pad_query(span<std::byte> out, std::size_t size,
+                                                   std::size_t block = 128) noexcept {
+  // OPT, a record with the root for a name, which holds one option, the padding.
+  constexpr array<std::byte, 15> head{std::byte{0}, std::byte{0}, std::byte{41}, std::byte{4}, std::byte{208}};
+  RELOCO_ASSERT(size > 16 && size <= max_query && block != 0 && block <= 1024, "dns: not a query of write_query");
+  const std::size_t least = size + head.size();
+  const std::size_t total = least + (block - 1U) - (least + (block - 1U)) % block;
+  if (out.size() < total) {
+    return reloco::unexpected(error::capacity_exceeded);
+  }
+  const std::size_t zeros = total - least;
+  const span<std::byte> record = out.first(total).subspan(size);
+  record.fill(std::byte{0});
+  record.first(head.size()).copy_from(head.as_span());
+  detail::store_u16(record, 9, static_cast<std::uint16_t>(zeros + 4U));
+  detail::store_u16(record, 11, 12); // padding
+  detail::store_u16(record, 13, static_cast<std::uint16_t>(zeros));
+  detail::store_u16(out, 10, 1); // one additional record
+  return total;
+}
+
 /**
  * @brief Reads @p message, the answer to @p query, and calls @p each with every address, at @p port. `bad_message` if
  * it is malformed or answers another question; also the first error of @p each.

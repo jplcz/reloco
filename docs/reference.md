@@ -165,7 +165,7 @@ where, not a tutorial.
 | `kalman.hpp` | `kalman<T, N>` | A Kalman filter, also for a movement or a sensor that is not linear |
 | `metrics.hpp` | `counter`, `gauge`, `prometheus_writer` | Metrics, and the text that Prometheus collects |
 | `retry.hpp` | `retry_policy`, `circuit_breaker`, `is_transient` | Whether to try again, and when |
-| `net/dns.hpp` | `net::dns::write_query`, `read_response`, `resolver_config` | The messages of DNS that find addresses, and `resolv.conf` |
+| `net/dns.hpp` | `net::dns::write_query`, `pad_query`, `read_response`, `resolver_config` | The messages of DNS that find addresses, and `resolv.conf` |
 | `uuid.hpp` | `uuid`, `uuid_namespace` | UUIDs (RFC 9562): text, versions 4, 5 and 7, and the byte order of GUIDs |
 | `windows/socket.hpp` | `windows::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The same sockets on Winsock, which starts by itself |
 | `windows/error.hpp` | `windows::from_code` | The `error` for a Windows or Winsock error code |
@@ -345,6 +345,7 @@ where, not a tutorial.
 | `io/stun.hpp` | `io::stun_query`, `stun_ask` | Asks a STUN server by which address others see a socket |
 | `io/retry.hpp` | `io::retry_operation`, `retry` | Tries an operation again, with pauses, time limits and a circuit breaker |
 | `io/dns.hpp` | `io::system_resolver`, `dns_lookup`, `resolve`; `connect_host` and `tcp_dialer` with a `resolver_config` | Name lookup on the reactor itself, without threads |
+| `io/dns_tls.hpp` | `io::dns_over_tls` | The same over TLS (RFC 7858), with your TLS library: nobody on the way can read or change what is asked |
 | `io/mdns.hpp` / `net/mdns.hpp` | `mdns::responder`, `mdns::browser`, `mdns::host_query`, `mdns_runner`, `mdns_run` | Offers and finds services and host names on the local network (mDNS and DNS-SD, as Bonjour and Avahi); the protocol also without sockets |
 | `io/sockets.hpp` | `io::tcp_listen`, `udp_bind`, `async_accept`, `async_tcp_connect`, `async_receive_from`, `async_send_to`, `resolve_operation`, `resolve`, `tcp_connector`, `connect_any` | The sockets of `net/socket.hpp` on a reactor, name lookup on a `blocking_pool`, and connecting to whichever address answers first |
 | `io/unix_sockets.hpp` | `io::unix_listen`, `unix_datagram_bind`, `async_unix_connect`, `async_write_with_fds`, `async_read_with_fds`, `async_receive_from`, `async_send`, `async_send_to` | Unix sockets on a reactor: connecting, datagrams, and passing descriptors |
