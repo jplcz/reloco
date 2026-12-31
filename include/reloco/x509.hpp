@@ -24,7 +24,7 @@
  * - `parse` checks the form of everything that has a function here, and gives `bad_message` for what is none. An
  *   extension that is marked critical and not known here makes `has_unknown_critical` true: then do not use it.
  * - The names of a subject may be in several alphabets of ASN.1. `x509_name` gives those in UTF-8 or ASCII as text.
- * - PEM is this in Base64 between two lines: `base64.hpp`.
+ * - PEM is this in Base64 between two lines: `pem.hpp`. `x509_request.hpp` asks for a certificate.
  */
 
 #include "array.hpp"

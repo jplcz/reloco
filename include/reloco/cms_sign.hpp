@@ -30,6 +30,7 @@
 #include "cms.hpp"
 #include "der.hpp"
 #include "detail/compat.hpp"
+#include "detail/crypto/signs_with.hpp"
 #include "digest.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -54,23 +55,7 @@ struct RELOCO_POINTER cms_sign_options {
 };
 
 namespace detail::cms {
-/** @brief What goes with a kind of signer. */
-template <typename Signer> struct signs_with;
-template <> struct signs_with<ecdsa_p256_signer> {
-  static constexpr hash_kind hash = hash_kind::sha256;
-  static constexpr std::uint8_t digest = 1;
-  static constexpr array<std::uint8_t, 8> oid{0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02};
-};
-template <> struct signs_with<ecdsa_p384_signer> {
-  static constexpr hash_kind hash = hash_kind::sha384;
-  static constexpr std::uint8_t digest = 2;
-  static constexpr array<std::uint8_t, 8> oid{0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x03};
-};
-template <> struct signs_with<ed25519_signer> {
-  static constexpr hash_kind hash = hash_kind::sha512;
-  static constexpr std::uint8_t digest = 3;
-  static constexpr array<std::uint8_t, 3> oid{0x2B, 0x65, 0x70};
-};
+using detail::x509::signs_with;
 
 /** @brief 1.2.840.113549.1.7.@p last, or what the options say. */
 inline void write_type(der::writer &w, const cms_sign_options &how) noexcept {
@@ -119,26 +104,6 @@ RELOCO_NOINLINE inline void write_attributes(der::writer &w, span<const std::byt
   w.wrap(der::tag::set, from);
 }
 
-/** @brief The signature as CMS has it: ECDSA in DER. */
-inline void write_signature(der::writer &w, const array<std::byte, 64> &s, bool ecdsa) noexcept {
-  const std::size_t from = w.size();
-  if (ecdsa) {
-    w.positive(s.as_span().subspan(32));
-    w.positive(s.as_span().first(32));
-    w.wrap(der::tag::sequence, from);
-  } else {
-    w.raw(s.as_span());
-  }
-  w.wrap(der::tag::octet_string, from);
-}
-inline void write_signature(der::writer &w, const array<std::byte, 96> &s, bool) noexcept {
-  const std::size_t from = w.size();
-  w.positive(s.as_span().subspan(48));
-  w.positive(s.as_span().first(48));
-  w.wrap(der::tag::sequence, from);
-  w.wrap(der::tag::octet_string, from);
-}
-
 /** @brief The key of the certificate is that of the signer. */
 template <typename Signer>
 [[nodiscard]] RELOCO_NOINLINE result<void> check_key(Signer &signer, const x509_public_key &key) noexcept {
@@ -184,14 +149,13 @@ template <typename Signer>
   if (!signature) {
     return reloco::unexpected(signature.error());
   }
-  write_signature(w, *signature, with::digest != 3);
-  std::size_t from = w.size();
-  w.oid(with::oid);
-  w.wrap(der::tag::sequence, from);
+  x509::write_signature<Signer>(w, signature->as_span());
+  w.wrap(der::tag::octet_string);
+  x509::write_algorithm<Signer>(w);
   write_attributes(w, digest, how);
   w.retag(der::context(0, true));
   write_digest_algorithm(w, with::digest);
-  from = w.size();
+  const std::size_t from = w.size();
   w.value(der::tag::integer, who.serial());
   w.raw(who.issuer().whole());
   w.wrap(der::tag::sequence, from);

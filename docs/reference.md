@@ -139,6 +139,8 @@ where, not a tutorial.
 | `rsa.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
 | `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256`, and the same for P-384 | ASN.1 DER, read value by value |
 | `x509.hpp`, `x509_verify.hpp` | `x509_certificate`, `x509_public_key`, `x509_check_issued` | Certificates: what they say, whom they are for, and who issued them |
+| `pem.hpp` | `pem_reader`, `pem_block`, `pem_write`, `pem_size` | Certificates, requests and keys as PEM text |
+| `x509_request.hpp` | `x509_make_request`, `x509_request`, `x509_check_request` | Requests for certificates (PKCS #10): makes, reads and checks them |
 | `key_exchange.hpp` | `x25519` | A shared secret with whoever has the other key; the built-in one is not meant for security |
 | `lms.hpp` | `lms_verifier`, `lms_verify` | Checks LMS and HSS signatures, by hashes only: for secure boot |
 | `ml_dsa.hpp` | `ml_dsa_65_signer`, `ml_dsa_65_verifier` | Signatures that quantum computers do not forge, by a crypto library |
