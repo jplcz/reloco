@@ -226,12 +226,15 @@ public:
     }
     return basic_live_code(*at, whole);
   }
-  basic_live_code(basic_live_code &&other) noexcept
-      : at_(std::exchange(other.at_, code_views{})), size_(std::exchange(other.size_, 0)) {}
+  // Copied, then cleared: with /O2, MSVC 19.52 makes both sides null if std::exchange takes the two pointers at once.
+  basic_live_code(basic_live_code &&other) noexcept : at_(other.at_), size_(std::exchange(other.size_, 0)) {
+    other.at_ = code_views{};
+  }
   basic_live_code &operator=(basic_live_code &&other) noexcept {
     if (this != &other) {
       unmap();
-      at_ = std::exchange(other.at_, code_views{});
+      at_ = other.at_;
+      other.at_ = code_views{};
       size_ = std::exchange(other.size_, 0);
     }
     return *this;
