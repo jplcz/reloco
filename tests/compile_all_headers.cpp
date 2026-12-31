@@ -390,6 +390,7 @@
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/address_map.hpp>
+#include <reloco/range_query.hpp>
 #include <reloco/text_diff.hpp>
 #include <reloco/suffix_array.hpp>
 #include <reloco/text_search.hpp>

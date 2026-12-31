@@ -199,6 +199,7 @@ where, not a tutorial.
 | `compact_graph.hpp` | `compact_graph`, `post_order`, `reverse_post_order` | A graph in two arrays, the same the other way round, and the order of a search in depth |
 | `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch` | About how many different values went by, and how often each, in little fixed memory |
+| `range_query.hpp` | `fenwick_tree`, `segment_tree`, `range_table`, `range_sum`, `range_min`, `range_max` | The sum, the least or anything else of a part of a sequence, in a few steps |
 | `text_search.hpp`, `suffix_array.hpp` | `substring_finder`, `pattern_set`, `pattern_scanner`, `suffix_array` | Search for one text, many texts at once, or often in one text |
 | `text_diff.hpp` | `diff`, `write_unified`, `apply_unified`, `edit_distance`, `closest` | What is different between two texts, as a list or a patch |
 | `trace_context.hpp` | `trace_context`, `find_trace_state`, `set_trace_state` | Which request a piece of work belongs to, across services: the `traceparent` and `tracestate` headers |
@@ -5566,6 +5567,32 @@ reloco::closest("stauts", commands, memory.as_span());          // did you mean 
 - `diff` finds the fewest changes (Myers, in linear memory) of lines, bytes or anything with `==`. Two long texts with
   nothing in common take time in proportion to the product of their lengths.
 - `apply_unified` looks for the nearest place where a part fits, if the lines have moved; `not_found` if there is none.
+
+## `range_query.hpp`
+
+`include/reloco/range_query.hpp`
+
+The sum, the least or anything else of a part of a sequence, in a few steps. In memory of the caller.
+
+```cpp
+reloco::array<std::uint64_t, 1000> room{};
+reloco::fenwick_tree<std::uint64_t> bytes(room.as_span());
+bytes.add(17, 300);
+bytes.sum(10, 20);                                            // of the values 10 to 19
+bytes.find(5000);                                             // the value within which the sum reaches 5000
+
+reloco::array<int, reloco::segment_tree<int>::memory_for(1000)> nodes;
+reloco::segment_tree<int, reloco::range_min<int>> best(1000, nodes.as_span());
+best.set(17, 4);
+best.query(10, 20);                                           // the least of these
+best.end_of(10, [](int least) { return least >= 5; });        // so far from 10 on all are 5 or more
+```
+
+| | Memory for n values | Change | Question | For |
+|---|---|---|---|---|
+| `fenwick_tree` | n | log n | log n | sums |
+| `segment_tree` | 2 n to 4 n | log n | log n | whatever can be put together from its parts, in their order |
+| `range_table` | n log n | no | 1 | the least, the largest, and what else may count a value twice |
 
 ## `snmp.hpp`
 
