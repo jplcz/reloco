@@ -389,6 +389,7 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/worklist.hpp>
 #include <reloco/undo_log.hpp>
 #include <reloco/scoped_map.hpp>
 #include <reloco/interner.hpp>

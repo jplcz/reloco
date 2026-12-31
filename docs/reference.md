@@ -46,6 +46,7 @@ where, not a tutorial.
 | `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
 | `scoped_map.hpp` | `scoped_map<Key, T>` | A map whose newer entries hide older ones until their scope ends |
 | `undo_log.hpp` | `undo_log<Change>`, `undo_vector<T>` | Trying something and going back: snapshots of any structure, and a vector that has them |
+| `worklist.hpp` | `worklist`, `ordered_worklist` | What is still to be done, nothing twice: the oldest or the lowest number first |
 | `typed_index.hpp` | `typed_index<Tag>`, `index_vector<Id, T>`, `index_map<Id, T>` | Numbers of things that cannot be mixed up, the vector they index, and further tables about the same things |
 | `list_pool.hpp` | `list_pool<T>`, `pooled_list<T>` | Very many short lists of numbers in one piece of memory; a list is 32 bits |
 | `flash_store.hpp` | `flash_store<Flash>`, `flash_geometry` | Named settings in flash memory that survive a loss of power at any moment, with wear levelling |
@@ -4516,6 +4517,24 @@ log.roll_back(start, [&](const change &c) noexcept { parent[c.node] = c.old_pare
 
 Snapshots are inside of each other. `commit` keeps the changes, which an outer snapshot can still undo; nothing is
 recorded while there is none.
+
+## `worklist` and `ordered_worklist`
+
+`include/reloco/worklist.hpp`
+
+Work that makes more work, until nothing changes any more: each number waits at most once.
+
+```cpp
+reloco::worklist todo(alloc);
+RELOCO_RETURN_IF_ERROR(todo.try_resize(nodes.size()));     // for the numbers below that
+todo.push_all();
+while (const auto node = todo.pop()) {
+  if (update(*node))
+    for (const auto user : users_of(*node)) todo.push(user); // no matter whether it waits already
+}
+```
+
+`push` tells whether the number did not wait already. An item may be added again as soon as it was taken.
 
 ## `slot_map<T>` / `slot_key`
 
