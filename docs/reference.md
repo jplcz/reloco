@@ -199,6 +199,7 @@ where, not a tutorial.
 | `compact_graph.hpp` | `compact_graph`, `post_order`, `reverse_post_order` | A graph in two arrays, the same the other way round, and the order of a search in depth |
 | `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch` | About how many different values went by, and how often each, in little fixed memory |
+| `text_search.hpp`, `suffix_array.hpp` | `substring_finder`, `pattern_set`, `pattern_scanner`, `suffix_array` | Search for one text, many texts at once, or often in one text |
 | `trace_context.hpp` | `trace_context`, `find_trace_state`, `set_trace_state` | Which request a piece of work belongs to, across services: the `traceparent` and `tracestate` headers |
 | `nmea.hpp` | `nmea::receiver`, `nmea::sentence`, `nmea::fix`, `nmea::motion`, `nmea::writer` | The sentences of GPS receivers and ship instruments (NMEA 0183), without floating point |
 | `cordic.hpp` | `angle32`, `sin_cos`, `to_polar` | Sine, cosine, angle and length of a vector, without floating point |
@@ -5517,6 +5518,31 @@ the end of the connection. `e->data` lies in the memory of the connection until 
 - A browser asks by HTTP/3 only once it was told so: by the header `alt-svc: h3=":443"` of an answer by HTTP/2 or 1.1.
 
 Not there: server push and priorities.
+
+## `text_search.hpp` / `suffix_array.hpp`
+
+`include/reloco/text_search.hpp`, `include/reloco/suffix_array.hpp`
+
+Searches whose time only grows with the length of the text, whatever is in it. In memory of the caller.
+
+```cpp
+constexpr reloco::substring_finder boundary("\r\n--frame");     // prepared once, and used often
+std::size_t at = boundary.find(body);                           // or string_view::npos
+
+reloco::pattern_storage<32> memory;                             // a node for each byte of the patterns, and one more
+auto set = reloco::pattern_set::try_create(words, memory.rooms(), reloco::letter_case::ignored);
+set->search(line, [&](const reloco::pattern_match &m) noexcept { ++count[m.pattern]; });    // all, also overlapping
+auto first = set->find(line);                                   // the leftmost one, and of these the longest
+
+auto index = reloco::suffix_array::try_create(text, order, scratch);    // for many searches in one text
+for (std::uint32_t at : index->find("needle")) use(at);
+```
+
+| Class | For | Memory |
+|---|---|---|
+| `substring_finder` | One text; two-way algorithm | None |
+| `pattern_set`, `pattern_scanner` | Many texts at once, also in pieces; Aho and Corasick | 32 bytes for each byte of the patterns, and 1 KiB |
+| `suffix_array` | One text that is searched often; also its longest repetition | 4 bytes for each byte of the text, and 12 while it is made |
 
 ## `snmp.hpp`
 

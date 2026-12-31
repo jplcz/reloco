@@ -390,6 +390,8 @@
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/address_map.hpp>
+#include <reloco/suffix_array.hpp>
+#include <reloco/text_search.hpp>
 #include <reloco/quic.hpp>
 #include <reloco/quic_packet.hpp>
 #include <reloco/tpm2.hpp>
