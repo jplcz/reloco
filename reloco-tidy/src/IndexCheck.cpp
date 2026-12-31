@@ -351,11 +351,11 @@ void IndexCheck::check(const MatchFinder::MatchResult &result) {
            e->isValueDependent();
   };
   if (const auto *as = result.Nodes.getNodeAs<ArraySubscriptExpr>("subscript")) {
-    if (!outside(as) && !llvm::isa<ArrayInitIndexExpr>(as->getIdx()) && regions_->contains(sm, as->getBeginLoc()))
-      index(as, as->getIdx(), sizeOf(as, ctx), ctx);
+    if (!outside(as) && !llvm::isa<ArrayInitIndexExpr>(as->getIdx()))
+      index(as, as->getIdx(), sizeOf(as, ctx), ctx, regions_->contains(sm, as->getBeginLoc()));
   } else if (const auto *call = result.Nodes.getNodeAs<CXXMemberCallExpr>("at")) {
     if (!outside(call) && regions_->contains(sm, call->getExprLoc()))
-      index(call, call->getArg(0), sizeOf(call->getMethodDecl()->getParent()), ctx);
+      index(call, call->getArg(0), sizeOf(call->getMethodDecl()->getParent()), ctx, true);
   } else if (const auto *cast = result.Nodes.getNodeAs<ImplicitCastExpr>("cast")) {
     if (!outside(cast))
       widened(cast, ctx);
@@ -383,7 +383,8 @@ void IndexCheck::check(const MatchFinder::MatchResult &result) {
   }
 }
 
-void IndexCheck::index(const Expr *use, const Expr *index, std::optional<std::uint64_t> size, ASTContext &ctx) {
+void IndexCheck::index(const Expr *use, const Expr *index, std::optional<std::uint64_t> size, ASTContext &ctx,
+                       bool nothingChecks) {
   const Expr *plain = withoutCasts(index, ctx);
   if (!plain->getType()->isIntegralOrEnumerationType() || neverRuns(use, ctx))
     return;
@@ -393,13 +394,18 @@ void IndexCheck::index(const Expr *use, const Expr *index, std::optional<std::ui
     return;
   const SourceLocation at = index->getExprLoc();
   const unsigned key = ctx.getSourceManager().getExpansionLoc(at).getRawEncoding();
+  // Where the program checks it, only a limit of the index itself is enough: the parts of a sum may have others that
+  // are not seen.
+  const auto *sum = llvm::dyn_cast<BinaryOperator>(plain);
+  if (!nothingChecks && (ranges.neverRuns() || (sum && sum->getOpcode() != BO_And && sum->getOpcode() != BO_Rem)))
+    return;
   if (size && r->stated && r->hi >= ValueRange::Int(*size)) {
     if (reported_.insert(key).second)
       diag(at, "the index can be %0 by its own limits, but the array has %1 elements") << text(r->hi) << text(*size);
     return;
   }
-  if (r->lo < 0 && llvm::isa<DeclRefExpr, MemberExpr>(plain) && ranges.checkedAbove(plain) && !ranges.changed(plain) &&
-      ranges.neverComparedBelow(plain) && reported_.insert(key).second)
+  if (nothingChecks && r->lo < 0 && llvm::isa<DeclRefExpr, MemberExpr>(plain) && ranges.checkedAbove(plain) &&
+      !ranges.changed(plain) && ranges.neverComparedBelow(plain) && reported_.insert(key).second)
     diag(at, "a signed index that is checked against its upper limit, but not against 0: a negative one is outside "
              "too; use an unsigned type, or check both");
 }
@@ -632,10 +638,12 @@ void IndexCheck::outOfRange(const CallExpr *call, ASTContext &ctx) {
     return;
   const auto first = constant(args[0], ctx);
   const auto second = args.size() > 1 ? constant(args[1], ctx) : std::nullopt;
-  if (!first && !second)
-    return;
   const auto size = knownSize(range, ctx);
   if (!size)
+    return;
+  if (op && !first) // `i <= 8 ? a[i] : 0`
+    return index(call, args[0], size, ctx, false);
+  if (!first && !second)
     return;
   const bool takesOffset = name == "subspan";
   const Expr *wrong = nullptr;

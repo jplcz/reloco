@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// reloco-surprise (rules P1 to P7): code that compiles, and does something else than it says. Each report names what
+// reloco-surprise (rules P1 to P8): code that compiles, and does something else than it says. Each report names what
 // happens, and what to write instead:
 //
 //  * moves that copy (`std::move` of something const), and a moved-from optional that a destructor takes for a full
@@ -12,7 +12,8 @@
 //    a sum in the type of its start value, a slice of a derived object;
 //  * copies that look like references: `const pair<K, V> &` over a map, `auto` of a vector<bool>'s element;
 //  * a std::thread that nobody joins, which ends the program;
-//  * the default allocator, where another one was given.
+//  * the default allocator, where another one was given;
+//  * SIZE_MAX, npos or -1 for "there is none", taken for a number, and shifts and differences out of range.
 //
 // Option reloco-surprise.Strict (off): also `map[key]` that is only read, an optional ordered against a value, and
 // tables of names whose hash everyone can compute.
@@ -23,9 +24,11 @@
 
 #include "clang-tidy/ClangTidyCheck.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 
 #include <memory>
+#include <optional>
 
 namespace reloco::tidy {
 
@@ -83,6 +86,19 @@ private:
   // SurpriseAllocator.cpp
   void otherAllocator(const clang::FunctionDecl *fn);
 
+  // SurpriseMarkers.cpp
+  // A value that stands for "there is none", and the function it comes from or the variable that has it.
+  struct Marker {
+    ValueRange::Int value = 0;
+    const clang::FunctionDecl *from = nullptr;
+    const clang::VarDecl *variable = nullptr;
+  };
+  std::optional<Marker> marker(const clang::Expr *e, const clang::Expr *use, clang::ASTContext &ctx, unsigned depth);
+  std::optional<Marker> returnedMarker(const clang::FunctionDecl *fd, clang::ASTContext &ctx, unsigned depth);
+  bool takenUnasked(const clang::ParmVarDecl *p, const clang::FunctionDecl *def, clang::ASTContext &ctx);
+  void unasked(const clang::Expr *e, clang::ASTContext &ctx);
+  void impossible(const clang::BinaryOperator *b, clang::ASTContext &ctx);
+
   // SurpriseHabits.cpp
   void addedUp(const clang::BinaryOperator *b);
   void padding(const clang::CallExpr *c, clang::ASTContext &ctx);
@@ -98,6 +114,9 @@ private:
 
   std::unique_ptr<Changes> changes_;
   std::shared_ptr<UnsafeRegions> regions_ = std::make_shared<UnsafeRegions>();
+
+  llvm::DenseMap<const clang::FunctionDecl *, std::optional<Marker>> markers_;
+  llvm::DenseMap<const clang::ParmVarDecl *, bool> taken_;
 
   bool strict_;
   llvm::DenseSet<unsigned> reported_;

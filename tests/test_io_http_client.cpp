@@ -285,7 +285,12 @@ TEST_F(IoHttpClientTest, KindsOfResponses) {
 TEST_F(IoHttpClientTest, Redirects) {
   const server other([](const std::string &q) { return ok(q); });
   const server s([there = other.url("/there")](const std::string &q) -> answer {
-    const std::string path = q.substr(q.find(' ')).substr(1, q.find(" HTTP") - q.find(' ') - 1);
+    const std::size_t from = q.find(' ');
+    const std::size_t to = q.find(" HTTP");
+    if (from == std::string::npos || to == std::string::npos) {
+      return ok("");
+    }
+    const std::string path = q.substr(from + 1, to - from - 1);
     if (path == "/a/1") {
       return redirect(302, "../b?x");
     }

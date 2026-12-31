@@ -831,6 +831,14 @@ std::optional<ValueRange> Ranges::plain(const Expr *e, unsigned depth, bool stab
         return ValueRange{std::min(l->lo, r->lo), std::min(l->hi, r->hi), l->hi <= r->hi ? l->stated : r->stated};
       return ValueRange{std::max(l->lo, r->lo), std::max(l->hi, r->hi), l->hi >= r->hi ? l->stated : r->stated};
     }
+    // array<T, N>
+    if (const auto *m = llvm::dyn_cast<CXXMethodDecl>(fd); m && call->getNumArgs() == 0 && name == "size")
+      if (const auto *s = llvm::dyn_cast<ClassTemplateSpecializationDecl>(m->getParent());
+          s && s->getName() == "array" && s->getTemplateArgs().size() == 2 &&
+          s->getTemplateArgs()[1].getKind() == TemplateArgument::Integral) {
+        const Int n = toInt(s->getTemplateArgs()[1].getAsIntegral());
+        return ValueRange{n, n, true};
+      }
     // What is in memory: no object is larger than half of the address space.
     if (const auto *m = llvm::dyn_cast<CXXMethodDecl>(fd);
         m && call->getNumArgs() == 0 && type->lo == 0 &&
@@ -872,7 +880,35 @@ std::optional<ValueRange> Ranges::eval(const Expr *e, unsigned depth, bool stabl
         *r = next;
     }
   }
-  return r->lo <= r->hi ? *r : before; // conditions that exclude each other: code that never runs
+  if (r->lo > r->hi) { // conditions that exclude each other
+    never_ = true;
+    return before;
+  }
+  onSteps(e, *r);
+  return *r;
+}
+
+void Ranges::onSteps(const Expr *e, ValueRange &r) {
+  const auto *d = llvm::dyn_cast<DeclRefExpr>(e);
+  const auto *vd = d ? llvm::dyn_cast<VarDecl>(d->getDecl()) : nullptr;
+  if (!vd || !vd->isLocalVarDecl() || llvm::isa<ParmVarDecl>(vd) || !vd->getInit())
+    return;
+  const std::vector<const Expr *> &changes = changes_.of(body_, vd);
+  const DynTypedNodeList up = ctx_.getParents(*vd);
+  const auto *ds = up.empty() ? nullptr : up[0].get<DeclStmt>();
+  if (changes.size() != 1 || !ds)
+    return;
+  const DynTypedNodeList up2 = ctx_.getParents(*ds);
+  const auto *loop = up2.empty() ? nullptr : up2[0].get<ForStmt>();
+  const auto *inc = loop && loop->getInit() == ds && loop->getInc()
+                        ? llvm::dyn_cast<BinaryOperator>(loop->getInc()->IgnoreParenImpCasts())
+                        : nullptr;
+  if (!inc || inc->getOpcode() != BO_AddAssign || inc->getLHS()->IgnoreParens() != changes[0])
+    return;
+  const std::optional<Int> first = constantOf(vd->getInit(), ctx_);
+  const std::optional<Int> step = constantOf(inc->getRHS(), ctx_);
+  if (first && step && *step > 1 && r.stated && r.hi >= *first)
+    r.hi = *first + (r.hi - *first) / *step * *step;
 }
 
 bool Ranges::checkedAbove(const Expr *e) {

@@ -42,7 +42,7 @@ public:
 
 private:
   void index(const clang::Expr *use, const clang::Expr *index, std::optional<std::uint64_t> size,
-             clang::ASTContext &ctx);
+             clang::ASTContext &ctx, bool nothingChecks);
   void widened(const clang::ImplicitCastExpr *cast, clang::ASTContext &ctx);
 
   void sizeArgument(const clang::CallExpr *call, clang::ASTContext &ctx);

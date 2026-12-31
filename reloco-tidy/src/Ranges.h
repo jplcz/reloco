@@ -59,6 +59,9 @@ public:
   // condition (`n <= size - at` for `at + n`, `at <= size` for `size - at`).
   bool stays(const clang::BinaryOperator *b);
 
+  // The conditions exclude each other, as far as they were needed so far: this code never runs.
+  bool neverRuns() const { return never_; }
+
   static std::optional<ValueRange> ofType(clang::QualType t, const clang::ASTContext &ctx);
 
 private:
@@ -76,6 +79,8 @@ private:
   std::optional<ValueRange> binary(const clang::BinaryOperator *b, unsigned depth, bool stable);
   std::optional<ValueRange> returned(const clang::FunctionDecl *fd, unsigned depth);
   bool atMost(const clang::Expr *e, clang::BinaryOperatorKind op, const clang::Expr *by, unsigned depth);
+  // The counter of a loop with a constant step is only ever its first value and whole steps from there.
+  void onSteps(const clang::Expr *e, ValueRange &r);
   bool counts(const clang::VarDecl *vd, const std::vector<const clang::Expr *> &changes, unsigned depth);
   std::optional<ValueRange> variable(const clang::VarDecl *vd, unsigned depth);
   bool holds(const Fact &f, const clang::Expr *e, bool stable);
@@ -86,6 +91,7 @@ private:
   Changes &changes_;
   const clang::Expr *use_;
   unsigned calls_;
+  bool never_ = false;
   const clang::Stmt *body_ = nullptr; // of the outermost function
   std::vector<Fact> facts_;
   llvm::SmallVector<const clang::Stmt *, 4> loops_; // around the use, the innermost first

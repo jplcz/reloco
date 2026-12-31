@@ -34,7 +34,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [A1](#core-a1-returned-alias) | A function whose result borrows an argument lends that argument to the caller: the caller may not let it die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 8 good |
 | [A2](#core-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object, or the next store that replaces the borrow. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 10 good |
 | [B1](#core-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path. | borrow, send-sync, static-string, uninit, unsafe | 34 bad, 24 good |
-| [B2](#core-b2-aliased-arguments) | An argument the callee may change may not alias another argument of the same call, the object a member is called on included: while the call runs, the other arguments' borrows are held. | borrow, send-sync, static-string, uninit, unsafe | 12 bad, 10 good |
+| [B2](#core-b2-aliased-arguments) | An argument the callee may change may not alias another argument of the same call, the object a member is called on included: while the call runs, the other arguments' borrows are held. | borrow, send-sync, static-string, uninit, unsafe | 18 bad, 14 good |
 | [B3](#core-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 14 bad, 9 good |
 | [B4](#core-b4-escape) | A function may not let a borrow of its own locals or by-value parameters leave it: through its result, a parameter it writes through, the object it is a member of, or a global. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good |
 | [B5](#core-b5-use-after-move) | An object that was moved from may not be used again until it is assigned; a borrow of it taken before the move may not be used after it either. | borrow, send-sync, static-string, uninit, unsafe | 12 bad, 6 good |
@@ -117,6 +117,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [F2](#library-f2-bounded-calls) | A C function a facts entry declares safe over raw pointers is safe to call where each pointer argument shows what its parameter's form promises: a pointer and count from one bounded object (`&[T; n]`), a NUL-terminated string (`&CStr`), an object the code names (`&T`, `Out<T>`), or null (`Option<&T>`), and a handle the code holds (`Owned<T>`), which the call takes. | borrow, send-sync, static-string, uninit, unsafe | 13 bad, 9 good |
 | [P6](#library-p6-predictable-hash) | A table of names from outside hashes them with a key that nobody knows. | surprise | 1 bad, 1 good |
 | [P7](#library-p7-other-allocator) | Who was given an allocator passes it on, and does not take memory from the default one. | surprise | 3 bad, 3 good |
+| [P8](#library-p8-no-result) | A number that stands for "there is none" is no number, and one that by its own limits is out of range is never right. | index, surprise | 19 bad, 21 good |
 | [S2](#library-s2-raw-views) |  | unsafe | 4 bad, 2 good |
 | [X1](#library-x1-exemptions) | The one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good |
 | [X2](#library-x2-raw-pointers) | Making a raw pointer is safe; using one is unsafe code. | borrow, send-sync, static-string, uninit, unsafe, annotation | 3 bad, 4 good |
@@ -276,7 +277,7 @@ void good_copy_of_the_element() {
 }
 ```
 
-All cases: bad: `element_of_the_vector_it_grows`, `vector_appended_to_itself`, `closure_reading_the_vector_it_grows`, `named_closure_reading_the_vector_it_grows`, `holder_of_the_vector_it_grows`, `object_lent_by_a_call_takes_its_own_field`, `object_lent_by_a_call_takes_a_field_beside_it`, `object_lent_by_a_call_reads_a_field_beside_it`, `object_lent_by_a_function_takes_a_field_of_it`, `closure_that_writes_before_one_that_reads`, `closure_that_reads_before_one_that_writes`, `closures_by_value_that_write_and_read`; good: `copy_of_the_element`, `vector_appended_from_another`, `value_copied_before_the_call`, `closure_reading_another_vector`, `object_that_is_a_field_beside_the_argument`, `object_lent_by_a_call_and_other_places`, `references_handed_out_apart`, `closures_that_only_read`, `closures_of_different_variables`, `closure_that_reads_a_copy`.
+All cases: bad: `element_of_the_vector_it_grows`, `vector_appended_to_itself`, `closure_reading_the_vector_it_grows`, `named_closure_reading_the_vector_it_grows`, `holder_of_the_vector_it_grows`, `object_lent_by_a_call_takes_its_own_field`, `object_lent_by_a_call_takes_a_field_beside_it`, `object_lent_by_a_call_reads_a_field_beside_it`, `object_lent_by_a_function_takes_a_field_of_it`, `closure_that_writes_before_one_that_reads`, `closure_that_reads_before_one_that_writes`, `closures_by_value_that_write_and_read`, `closures_that_both_write`, `closures_that_both_change_an_owner`, `closures_that_write_one_field`, `closure_that_writes_a_field_of_what_another_one_reads`, `closure_that_writes_a_field_while_it_is_borrowed`, `closures_that_write_one_member`; good: `copy_of_the_element`, `vector_appended_from_another`, `value_copied_before_the_call`, `closure_reading_another_vector`, `object_that_is_a_field_beside_the_argument`, `object_lent_by_a_call_and_other_places`, `references_handed_out_apart`, `closures_that_write_their_own`, `closures_that_write_different_fields`, `named_closures_that_write_different_fields`, `closures_that_write_different_members`, `closures_that_only_read`, `closures_of_different_variables`, `closure_that_reads_a_copy`.
 
 <a id="core-b3-outlives"></a>
 
@@ -954,7 +955,7 @@ All cases: bad: `mutable_cache`, `mutable_container`, `mutable_in_template`; goo
 
 ### C20: Wrong index checks
 
-A check of an index has to be right. Safe code needs no rule for that: `array` and `span` check every index when the program runs. In unsafe code nothing does. An index without any check is what the reason given there vouches for, but one whose own check is wrong is a mistake: a signed index compared with its upper limit and never with 0, or a limit past the end of the array. And everywhere, a product or a sum that is computed in 32 bits and then widened may have wrapped before: a check that uses it checks the wrong number, and a loop that adds it may never end. So does a check of a value that is then read again from memory that others write, a size of an allocation that has wrapped, and a cast to a type that the limit just checked does not fit. A constant index, or a part of constant size, that a range of constant size does not have is wrong in safe code, too: the program stops each time it comes there.
+A check of an index has to be right. Safe code needs no rule for that: `array` and `span` check every index when the program runs. In unsafe code nothing does. An index without any check is what the reason given there vouches for, but one whose own check is wrong is a mistake: a signed index compared with its upper limit and never with 0, or a limit past the end of the array. And everywhere, a product or a sum that is computed in 32 bits and then widened may have wrapped before: a check that uses it checks the wrong number, and a loop that adds it may never end. So does a check of a value that is then read again from memory that others write, a size of an allocation that has wrapped, and a cast to a type that the limit just checked does not fit. A constant index, or a part of constant size, that a range of constant size does not have is wrong in safe code, too: the program stops each time it comes there. The same goes for an index whose own limit is too large (`i <= 8 ? a[i] : 0`).
 
 - **Rust:** an index is a `usize`, and `u32` does not become one without `as`; clippy's `indexing_slicing`, rustc's `unconditional_panic` for a constant index, overflow checks of debug builds.
 - **Prevents:** reads and writes in front of an array or behind it, and sizes and offsets that have wrapped.
@@ -3517,6 +3518,45 @@ result<numbers> passed(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
 ```
 
 All cases: bad: `a_parameter_is_forgotten`, `the_object_has_one`, `known_in_the_instantiation`; good: `it_is_passed_on`, `nobody_gave_one`, `filled_from_the_allocator`.
+
+<a id="library-p8-no-result"></a>
+
+### P8: No result
+
+A number that stands for "there is none" is no number, and one that by its own limits is out of range is never right.
+
+- A function that returns SIZE_MAX, npos or -1 beside places or counts: its result is no part of a sum, no index and no length before it was compared. `v[first + find(x)]` is the element before the first one, and no check of an index sees that. The same for a local that is npos until something is found, for what comes out of a result<T>, and for a function that is given it and counts with it. No object is larger than half of the address space, so for std::size_t each constant above that is none, SIZE_MAX - 1 or 1 << 63 as well, and for a signed type each below 0. Of an unsigned type that is narrower than a pointer it is only the greatest value: a uint32_t may count to 3 GiB.
+- A shift by up to all bits (`n <= 32`), an unsigned difference that is always below 0 (`if (n < 4) skip(n - 4)`), a divisor that is always 0, and in safe code, too, an index whose own limit is past the end of an array.
+
+One more than "none" is 0, and `s.rfind('/') + 1` may well mean that. As an index it is still the wrong element. The greatest number in place of a sum that is too large is no "none", and -1 beside 1 is an order or a side.
+
+- **Rust:** `Option<usize>` from find and position; overflow checks; `checked_shl`.
+- **Prevents:** CWE-129, CWE-191, CWE-253, CWE-369, CWE-393, CWE-823, CWE-1335.
+- **Derived:** from what the bodies that are seen return, up to a few calls deep, and the conditions before the use. Virtual functions and those without a body say nothing.
+- **Declared:** nothing. A function that returns `optional<std::size_t>` cannot be used wrongly.
+- **Checks:** `reloco-index`, `reloco-surprise`
+- **Spec:** `reloco-tidy/spec/library/P8_no_result.cpp`
+
+Reported (`marker_added_up`):
+
+```cpp
+int marker_added_up(const numbers &all, const room &r, std::size_t n) noexcept {
+  return all[r.first + place_of(n)]; // expect: reloco-surprise
+}
+```
+
+Accepted (`marker_compared_first`):
+
+```cpp
+int marker_compared_first(const numbers &all, const room &r, std::size_t n) noexcept {
+  const std::size_t place = place_of(n);
+  if (place == outside)
+    return 0;
+  return all[r.first + place];
+}
+```
+
+All cases: bad: `marker_added_up`, `marker_in_a_local`, `marker_as_index`, `marker_as_length`, `marker_handed_on`, `marker_below_zero`, `marker_through_result`, `marker_given_to_a_function`, `nothing_found`, `position_that_is_npos`, `almost_the_greatest`, `more_than_an_object_can_have`, `error_number_below_zero`, `shift_by_all_bits`, `shift_with_a_wide_mask`, `always_below_zero`, `always_divided_by_zero`, `limit_past_the_end`, `mask_past_the_end`; good: `marker_compared_first`, `marker_bounded_from_above`, `marker_only_compared`, `marker_given_to_who_asks`, `result_compared`, `something_found`, `set_before_the_use`, `behind_the_last_or_at_the_start`, `up_to_the_first_or_all`, `one_or_the_other`, `large_number_of_a_smaller_type`, `largest_size`, `same_call_compared`, `which_of_two`, `which_side`, `more_than_any_room`, `within_the_limits`, `whole_steps`, `as_many_as_it_has`, `never_reached`, `around_the_end`.
 
 <a id="library-s2-raw-views"></a>
 

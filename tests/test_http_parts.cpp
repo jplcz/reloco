@@ -336,7 +336,9 @@ TEST(HttpAuth, DigestBothWays) {
                            text(http::write_digest_challenge(room, "it, em", nonce->view(), true, algorithm));
       if (session) {
         const std::string name = algorithm == http::digest_algorithm::md5 ? std::string("MD5") : std::string("SHA-256");
-        header.insert(header.find(name) + name.size(), "-sess");
+        const std::size_t at = header.find(name);
+        ASSERT_NE(at, std::string::npos);
+        header.insert(at + name.size(), "-sess");
       }
       header += ", Other x=1, nonce=5";
       const auto c = http::digest_challenge::parse(string_view(header));

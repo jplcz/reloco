@@ -100,6 +100,7 @@ add_library(reloco-tidy MODULE
     src/SurpriseCheck.cpp
     src/SurpriseHabits.cpp
     src/SurpriseLogic.cpp
+    src/SurpriseMarkers.cpp
     src/SurpriseNumbers.cpp
     src/Ranges.cpp
     src/StaticString.cpp

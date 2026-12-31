@@ -31,6 +31,10 @@ How to read the tables:
 | `for (at = 0; at != size; at += n)`, `if (at == size) break;` | A step over the end, and the loop goes on behind it | 835, 125 | | surprise (P2), also in unsafe code; write `<` |
 | `room - used > 0` with unsigned numbers | True also if `used` is larger | 191 | | surprise (P2) |
 | `len > limit - used` | The difference wraps, and any length passes | 191 | [CVE-2022-0185][] (Linux), [CVE-2021-31956][] (NTFS) | surprise (P2), if nothing was compared before |
+| `v[first + find(x)]`, where `find` returns `SIZE_MAX` or -1 for none | The sum wraps to the element before, and the check of the index passes | 253, 393, 823 | | surprise (P8), also in unsafe code; return `optional<size_t>` |
+| `if (n < 4) skip(n - 4)` | By its own condition always a very large number | 191 | | surprise (P8) |
+| `if (n <= 32) x << n` | A shift by all bits is undefined | 1335, 758 | | surprise (P8) |
+| `i <= 8 ? a[i] : 0` of 8 elements | One element too many | 193, 125 | | index (C20), also in unsafe code; run time |
 | `v.size() - 1` with an empty `v` | A very large number | 191 | | surprise (P2), in a comparison |
 | `if (at + n <= size)`, `size_t end = at + n;` | The sum wraps, and the check passes | 190, 787 | | index (C20), also in unsafe code, unless the values show that it fits |
 | `w * h * 4` in 32 bits, then a size | The buffer is too small | 190, 680 | [CVE-2015-1538][] (Stagefright), [CVE-2018-14634][] (Linux) | index (C20), if it is widened to 64 bits |

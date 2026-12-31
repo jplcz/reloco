@@ -468,8 +468,11 @@ RELOCO_API result<std::size_t> zstd_decoder::read_huffman_table(span<const std::
     return reloco::unexpected(error::bad_message);
   }
   const unsigned log = (detail::zstd::highest_bit(sum) & 31U) + 1U;
+  if (log > detail::zstd::max_huffman_bits) {
+    return reloco::unexpected(error::bad_message);
+  }
   const std::uint32_t rest = (1U << log) - sum; // is that of the last symbol, which has to fill it up
-  if (log > detail::zstd::max_huffman_bits || (rest & (rest - 1U)) != 0) {
+  if ((rest & (rest - 1U)) != 0) {
     return reloco::unexpected(error::bad_message);
   }
   weights_[count] = static_cast<std::uint8_t>(detail::zstd::highest_bit(rest) + 1U);

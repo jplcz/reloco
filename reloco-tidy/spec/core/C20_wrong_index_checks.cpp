@@ -10,7 +10,8 @@
 // end. So does a check of a value that is then read again from memory that others write, a size of an allocation that
 // has wrapped, and a cast to a type that the limit just checked does not fit. A constant
 // index, or a part of constant size, that a range of constant size does not have is wrong in safe code, too: the
-// program stops each time it comes there.
+// program stops each time it comes there. The same goes for an index whose own limit is too large (`i <= 8 ? a[i] :
+// 0`).
 //
 // Rust:      an index is a `usize`, and `u32` does not become one without `as`; clippy's `indexing_slicing`,
 //            rustc's `unconditional_panic` for a constant index, overflow checks of debug builds.
