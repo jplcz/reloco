@@ -370,6 +370,34 @@ QUIC_TEST(Quic, StoppedStreamsLeaveNothing) { // although the other side had sen
   }
 }
 
+// The other side gives up what it had not sent, or what was lost: that comes never.
+QUIC_TEST(Quic, StoppedStreamsLeaveNothingOnABadNetwork) {
+  wire::conditions c;
+  c.lost = 20;
+  c.slowest = 20;
+  world<Block> w(14, c);
+  ASSERT_TRUE(w.connect());
+  const reloco::array<std::byte, 4000> some{};
+  int streams = 0;
+  for (int turn = 0; streams < 100; ++turn) {
+    ASSERT_LT(turn, 5000) << streams; // or else one after the other is lost
+    while (const auto id = w.client.open(quic::direction::send_only)) {
+      ++streams;
+      (void)w.client.write(*id, some.as_span(), true);
+    }
+    for (quic::event e = w.server.next(); e.kind != event_kind::none; e = w.server.next()) {
+      ASSERT_NE(e.kind, event_kind::closed);
+      if (e.kind == event_kind::readable) {
+        w.server.stop(e.stream, 1);
+      }
+    }
+    for (quic::event e = w.client.next(); e.kind != event_kind::none; e = w.client.next()) {
+      ASSERT_NE(e.kind, event_kind::closed);
+    }
+    w.step_until(w.now + 10);
+  }
+}
+
 QUIC_TEST(Quic, MoreSmallPacketsThanRecords) { // 64 of them, and all may be lost
   for (const bool lost : {false, true}) {
     world<Block> w(13);

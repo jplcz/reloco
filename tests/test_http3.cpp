@@ -703,7 +703,7 @@ QUIC_TEST(Http3, HeadersThatWaitForTheTable) {
   EXPECT_EQ((code_for<Block, 1024>(true, both, these(1, 3, 0xFF, 0, 0x80))), 0x200U);    // more than there can be
 }
 
-http3::request_head pushed(string_view target RELOCO_LIFETIMEBOUND) {
+[[maybe_unused]] http3::request_head pushed(string_view target RELOCO_LIFETIMEBOUND) {
   http3::request_head head;
   head.target = target;
   head.authority = "example.org";
@@ -770,11 +770,11 @@ template <typename Block, std::size_t Table> void one_push() {
 QUIC_TEST(Http3, Pushes) { one_push<Block, 0>(); }
 QUIC_TEST(Http3, PushesWithATable) { one_push<Block, 512>(); }
 
-QUIC_TEST(Http3, ManyPushesOnABadNetwork) {
+template <typename Block> void many_pushes(std::uint64_t slowest) {
   world<Block, 512, 2> w;
   w.net.how.lost = 10;
   w.net.how.doubled = 10;
-  w.net.how.slowest = 15;
+  w.net.how.slowest = slowest;
   w.client.allow_pushes(2);
   while (!w.client.request({}, true)) {
     (void)wait(w, true, 1);
@@ -785,11 +785,13 @@ QUIC_TEST(Http3, ManyPushesOnABadNetwork) {
   int answered = 0;
   int ended = 0;
   int given_up = 0;
+  int known = 0; // one that is taken back before its promise comes is never heard of
   const std::string body(3000, 'x');
   std::map<std::uint64_t, std::size_t> got;
   reloco::optional<http3::stream_id> request;
   std::map<http3::stream_id, std::size_t> sent;
-  for (int turn = 0; ended + given_up < most; ++turn) {
+  for (int turn = 0; promised < most || ended + given_up < known || w.client.open() != 1 || w.server.open() != 1;
+       ++turn) {
     ASSERT_LT(turn, 20000) << promised << ' ' << answered << ' ' << ended << ' ' << given_up;
     for (;;) {
       const auto e = w.server.next(w.net.time());
@@ -834,6 +836,7 @@ QUIC_TEST(Http3, ManyPushesOnABadNetwork) {
         break;
       }
       const seen s = keep(*e);
+      known += s.kind == event_kind::promise ? 1 : 0;
       if (s.kind == event_kind::promise && *s.push % 5 == 0) {
         const auto refused = w.client.refuse_push(*s.push);
         EXPECT_TRUE(refused);
@@ -856,7 +859,30 @@ QUIC_TEST(Http3, ManyPushesOnABadNetwork) {
     w.step();
   }
   EXPECT_GT(ended, 30);
-  EXPECT_EQ(w.client.open(), 1U); // the request
+  EXPECT_EQ(ended + given_up, known);
+  EXPECT_LE(known, most);
+}
+QUIC_TEST(Http3, ManyPushesOnABadNetwork) {
+  for (std::uint64_t slowest = 5; slowest <= 40 && !testing::Test::HasFatalFailure(); ++slowest) {
+    many_pushes<Block>(slowest); // each has the parts come in other orders
+  }
+}
+
+QUIC_TEST(Http3, ThePushComesBeforeItsPromise) {
+  against<Block> w(false, http3::for_client(2));
+  w.session.allow_pushes(2);
+  ASSERT_TRUE(w.session.request({}, true));
+  (void)w.event();
+  (void)w.send(one_way, these(1, 0, 1, 3, 0, 0, 0xD9, 0, 2, 'h', 'i'), true); // push 0: 200, "hi"
+  EXPECT_EQ(w.event().kind, event_kind::none);
+  EXPECT_EQ(w.event().kind, event_kind::none); // it is seen a second time
+  w.send_on(0, these(5, 9, 0, 0, 0, 0xD1, 0xD7, 0xC1, 0x50, 1, 'w'), false);
+  const seen promise = w.event();
+  EXPECT_EQ(promise.kind, event_kind::promise);
+  const seen head = w.event();
+  EXPECT_EQ(head.kind, event_kind::response);
+  EXPECT_EQ(head.status, 200U);
+  EXPECT_EQ(head.push, reloco::optional<std::uint64_t>(0));
 }
 
 QUIC_TEST(Http3, BadPushes) {

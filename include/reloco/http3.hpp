@@ -934,7 +934,7 @@ private:
       break;
     case detail::role::pushed:
       if (!server_ && !is_told(slot)) { // what it is comes with the promise
-        room_.streams[slot].blocked = room_.streams[slot].look;
+        room_.streams[slot].blocked = room_.streams[slot].blocked || room_.streams[slot].look;
         room_.streams[slot].look = false;
         return {};
       }

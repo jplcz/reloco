@@ -1124,12 +1124,13 @@ private:
       const std::uint64_t code = r.varint();
       const std::uint64_t size = r.varint();
       const auto stream = r.good() ? stream_of(id, true, t) : nullopt;
-      if (stream && ends_at(*stream, size, size, t) && !rooms_.streams[*stream].reset_in &&
-          !rooms_.streams[*stream].end_read) {
+      if (stream && ends_at(*stream, size, size, t) && !rooms_.streams[*stream].reset_in) {
         data_consumed_ += size - rooms_.streams[*stream].in.base(); // nobody will read the rest
         rooms_.streams[*stream].reset_in = code;
+        rooms_.streams[*stream].reset_told = rooms_.streams[*stream].end_read; // nobody wants to know, either
         rooms_.streams[*stream].came = false;
         max_data_due();
+        free_if_done(*stream);
       }
       return true;
     }

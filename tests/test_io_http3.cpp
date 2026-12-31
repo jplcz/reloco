@@ -49,17 +49,17 @@ using reactor = io::reactor;
 using endpoint = io::quic_endpoint<reactor>;
 using bytes = std::vector<std::byte>;
 
-net::udp_socket udp() { return io::udp_bind({net::ipv4_address::loopback(), 0}).value(); }
+[[maybe_unused]] net::udp_socket udp() { return io::udp_bind({net::ipv4_address::loopback(), 0}).value(); }
 
 /** @brief The first bytes are the names of a connection, which must differ on one socket. */
-reloco::array<std::byte, 32> seed_of(std::uint8_t v) {
+[[maybe_unused]] reloco::array<std::byte, 32> seed_of(std::uint8_t v) {
   reloco::array<std::byte, 32> seed = quic_tests::seed_of(v);
   seed[0] = static_cast<std::byte>(v);
   seed[8] = static_cast<std::byte>(v + 128U);
   return seed;
 }
 
-bytes many(std::size_t size) {
+[[maybe_unused]] bytes many(std::size_t size) {
   bytes b;
   for (std::size_t i = 0; i < size; ++i) {
     b.push_back(static_cast<std::byte>(i * 7U & 0xFFU));

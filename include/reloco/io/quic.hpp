@@ -79,23 +79,20 @@ public:
   quic_member(const quic_member &) = delete;
   quic_member &operator=(const quic_member &) = delete;
 
-protected:
-  quic_member() noexcept = default;
-  ~quic_member() = default; // nobody destroys one by this type
-
-private:
-  template <typename Reactor> friend class io::quic_endpoint;
-
   [[nodiscard]] virtual bool owns(const quic::connection_id &to) const noexcept = 0;
   virtual void take(span<std::byte> datagram) noexcept = 0;
-  /** @brief The socket is free again. */
+  /** @brief The socket can send again. */
   virtual void socket_free() noexcept = 0;
   /** @brief The socket is of no use any more. */
   virtual void fail(error why) noexcept = 0;
 
-  pin_list_hook by_id_{};
-  pin_list_hook by_first_id_{};
-  pin_list_hook waits_{}; // to send
+  pin_list_hook by_id{};
+  pin_list_hook by_first_id{};
+  pin_list_hook waits{}; // to send
+
+protected:
+  quic_member() noexcept = default;
+  ~quic_member() = default; // nobody destroys one by this type
 };
 
 } // namespace detail
@@ -165,9 +162,9 @@ public:
     (void)ready_.post();
   }
   static void leave(const detail::quic_member &m) noexcept {
-    m.by_id_.unlink();
-    m.by_first_id_.unlink();
-    m.waits_.unlink();
+    m.by_id.unlink();
+    m.by_first_id.unlink();
+    m.waits.unlink();
   }
   /** @brief Has `socket_free` called once the socket is free. */
   void wait(const detail::quic_member &m) const noexcept { waiting_.push_back(m); }
@@ -256,7 +253,7 @@ private:
   void sent() const noexcept {
     out_.borrow_mut()->busy = false;
     for (optional<detail::quic_member &> m = waiting_.front(); m && !out_.borrow()->busy; m = waiting_.front()) {
-      m->waits_.unlink();
+      m->waits.unlink();
       m->socket_free(); // which may put it back, at the end
     }
   }
@@ -407,9 +404,9 @@ private:
 
   const Reactor &reactor_;
   const reloco::net::udp_socket &socket_;
-  array<pin_list<detail::quic_member, &detail::quic_member::by_id_>, buckets> by_id_{};
-  array<pin_list<detail::quic_member, &detail::quic_member::by_first_id_>, buckets> by_first_id_{};
-  pin_list<detail::quic_member, &detail::quic_member::waits_> waiting_{};
+  array<pin_list<detail::quic_member, &detail::quic_member::by_id>, buckets> by_id_{};
+  array<pin_list<detail::quic_member, &detail::quic_member::by_first_id>, buckets> by_first_id_{};
+  pin_list<detail::quic_member, &detail::quic_member::waits> waiting_{};
   cell<optional<error>> failure_{};
   cell<bool> failure_told_{false};
   typename Reactor::cancel_signal stop_; // destroyed after what waits for it
