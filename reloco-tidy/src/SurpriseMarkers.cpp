@@ -35,9 +35,16 @@ std::string text(Int v) {
 bool standsForNothing(const Expr *e, const ASTContext &ctx, Int &value) {
   const QualType t = e->getType();
   if (e->isValueDependent() || e->isTypeDependent() || !t->isIntegerType() || t->isBooleanType() ||
-      ctx.getTypeSize(t) < 16 || ctx.getTypeSize(t) > 64)
+      ctx.getTypeSize(t) > 64)
     return false;
   Expr::EvalResult r;
+  if (ctx.getTypeSize(t) < 16) {
+    // 0xFF is a byte like any other, but not if it is written as -1.
+    const Expr *inner = e->IgnoreParenCasts();
+    if (!t->isUnsignedIntegerType() || inner == e || !inner->getType()->isSignedIntegerType() ||
+        !inner->EvaluateAsInt(r, ctx) || !r.Val.getInt().isNegative())
+      return false;
+  }
   if (!e->EvaluateAsInt(r, ctx))
     return false;
   const llvm::APSInt &v = r.Val.getInt();
@@ -136,27 +143,53 @@ bool findsPosition(const Expr *e) {
 
 // Whether the function asks about the variable before @p at: in a comparison, in a call that answers with a bool, or
 // in one that is given what stands for nothing as well (`EXPECT_NE(at, npos)`).
-bool askedBefore(const VarDecl *v, const Expr *at, ASTContext &ctx) {
-  if (comparedBefore(v, at, ctx))
-    return true;
+// A question that has the same answer for @p none as for a number is no such question: `n == 0` if none is -1, and
+// `n < 0` of an unsigned one.
+bool askedBefore(const VarDecl *v, Int none, const Expr *at, ASTContext &ctx) {
   struct V : RecursiveASTVisitor<V> {
     ASTContext &ctx;
     const VarDecl *v;
+    Int none;
     SourceLocation at;
     bool found = false;
-    V(ASTContext &c, const VarDecl *d, SourceLocation l) : ctx(c), v(d), at(l) {}
+    V(ASTContext &c, const VarDecl *d, Int n, SourceLocation l) : ctx(c), v(d), none(n), at(l) {}
+    bool tells(const BinaryOperator *b) const {
+      const auto is = [&](const Expr *x) {
+        const auto *d = llvm::dyn_cast<DeclRefExpr>(x->IgnoreParenCasts());
+        return d && d->getDecl() == v;
+      };
+      const Expr *other = is(b->getLHS()) ? b->getRHS() : is(b->getRHS()) ? b->getLHS() : nullptr;
+      Expr::EvalResult r;
+      if (!other || other->isValueDependent() || !other->EvaluateAsInt(r, ctx))
+        return true;
+      const llvm::APSInt &k = r.Val.getInt();
+      if (b->isEqualityOp())
+        return k.extOrTrunc(64).getZExtValue() == static_cast<std::uint64_t>(none) || Int(k.getExtValue()) == none;
+      const bool below = other == b->getRHS() ? b->getOpcode() == BO_LT || b->getOpcode() == BO_GE
+                                              : b->getOpcode() == BO_GT || b->getOpcode() == BO_LE;
+      return !(k == 0 && below && v->getType()->isUnsignedIntegerType());
+    }
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      if (b->isComparisonOp() && ctx.getSourceManager().isBeforeInTranslationUnit(b->getOperatorLoc(), at) &&
+          mentions(b, v))
+        found |= tells(b);
+      return !found;
+    }
     bool VisitCallExpr(CallExpr *c) {
       const SourceManager &sm = ctx.getSourceManager();
       if (!sm.isBeforeInTranslationUnit(sm.getExpansionLoc(c->getBeginLoc()), sm.getExpansionLoc(at)) ||
           !llvm::any_of(c->arguments(), [&](const Expr *a) { return mentions(a, v); }))
         return true;
       Int none = 0;
+      const FunctionDecl *fd = c->getDirectCallee();
+      if (fd && fd->getDeclName().isIdentifier() && llvm::is_contained({"min", "clamp"}, fd->getName()))
+        found = true;
       found |= c->getType()->isBooleanType() || llvm::any_of(c->arguments(), [&](const Expr *a) {
                  return standsForNothing(withoutCasts(a, ctx), ctx, none);
                });
       return !found;
     }
-  } search(ctx, v, at->getBeginLoc());
+  } search(ctx, v, none, at->getExprLoc());
   const FunctionDecl *fn = functionOf(at, ctx);
   if (fn && fn->getBody())
     search.TraverseStmt(fn->getBody());
@@ -247,7 +280,12 @@ template <typename F> void usesOf(const Expr *e, const ASTContext &ctx, F each) 
     if (m->getName() == "unchecked_at")
       each(c->getArg(0), Use::index);
     else if (llvm::is_contained({"first", "last", "subspan", "remove_prefix", "remove_suffix"}, m->getName()))
-      each(c->getArg(0), Use::length);
+      for (const Expr *a : c->arguments())
+        if (!a->isDefaultArgument())
+          each(a, Use::length);
+  } else if (const auto *c = llvm::dyn_cast<CallExpr>(e)) {
+    if (const Expr *n = bytesTaken(c))
+      each(n, Use::length);
   }
 }
 
@@ -274,7 +312,15 @@ std::optional<SurpriseCheck::Marker> SurpriseCheck::marker(const Expr *e, const 
     return std::nullopt;
   std::optional<Marker> m;
   const VarDecl *v = localOf(e);
-  if (findsPosition(e)) {
+  if (const auto *cast = llvm::dyn_cast<CastExpr>(e); cast && e->getType()->isIntegerType() &&
+                                                      !e->getType()->isBooleanType() &&
+                                                      cast->getSubExpr()->getType()->isIntegerType()) {
+    // -1 as a size or as a uint16_t: the greatest value.
+    m = marker(cast->getSubExpr(), use, ctx, depth + 1);
+    const std::uint64_t bits = ctx.getTypeSize(e->getType());
+    if (m && bits <= 64 && e->getType()->isUnsignedIntegerType())
+      m->value = Int(static_cast<std::uint64_t>(m->value) & (~std::uint64_t(0) >> (64 - bits)));
+  } else if (findsPosition(e)) {
     m = Marker{ValueRange::Int(llvm::APInt::getAllOnes(ctx.getTypeSize(e->getType())).getZExtValue()),
                llvm::cast<CallExpr>(e)->getDirectCallee(), nullptr};
   } else if (const auto *q = llvm::dyn_cast<ConditionalOperator>(e)) {
@@ -306,12 +352,12 @@ std::optional<SurpriseCheck::Marker> SurpriseCheck::marker(const Expr *e, const 
       }
       m = Marker{value, nullptr, v};
     }
-    if (m && askedBefore(v, use, ctx))
+    if (m && askedBefore(v, m->value, use, ctx))
       return std::nullopt;
   }
   if (m && llvm::isa<CallExpr>(e) && sameCallCompared(e, ctx))
     return std::nullopt;
-  if (!m || !number->getType()->isIntegerType())
+  if (!m || !number->getType()->isIntegerType() || llvm::isa<CastExpr>(e))
     return m;
   const std::optional<ValueRange> r = Ranges(ctx, changes(ctx), use).of(number);
   if (r && (r->hi < m->value || r->lo > m->value))
@@ -446,7 +492,8 @@ bool SurpriseCheck::takenUnasked(const ParmVarDecl *p, const FunctionDecl *def, 
         return true;
       usesOf(e, ctx, [&](const Expr *x, Use u) {
         const auto *d = llvm::dyn_cast<DeclRefExpr>(withoutCasts(x, ctx));
-        if (found || u == Use::next || !d || d->getDecl() != p || askedBefore(p, x, ctx))
+        if (found || u == Use::next || !d || d->getDecl() != p || comparedBefore(p, x, ctx) ||
+            askedBefore(p, -1, x, ctx))
           return;
         const std::optional<ValueRange> r = Ranges(ctx, check.changes(ctx), x).of(d);
         const std::optional<ValueRange> all = Ranges::ofType(p->getType(), ctx);

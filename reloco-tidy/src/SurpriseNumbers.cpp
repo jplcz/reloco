@@ -441,7 +441,14 @@ void SurpriseCheck::compare(const BinaryOperator *b, ASTContext &ctx) {
     const bool loopLess = step && step->isDecrementOp() && more && namedIn(step->getSubExpr()) == more &&
                           side == b->getLHS() && (b->getOpcode() == BO_GT || b->getOpcode() == BO_GE) &&
                           d->getRHS()->EvaluateAsInt(v, ctx);
-    if (!limitLess && !sizeLess && !loopLess && !strict_)
+    // `len - 1 - start >= want`: a length that was given, less its header.
+    const auto *head = llvm::dyn_cast<BinaryOperator>(d->getLHS()->IgnoreParenImpCasts());
+    const auto *given = head && head->getOpcode() == BO_Sub && head->getRHS()->EvaluateAsInt(v, ctx)
+                            ? llvm::dyn_cast<DeclRefExpr>(head->getLHS()->IgnoreParenImpCasts())
+                            : nullptr;
+    const bool headerLess = given && llvm::isa<ParmVarDecl>(given->getDecl()) &&
+                            !comparedBefore(given->getDecl(), b, ctx) && less && llvm::isa<VarDecl>(less);
+    if (!limitLess && !sizeLess && !loopLess && !headerLess && !strict_)
       continue;
     if (once(d->getOperatorLoc()))
       diag(d->getOperatorLoc(), "the difference wraps if the right side is larger, and the check passes when it should "

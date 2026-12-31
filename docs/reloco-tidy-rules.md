@@ -118,6 +118,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [P6](#library-p6-predictable-hash) | A table of names from outside hashes them with a key that nobody knows. | surprise | 1 bad, 1 good |
 | [P7](#library-p7-other-allocator) | Who was given an allocator passes it on, and does not take memory from the default one. | surprise | 3 bad, 3 good |
 | [P8](#library-p8-no-result) | A number that stands for "there is none" is no number, and one that by its own limits is out of range is never right. | index, surprise | 19 bad, 21 good |
+| [P9](#library-p9-wrong-lengths) | A length or a place that is right for every input but one, and nobody asked about that one. | index, surprise | 14 bad, 13 good |
 | [S2](#library-s2-raw-views) |  | unsafe | 4 bad, 2 good |
 | [X1](#library-x1-exemptions) | The one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good |
 | [X2](#library-x2-raw-pointers) | Making a raw pointer is safe; using one is unsafe code. | borrow, send-sync, static-string, uninit, unsafe, annotation | 3 bad, 4 good |
@@ -3557,6 +3558,49 @@ int marker_compared_first(const numbers &all, const room &r, std::size_t n) noex
 ```
 
 All cases: bad: `marker_added_up`, `marker_in_a_local`, `marker_as_index`, `marker_as_length`, `marker_handed_on`, `marker_below_zero`, `marker_through_result`, `marker_given_to_a_function`, `nothing_found`, `position_that_is_npos`, `almost_the_greatest`, `more_than_an_object_can_have`, `error_number_below_zero`, `shift_by_all_bits`, `shift_with_a_wide_mask`, `always_below_zero`, `always_divided_by_zero`, `limit_past_the_end`, `mask_past_the_end`; good: `marker_compared_first`, `marker_bounded_from_above`, `marker_only_compared`, `marker_given_to_who_asks`, `result_compared`, `something_found`, `set_before_the_use`, `behind_the_last_or_at_the_start`, `up_to_the_first_or_all`, `one_or_the_other`, `large_number_of_a_smaller_type`, `largest_size`, `same_call_compared`, `which_of_two`, `which_side`, `more_than_any_room`, `within_the_limits`, `whole_steps`, `as_many_as_it_has`, `never_reached`, `around_the_end`.
+
+<a id="library-p9-wrong-lengths"></a>
+
+### P9: Wrong lengths
+
+A length or a place that is right for every input but one, and nobody asked about that one.
+
+- `memcpy(to, from + 12, len - 12)` of a message that is shorter than its header: the difference wraps, and is a length near the greatest one. Also `count - 1` as an index, and the two sides the wrong way round. An upper limit (`len > 1500`) is no answer to that. Only where nothing checks it at run time: a span stops the program there.
+- `a[i]` after a loop that was to find i, and found nothing.
+- `parts[d.part]` where `part` is -1 until somebody sets it.
+- `1U << countr_zero(mask)` and `1U << (bit_width(mask) - 1)` of a mask without a bit.
+- An error that went on as a length: -5 in a uint16_t is 65531, -1 in a uint8_t is 255, and `pos < 0` never sees it.
+
+- **Rust:** slices check at run time, and a difference that wraps is a panic in debug builds; `checked_sub`.
+- **Prevents:** CWE-125, CWE-129, CWE-191, CWE-195, CWE-787, CWE-1335. CVE-2026-160782, CVE-2026-88833, CVE-2026-7423 and CVE-2026-67298 (length less header), CVE-2026-63868 (the wrong way round), CVE-2025-38146 (count - 1), CVE-2026-97423 (a member that is still -1), CVE-2026-98636 and CVE-2026-98135 (the lowest bit of 0), CVE-2026-113781, CVE-2026-54616 and CVE-2026-93670 (errors as lengths and places).
+- **Derived:** from the ranges of both sides and the comparisons before. What is known only in another function has to be said here, too: with a comparison or RELOCO_ASSERT.
+- **Declared:** nothing.
+- **Checks:** `reloco-index`, `reloco-surprise`
+- **Spec:** `reloco-tidy/spec/library/P9_wrong_lengths.cpp`
+
+Reported (`header_not_there`):
+
+```cpp
+void header_not_there(room to, bytes from, std::size_t len) {
+  RELOCO_UNSAFE("spec") {
+    std::memcpy(to, from + 12, len - 12); // expect: reloco-surprise
+  }
+}
+```
+
+Accepted (`header_is_there`):
+
+```cpp
+void header_is_there(room to, bytes from, std::size_t len) {
+  RELOCO_UNSAFE("spec") {
+    if (len < 12)
+      return;
+    std::memcpy(to, from + 12, len - 12);
+  }
+}
+```
+
+All cases: bad: `header_not_there`, `header_not_there_in_a_local`, `header_not_there_in_16_bits`, `only_too_long_is_refused`, `wrong_way_round`, `last_of_none`, `compared_after_it_wrapped`, `search_found_nothing`, `member_never_set`, `lowest_bit_of_none`, `highest_bit_of_none`, `only_zero_is_refused`, `error_in_16_bits`, `never_below_zero`; good: `header_is_there`, `both_limits`, `compared_with_each_other`, `from_the_second_on`, `a_span_checks_it`, `search_is_asked`, `search_starts_anew`, `member_is_asked`, `member_starts_as_a_place`, `lowest_bit_of_some`, `while_there_are_bits`, `errors_are_refused`, `compared_with_the_same_number`.
 
 <a id="library-s2-raw-views"></a>
 

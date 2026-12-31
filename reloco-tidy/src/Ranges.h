@@ -102,6 +102,9 @@ const clang::Expr *withoutCasts(const clang::Expr *e, const clang::ASTContext &c
 
 bool mentions(const clang::Stmt *s, const clang::ValueDecl *d);
 
+// `ASSERT_GT(a, b)` and the other comparisons of a test.
+bool comparesInTest(const clang::CallExpr *c);
+
 // Whether the function compares @p d somewhere before @p at, other than in @p at itself.
 bool comparedBefore(const clang::ValueDecl *d, const clang::Expr *at, clang::ASTContext &ctx);
 

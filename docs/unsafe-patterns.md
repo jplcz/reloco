@@ -33,6 +33,15 @@ How to read the tables:
 | `len > limit - used` | The difference wraps, and any length passes | 191 | [CVE-2022-0185][] (Linux), [CVE-2021-31956][] (NTFS) | surprise (P2), if nothing was compared before |
 | `v[first + find(x)]`, where `find` returns `SIZE_MAX` or -1 for none | The sum wraps to the element before, and the check of the index passes | 253, 393, 823 | | surprise (P8), also in unsafe code; return `optional<size_t>` |
 | `if (n < 4) skip(n - 4)` | By its own condition always a very large number | 191 | | surprise (P8) |
+| `memcpy(to, from + 12, len - 12)` of a message shorter than its header | The difference wraps, and is a length near the greatest one | 191, 125, 787 | [CVE-2026-160782][] (NXDNGateway), [CVE-2026-88833][] (BusyBox udhcpc), [CVE-2026-7423][] (FreeRTOS), [CVE-2026-67298][] (FreeRDP) | unsafe (C14), and surprise (P9) also in unsafe code; run time with `span` |
+| `sizeof(header) - a->len` | The two sides the wrong way round | 191 | [CVE-2026-63868][] (Linux GARP) | surprise (P9), in unsafe code; run time with `span` |
+| `all[count - 1]` of none | The element before the first one | 129, 191 | [CVE-2025-38146][] (Linux openvswitch) | surprise (P9), in unsafe code; run time with `span` |
+| `len - 1 - start >= want` | True for a message that is too short | 191 | [CVE-2026-74671][] (Linux IMA) | surprise (P9), if nothing was compared before |
+| `uint16_t n = callback(..)`, where the error is -5 | The error is a length of 65531 | 195, 253 | [CVE-2026-113781][] (ESP-IDF), [CVE-2026-54616][] (NanaZip) | surprise (P9), if the body of the function is seen |
+| `uint8_t at = free_slot(); if (at < 0)`, where -1 is none | It is 255, and never below 0 | 197, 570 | [CVE-2026-93670][] (Zephyr I3C) | surprise (P9) |
+| `parts[d.part]` where `part` is still -1 | The element before the first one | 129, 824 | [CVE-2026-97423][] (Linux CXL) | surprise (P9), except in the class itself |
+| `for (; i < n; ++i) if (..) break;`, then `a[i]` | Nothing was found, and `i` is `n` | 129, 125 | | surprise (P9) |
+| `1U << countr_zero(mask)`, `1 << (ffs(size) - 1)` of 0 | A shift by all bits, or by -1 | 1335 | [CVE-2026-98636][] (squashfs), [CVE-2026-98135][] (NTFS) | surprise (P9) |
 | `if (n <= 32) x << n` | A shift by all bits is undefined | 1335, 758 | | surprise (P8) |
 | `i <= 8 ? a[i] : 0` of 8 elements | One element too many | 193, 125 | | index (C20), also in unsafe code; run time |
 | `v.size() - 1` with an empty `v` | A very large number | 191 | | surprise (P2), in a comparison |
@@ -195,29 +204,42 @@ range.
 [CVE-2016-6516]: https://www.cve.org/CVERecord?id=CVE-2016-6516
 [CVE-2017-5689]: https://www.cve.org/CVERecord?id=CVE-2017-5689
 [CVE-2017-5753]: https://www.cve.org/CVERecord?id=CVE-2017-5753
-[CVE-2018-1000140]: https://www.cve.org/CVERecord?id=CVE-2018-1000140
 [CVE-2018-14634]: https://www.cve.org/CVERecord?id=CVE-2018-14634
 [CVE-2018-16864]: https://www.cve.org/CVERecord?id=CVE-2018-16864
-[CVE-2019-11932]: https://www.cve.org/CVERecord?id=CVE-2019-11932
+[CVE-2018-1000140]: https://www.cve.org/CVERecord?id=CVE-2018-1000140
 [CVE-2019-5786]: https://www.cve.org/CVERecord?id=CVE-2019-5786
+[CVE-2019-11932]: https://www.cve.org/CVERecord?id=CVE-2019-11932
 [CVE-2020-8597]: https://www.cve.org/CVERecord?id=CVE-2020-8597
+[CVE-2021-3156]: https://www.cve.org/CVERecord?id=CVE-2021-3156
+[CVE-2021-4034]: https://www.cve.org/CVERecord?id=CVE-2021-4034
 [CVE-2021-22156]: https://www.cve.org/CVERecord?id=CVE-2021-22156
 [CVE-2021-22555]: https://www.cve.org/CVERecord?id=CVE-2021-22555
-[CVE-2021-3156]: https://www.cve.org/CVERecord?id=CVE-2021-3156
 [CVE-2021-31956]: https://www.cve.org/CVERecord?id=CVE-2021-31956
 [CVE-2021-33909]: https://www.cve.org/CVERecord?id=CVE-2021-33909
-[CVE-2021-4034]: https://www.cve.org/CVERecord?id=CVE-2021-4034
 [CVE-2022-0185]: https://www.cve.org/CVERecord?id=CVE-2022-0185
 [CVE-2022-0847]: https://www.cve.org/CVERecord?id=CVE-2022-0847
-[CVE-2022-23093]: https://www.cve.org/CVERecord?id=CVE-2022-23093
-[CVE-2022-25313]: https://www.cve.org/CVERecord?id=CVE-2022-25313
 [CVE-2022-2588]: https://www.cve.org/CVERecord?id=CVE-2022-2588
 [CVE-2022-3602]: https://www.cve.org/CVERecord?id=CVE-2022-3602
+[CVE-2022-23093]: https://www.cve.org/CVERecord?id=CVE-2022-23093
+[CVE-2022-25313]: https://www.cve.org/CVERecord?id=CVE-2022-25313
 [CVE-2022-49788]: https://www.cve.org/CVERecord?id=CVE-2022-49788
 [CVE-2023-0286]: https://www.cve.org/CVERecord?id=CVE-2023-0286
 [CVE-2023-4863]: https://www.cve.org/CVERecord?id=CVE-2023-4863
 [CVE-2024-0582]: https://www.cve.org/CVERecord?id=CVE-2024-0582
 [CVE-2024-1086]: https://www.cve.org/CVERecord?id=CVE-2024-1086
-[CVE-2024-53104]: https://www.cve.org/CVERecord?id=CVE-2024-53104
 [CVE-2024-6387]: https://www.cve.org/CVERecord?id=CVE-2024-6387
+[CVE-2024-53104]: https://www.cve.org/CVERecord?id=CVE-2024-53104
 [CVE-2025-26465]: https://www.cve.org/CVERecord?id=CVE-2025-26465
+[CVE-2025-38146]: https://www.cve.org/CVERecord?id=CVE-2025-38146
+[CVE-2026-7423]: https://www.cve.org/CVERecord?id=CVE-2026-7423
+[CVE-2026-54616]: https://www.cve.org/CVERecord?id=CVE-2026-54616
+[CVE-2026-63868]: https://www.cve.org/CVERecord?id=CVE-2026-63868
+[CVE-2026-67298]: https://www.cve.org/CVERecord?id=CVE-2026-67298
+[CVE-2026-74671]: https://www.cve.org/CVERecord?id=CVE-2026-74671
+[CVE-2026-88833]: https://www.cve.org/CVERecord?id=CVE-2026-88833
+[CVE-2026-93670]: https://www.cve.org/CVERecord?id=CVE-2026-93670
+[CVE-2026-97423]: https://www.cve.org/CVERecord?id=CVE-2026-97423
+[CVE-2026-98135]: https://www.cve.org/CVERecord?id=CVE-2026-98135
+[CVE-2026-98636]: https://www.cve.org/CVERecord?id=CVE-2026-98636
+[CVE-2026-113781]: https://www.cve.org/CVERecord?id=CVE-2026-113781
+[CVE-2026-160782]: https://www.cve.org/CVERecord?id=CVE-2026-160782

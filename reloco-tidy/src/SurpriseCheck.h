@@ -99,6 +99,13 @@ private:
   void unasked(const clang::Expr *e, clang::ASTContext &ctx);
   void impossible(const clang::BinaryOperator *b, clang::ASTContext &ctx);
 
+  // SurpriseLengths.cpp
+  void lengths(const clang::Expr *e, clang::ASTContext &ctx);
+  void wrapped(const clang::Expr *length, bool index, clang::ASTContext &ctx);
+  void searchedFor(const clang::Expr *index, clang::ASTContext &ctx);
+  void unsetMember(const clang::Expr *index, clang::ASTContext &ctx);
+  void shiftedBy(const clang::BinaryOperator *b, clang::ASTContext &ctx);
+
   // SurpriseHabits.cpp
   void addedUp(const clang::BinaryOperator *b);
   void padding(const clang::CallExpr *c, clang::ASTContext &ctx);

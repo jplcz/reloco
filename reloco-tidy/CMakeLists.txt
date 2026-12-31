@@ -99,6 +99,7 @@ add_library(reloco-tidy MODULE
     src/SurpriseCalls.cpp
     src/SurpriseCheck.cpp
     src/SurpriseHabits.cpp
+    src/SurpriseLengths.cpp
     src/SurpriseLogic.cpp
     src/SurpriseMarkers.cpp
     src/SurpriseNumbers.cpp

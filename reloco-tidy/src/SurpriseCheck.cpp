@@ -221,6 +221,7 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
     atomics(c, ctx);
     forwarding(c, ctx);
     unasked(c, ctx);
+    lengths(c, ctx);
   } else if (const auto *k = result.Nodes.getNodeAs<CXXConstructExpr>("construct")) {
     construct(k);
     owner(k, ctx);
@@ -269,12 +270,13 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
     askedByName(i, ctx);
     chain(i, ctx);
   } else if (const auto *a = result.Nodes.getNodeAs<ArraySubscriptExpr>("element"))
-    lastByte(a, ctx), unasked(a, ctx);
+    lastByte(a, ctx), unasked(a, ctx), lengths(a, ctx);
   else if (const auto *b = result.Nodes.getNodeAs<BinaryOperator>("binary")) {
     condition(b, ctx);
     arithmetic(b, ctx);
     unasked(b, ctx);
     impossible(b, ctx);
+    shiftedBy(b, ctx);
   } else if (const auto *p = result.Nodes.getNodeAs<BinaryOperator>("product"))
     product(p, ctx);
   else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("less"))

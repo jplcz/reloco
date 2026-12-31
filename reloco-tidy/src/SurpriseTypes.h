@@ -25,6 +25,9 @@ bool isText(clang::QualType t);
 // Bytes of @p t that belong to no member.
 bool hasPadding(clang::QualType t, const clang::ASTContext &ctx);
 
+// How many bytes memcpy and its like are to take; nothing for other functions.
+const clang::Expr *bytesTaken(const clang::CallExpr *c);
+
 // Whether @p body has `of[index]`.
 bool subscripts(const clang::Stmt *body, const clang::ValueDecl *of, const clang::ValueDecl *index);
 

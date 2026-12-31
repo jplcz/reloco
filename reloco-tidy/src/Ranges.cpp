@@ -659,8 +659,10 @@ std::optional<ValueRange> Ranges::variable(const VarDecl *vd, unsigned depth) {
     std::optional<ValueRange> r = eval(init, depth + 1, true);
     return r && fits(*r, *type) ? r : type;
   }
-  if (counts(vd, changes, depth))
-    return ValueRange{0, (Int(1) << 63) - 1, false};
+  if (counts(vd, changes, depth)) {
+    const std::optional<ValueRange> first = eval(init, depth + 1, true);
+    return ValueRange{first ? std::max(first->lo, Int(0)) : Int(0), (Int(1) << 63) - 1, false};
+  }
   if (changes.size() != 1)
     return type;
   // for (T i = init; ...; ++i): never less than it was at first; --i: never more.
@@ -970,6 +972,17 @@ bool mentions(const Stmt *s, const ValueDecl *d) {
 }
 
 // Whether the function compares @p d somewhere before @p at, other than in @p itself.
+// What ASSERT_GT(a, b) and its like become.
+bool comparesInTest(const CallExpr *c) {
+  const FunctionDecl *fd = c->getDirectCallee();
+  if (!fd || !fd->getDeclName().isIdentifier() || c->getNumArgs() < 4)
+    return false;
+  const auto *m = llvm::dyn_cast<CXXMethodDecl>(fd);
+  return fd->getName().starts_with("CmpHelper") ||
+         (fd->getName() == "Compare" && m && m->getParent()->getIdentifier() &&
+          m->getParent()->getName() == "EqHelper");
+}
+
 bool comparedBefore(const ValueDecl *d, const Expr *itself, ASTContext &ctx) {
   const FunctionDecl *fn = nullptr;
   for (DynTypedNodeList p = ctx.getParents(*itself); !p.empty() && !fn; p = ctx.getParents(p[0]))
@@ -990,7 +1003,7 @@ bool comparedBefore(const ValueDecl *d, const Expr *itself, ASTContext &ctx) {
     bool VisitCallExpr(CallExpr *c) { // `std::min(n, room)`, `v.empty()`
       if (sm->isBeforeInTranslationUnit(c->getExprLoc(), at) && c->getDirectCallee() &&
           c->getDirectCallee()->getDeclName().isIdentifier() &&
-          llvm::is_contained({"min", "empty"}, c->getDirectCallee()->getName()))
+          (llvm::is_contained({"min", "empty"}, c->getDirectCallee()->getName()) || comparesInTest(c)))
         found |= mentions(c, d);
       return !found;
     }
