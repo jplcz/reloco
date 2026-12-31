@@ -329,6 +329,7 @@
 #include <reloco/uf2.hpp>
 #include <reloco/unicode_graphemes.hpp>
 #include <reloco/unicode_lines.hpp>
+#include <reloco/unicode_normalize.hpp>
 #include <reloco/uninit.hpp>
 #include <reloco/unique_polymorphic_ptr.hpp>
 #include <reloco/unique_ptr.hpp>

@@ -334,6 +334,7 @@ where, not a tutorial.
 | `utf.hpp` | `utf_errors`, `decode_utf8`/`decode_utf16`, `encode_utf8`/`encode_utf16`, `utf16_chars`, `is_valid_utf16`, `utf8_to_utf16`/`utf16_to_utf8` and their `_length` | UTF-8/UTF-16 over plain views and spans (`char16_t`, `uint16_t`, 16-bit `wchar_t`), strict or U+FFFD-replacing |
 | `unicode_graphemes.hpp` | `graphemes`, `next_grapheme`, `previous_grapheme`, `grapheme_count`, `grapheme_breaker`, `text_columns`, `first_columns` | What people see as one character (UAX #29), and the columns that text takes on a terminal |
 | `unicode_lines.hpp` | `line_breaker`, `wrapped_lines` | Where lines of text may end (UAX #14), and text cut into lines that fit |
+| `unicode_normalize.hpp` | `try_normalize`, `try_append_normalized`, `unicode_quick_check`, `unicode_form` | One way to write what can be written in several (UAX #15): NFC, NFD, NFKC, NFKD |
 | `bit_stream.hpp` | `bit_reader<Order>`, `bit_writer<Order>`, `bit_order` | Bounds-checked bit fields of 1-64 bits over a byte span, MSB-first (network, JPEG) or LSB-first (DEFLATE) |
 | `flag_set.hpp` | `flag_set<E>`, `flag_set_traits<E>`, `RELOCO_FLAG_SET_OPERATORS(E)` | Rust `bitflags`: type-safe flag sets over a scoped enum with a declared valid-bit mask, see [flag-set.md](flag-set.md) |
 | `error_context.hpp` | `error_chain<Depth>`, `chained_result<T, D>`, `with_context(result, note)` | Rust `anyhow::Context`: a heap-free error code plus static-string notes added by each layer, see [error-context.md](error-context.md) |
@@ -4494,6 +4495,22 @@ would need a dictionary: they are only cut where there are spaces, or if they ar
 
 UTF-8, of Unicode 17.0, checked with all cases of its `LineBreakTest.txt`. The table takes 16 KB; that of
 `unicode_graphemes.hpp` comes with `wrapped_lines`.
+
+## `unicode_normalize.hpp`
+
+`include/reloco/unicode_normalize.hpp`
+
+```cpp
+auto name = reloco::try_normalize(typed, reloco::unicode_form::nfc, alloc);  // result<string>
+```
+
+An é is one code point, or an e and an accent: they look the same, but are other bytes. In one of the forms they are the
+same. `nfc` is for text that is stored, sent or compared; `nfd` takes letters and marks apart; `nfkc` and `nfkd` also
+make `ﬁ` to `fi` and `²` to `2`, for searching. `unicode_quick_check` tells without memory whether a text has a form
+already, and `try_append_normalized` puts it at the end of a string.
+
+UTF-8, of Unicode 17.0, checked with all of its `NormalizationTest.txt`. The tables take 57 KB. Very many marks on one
+letter do not make it slow.
 
 ## `text_map<T>`
 

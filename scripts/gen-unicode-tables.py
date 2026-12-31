@@ -12,6 +12,7 @@ that list, so a look-up takes three steps. All code points from the end of a tab
 """
 
 import argparse
+import bz2
 import pathlib
 import re
 import subprocess
@@ -100,6 +101,15 @@ def width_of(numbers):
     return 1 if max(numbers) < 256 else 2
 
 
+def type_of(numbers):
+    return "std::uint8_t" if width_of(numbers) == 1 else "std::uint16_t"
+
+
+def rows(what, numbers):
+    listed = ", ".join(str(n) for n in numbers)
+    return f"  static constexpr array<{type_of(numbers)}, {len(numbers)}> {what}{{{listed}}};\n"
+
+
 def table(name, values, brief):
     """A table in three steps, of the size that takes the least memory."""
     rest = max(set(values), key=values.count)
@@ -111,22 +121,18 @@ def table(name, values, brief):
         middle, bottom = split(values[:end] + [rest] * (-end % (1 << low)), low)
         for high in range(2, 8):
             top, blocks = split(middle, high)
-            cost = len(top) * width_of(top) + len(blocks) * width_of(blocks) + len(bottom)
+            cost = len(top) * width_of(top) + len(blocks) * width_of(blocks) + len(bottom) * width_of(bottom)
             if best is None or cost < best[0]:
                 best = (cost, low, high, top, blocks, bottom, len(middle) << low)
     cost, low, high, top, blocks, bottom, size = best
     # Padding in the middle repeats its last block, so points up to the end of the top may be looked up.
     print(f"{name}: {cost} bytes")
 
-    def rows(what, numbers):
-        kind = "std::uint8_t" if width_of(numbers) == 1 else "std::uint16_t"
-        listed = ", ".join(str(n) for n in numbers)
-        return f"  static constexpr array<{kind}, {len(numbers)}> {what}{{{listed}}};\n"
-
     return (
         f"\n/** @brief {brief} {cost} bytes. */\nstruct {name} {{\n"
         f"  static constexpr unsigned low_bits = {low};\n  static constexpr unsigned middle_bits = {high};\n"
-        f"  static constexpr char32_t end = {size:#x};\n  static constexpr std::uint8_t rest = {rest};\n"
+        f"  static constexpr char32_t end = {size:#x};\n"
+        f"  static constexpr {type_of(values)} rest = {rest};\n"
         + rows("top", top) + rows("middle", blocks) + rows("values", bottom) + "};\n"
     )
 
@@ -220,6 +226,72 @@ def lines(data):
                 "East Asian ones."))
 
 
+# ---- normalization ---------------------------------------------------------------------------------------------------
+
+HANGUL = range(0xAC00, 0xD7A4)  # made of others by a rule, so not in the tables
+
+
+def decompositions(data):
+    """For each code point that has one: all of it, canonical and for compatibility."""
+    raw = {}
+    for points, fields in data.rows("UnicodeData.txt"):
+        if fields[4]:
+            words = fields[4].split()
+            raw[points[0]] = (words[0].startswith("<"), [int(w, 16) for w in words if not w.startswith("<")])
+
+    def full(p, compatible):
+        if p not in raw or (raw[p][0] and not compatible):
+            return [p]
+        return [q for part in raw[p][1] for q in full(part, compatible)]
+
+    canonical = {p: full(p, False) for p, (other, _) in raw.items() if not other}
+    compatible = {p: full(p, True) for p in raw if full(p, True) != canonical.get(p, [p])}
+    pairs = {p: tuple(m) for p, (other, m) in raw.items() if not other and len(m) == 2}
+    return canonical, compatible, pairs
+
+
+def normal_forms(data):
+    order = data.spread("extracted/DerivedCombiningClass.txt", 0, lambda f: int(f[0]))
+    check = data.spread("DerivedNormalizationProps.txt", 0,
+                        lambda f: {"N": 2, "M": 1}[f[1]] if f[0] == "NFC_QC" else None)
+    excluded = data.spread("DerivedNormalizationProps.txt", False,
+                           lambda f: True if f[0] == "Full_Composition_Exclusion" else None)
+    classes = sorted(set(order))
+    assert len(classes) <= 64 and classes[0] == 0
+    marks = [classes.index(order[p]) | check[p] << 6 for p in range(LAST)]
+
+    canonical, compatible, pairs = decompositions(data)
+    texts, places = [0], {}
+
+    def place(points):
+        key = tuple(points)
+        if key not in places:
+            units = "".join(chr(p) for p in points).encode("utf-16-le")
+            places[key] = len(texts)
+            texts.append(len(units) // 2)
+            texts.extend(int.from_bytes(units[i : i + 2], "little") for i in range(0, len(units), 2))
+        return places[key]
+
+    # A mapping has to begin with all marks of the same order, for what `marks` says to be true of it.
+    first = [place(canonical[p]) if p in canonical else 0 for p in range(LAST)]
+    second = [place(compatible[p]) if p in compatible else 0 for p in range(LAST)]
+    joined = sorted((pair, p) for p, pair in pairs.items() if not excluded[p])
+    listed = ", ".join(f"unicode_pair{{{a:#x}, {b:#x}, {p:#x}}}" for (a, b), p in joined)
+    print(f"unicode_texts: {2 * len(texts)} bytes, unicode_pairs: {12 * len(joined)} bytes")
+    write(data, "unicode_normal_table.hpp", "What code points are made of, and what they become together.",
+          table("unicode_mark_table", marks,
+                "In the low 6 bits, which of `orders` is the `Canonical_Combining_Class`; above, 1 if it may join with "
+                "what comes before it, and 2 if NFC does not have it.")
+          + table("unicode_canonical_table", first, "Where in `unicode_texts` the canonical decomposition is; 0: none.")
+          + table("unicode_compatible_table", second,
+                  "Where that for compatibility is, if it is another one; 0: none.")
+          + "\n/** @brief Decompositions in UTF-16, each after its size. */\nstruct unicode_texts {\n"
+          + rows("values", texts) + rows("orders", classes)
+          + "};\n\n/** @brief Two code points that become one. */\nstruct unicode_pair {\n  char32_t first;\n"
+          + "  char32_t second;\n  char32_t both;\n};\n/** @brief All of them, in order. */\n"
+          + f"struct unicode_pairs {{\n  static constexpr array<unicode_pair, {len(joined)}> values{{{listed}}};\n}};\n")
+
+
 # ---- what the tests check -------------------------------------------------------------------------------------------
 
 
@@ -227,6 +299,7 @@ def write_test(data, name, brief, body):
     path = ROOT / "tests" / name
     text = NOTICE.format(version=data.version) + f"\n/** @file {name}\n * @brief {brief}\n */\n\n" + body
     path.write_text(text, encoding="utf-8")
+    subprocess.run(["clang-format-24", "-i", str(path)], check=True)
 
 
 def break_cases(data, name):
@@ -262,6 +335,24 @@ def line_tests(data):
                + packed(long + short[::23]) + ";\n")
 
 
+def normal_tests(data):
+    """The whole test has 20000 lines: here the first and the last parts, and some of the long lists."""
+    chosen, part, n = [], 0, 0
+    with bz2.open(data.path / "NormalizationTest.txt.bz2", "rt", encoding="utf-8") as lines_of_test:
+        for line in lines_of_test:
+            line = line.split("#", 1)[0].strip()
+            if line.startswith("@"):
+                part = int(line[5:])
+            elif line:
+                n += 1
+                if part in (0, 4, 5) or n % 101 == 0:
+                    chosen.append(";".join(line.split(";")[:5]))
+    assert sum(len(c) + 1 for c in chosen) < 65000  # as much as compilers take in one string
+    write_test(data, "unicode_normal_cases.hpp", "Lines of NormalizationTest.txt: a text, its NFC, NFD, NFKC and NFKD.",
+               "#include <reloco/string_view.hpp>\n\ninline constexpr reloco::string_view normal_cases =\n"
+               + "\n".join(f'    "{c}\\n"' for c in chosen) + ";\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--data", type=pathlib.Path, default=pathlib.Path("/usr/share/unicode"))
@@ -270,6 +361,8 @@ def main():
     grapheme_tests(data)
     lines(data)
     line_tests(data)
+    normal_forms(data)
+    normal_tests(data)
 
 
 if __name__ == "__main__":

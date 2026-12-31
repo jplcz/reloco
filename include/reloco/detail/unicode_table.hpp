@@ -9,12 +9,11 @@
  */
 
 #include <cstddef>
-#include <cstdint>
 
 namespace reloco::detail {
 
 /** @brief The value of @p Table for @p cp, in three steps: the part of the middle table, the block, and the value. */
-template <typename Table> [[nodiscard]] constexpr std::uint8_t unicode_value(char32_t cp) noexcept {
+template <typename Table> [[nodiscard]] constexpr auto unicode_value(char32_t cp) noexcept {
   if (cp >= Table::end) {
     return Table::rest;
   }
