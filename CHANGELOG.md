@@ -40,6 +40,7 @@
 - `executable_memory.hpp`: memory for code that a program makes itself, never writable and executable at one address.
 - `address_map.hpp`: what an address belongs to, looked up without a lock. `epoch_collector` has `get_allocator`.
 - `compressed_set.hpp`: sets of 32-bit numbers in little memory (Roaring bitmaps), with their common file format.
+- `concurrent_hash_map.hpp`: a hash map for many threads, looked up without a lock.
 
 ### Changed
 

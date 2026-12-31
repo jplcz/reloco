@@ -9,6 +9,7 @@
 #include <reloco/arc_swap.hpp>
 #include <reloco/atomic_ring_buffer.hpp>
 #include <reloco/barrier.hpp>
+#include <reloco/concurrent_hash_map.hpp>
 #include <reloco/condvar.hpp>
 #include <reloco/epoch_reclaim.hpp>
 #include <reloco/event.hpp>
@@ -547,6 +548,49 @@ TEST(ModelReloco, RadixMap) {
         [&] {
           RELOCO_ASSERT(map.try_insert(100, 2).has_value(), "memory"); // a node above
           (void)map.erase(1);
+          collector.collect();
+        });
+  });
+}
+
+TEST(ModelReloco, ConcurrentHashMap) {
+  using map_type = reloco::concurrent_hash_map<int, tracked<int>, reloco::hash<int>, std::equal_to<>, 1>;
+  holds([] { // a value is replaced and erased while it is read
+    const reloco::epoch_collector collector;
+    const map_type map(collector);
+    RELOCO_ASSERT(map.try_insert(1, 1).has_value(), "memory");
+    const auto reader = collector.try_register();
+    RELOCO_ASSERT(reader.has_value(), "memory");
+    run_threads(
+        [&] {
+          const auto pinned = reader->pin();
+          if (const auto v = map.find(pinned, 1)) {
+            RELOCO_ASSERT((*v).get() == 1 || (*v).get() == 2, "freed too early");
+          }
+        },
+        [&] {
+          RELOCO_ASSERT(map.try_insert_or_assign(1, 2).has_value(), "memory");
+          (void)map.erase(1);
+          collector.collect();
+        });
+  });
+  holds([] { // the table is replaced while it is read
+    const reloco::epoch_collector collector;
+    const map_type map(collector);
+    for (int i = 0; i < 6; ++i) {
+      RELOCO_ASSERT(map.try_insert(i, i + 1).has_value(), "memory");
+    }
+    const auto reader = collector.try_register();
+    RELOCO_ASSERT(reader.has_value(), "memory");
+    run_threads(
+        [&] {
+          const auto pinned = reader->pin();
+          const auto v = map.find(pinned, 3);
+          RELOCO_ASSERT(v.has_value() && (*v).get() == 4, "it was there all the time");
+        },
+        [&] {
+          RELOCO_ASSERT(map.try_insert(6, 7).has_value(), "memory");
+          RELOCO_ASSERT(map.try_insert(7, 8).has_value(), "memory");
           collector.collect();
         });
   });

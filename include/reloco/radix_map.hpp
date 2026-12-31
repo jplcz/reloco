@@ -223,48 +223,7 @@ private:
   using node = detail::radix_node;
   using leaf = detail::epoch_node<T>;
 
-  template <typename N>
-  RELOCO_UNSAFE("callers pass an N from alloc that nothing refers to, once")
-  static void destroy(detail::epoch_retired &retired, allocator_ref alloc) noexcept {
-    RELOCO_UNSAFE("this function's contract: callers pass an N from alloc that nothing refers to, once") {
-      auto *const made = static_cast<N *>(&retired);
-      made->~N();
-      alloc.deallocate(made, sizeof(N));
-    }
-  }
-
-  /** @brief A node or value that is not in the tree (yet). */
-  template <typename N> class RELOCO_OWNER fresh {
-  public:
-    explicit fresh(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : alloc_(alloc) {}
-    fresh(const fresh &) = delete;
-    fresh &operator=(const fresh &) = delete;
-    ~fresh() {
-      if (made_ != nullptr) {
-        RELOCO_UNSAFE("it was never linked, so nothing refers to it") { made_->destroy(*made_, alloc_); }
-      }
-    }
-
-    template <typename... Args> [[nodiscard]] result<void> make(Args &&...args) noexcept {
-      RELOCO_UNSAFE("a fresh block of N's size and alignment, which destroy gives back") {
-        auto block = alloc_.allocate(sizeof(N), alignof(N));
-        if (!block) {
-          return reloco::unexpected(block.error());
-        }
-        made_ = ::new (block->ptr) N(std::forward<Args>(args)...);
-        made_->destroy = &radix_map::destroy<N>;
-      }
-      return {};
-    }
-    [[nodiscard]] bool has() const noexcept { return made_ != nullptr; }
-    RELOCO_UNSAFE("callers link it in the tree, which then owns it") [[nodiscard]] N *take() noexcept {
-      return std::exchange(made_, nullptr);
-    }
-
-  private:
-    allocator_ref alloc_;
-    N *made_{nullptr};
-  };
+  template <typename N> using fresh = detail::epoch_fresh<N>;
 
   enum class put_state : unsigned char { done, exists, needs_node };
 

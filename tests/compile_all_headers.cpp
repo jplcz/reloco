@@ -390,6 +390,7 @@
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/address_map.hpp>
+#include <reloco/concurrent_hash_map.hpp>
 #include <reloco/compressed_set.hpp>
 #include <reloco/executable_memory.hpp>
 #include <reloco/soa_vector.hpp>

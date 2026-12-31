@@ -324,6 +324,7 @@ where, not a tutorial.
 | `epoch_reclaim.hpp` | `epoch_collector`, `epoch_thread`, `epoch_pin`, `epoch_ptr<T>` | Values read by reference without a lock and freed once no reader can see them (Rust's `crossbeam-epoch`); handles are explicit, not thread-local |
 | `address_map.hpp` | `address_map<T>`, `address_range<T>` | What an address belongs to, looked up without a lock while others add and remove ranges |
 | `radix_map.hpp` | `radix_map<T>` | Sparse map from integers to values, read without a lock while others write (Linux's XArray) |
+| `concurrent_hash_map.hpp` | `concurrent_hash_map<K, V, Hash, Equal, Shards>` | A hash map for many threads: lookups take no lock, writers lock one part |
 | `park.hpp` | `thread_handle`, `this_thread::current/park/park_timeout/sleep_for` | Rust-like `thread::park`/`park_timeout`/`sleep`/`Thread`, built on `tls_provider.hpp` + `futex.hpp` + `instant.hpp` + `shared_ptr` |
 | `once_lock.hpp` | `once_lock<T>` | Write-once, read-many-times cell matching Rust's `std::sync::OnceLock<T>`, usable as a plain field/local (unlike `fallible_singleton.hpp`'s static, one-per-`T` global) |
 | `once.hpp` | `once` | Runs a closure exactly once across racing callers, matching Rust's `std::sync::Once`; no heap allocation and no `mutex.hpp` dependency, usable in a freestanding/bare-kernel build |
@@ -4733,6 +4734,32 @@ RELOCO_UNSAFE("the code at 0 is a function of this type, and `ready` outlives th
 `live_code` has the same pages at two addresses, to add code while other parts run: on Linux, FreeBSD 13 and Windows,
 elsewhere `try_create` gives `unsupported_operation`. Both make the caches agree where the processor does not. A kernel,
 or another system, brings a `System` of its own.
+
+## `concurrent_hash_map<K, V>`
+
+`include/reloco/concurrent_hash_map.hpp`
+
+A hash map for sessions, connections or cached results that all threads look up and some change.
+
+```cpp
+reloco::epoch_collector collector;                       // see epoch_reclaim.hpp
+reloco::concurrent_hash_map<user_id, session> sessions(collector);
+// each thread:
+auto thread = collector.try_register();
+{
+  const auto pin = thread->pin();
+  if (const auto s = sessions.find(pin, id)) use(*s);    // a reference, good until pin ends
+  auto s = sessions.try_get_or_insert_with(pin, id, [&]() noexcept { return open_session(id); });
+  auto n = sessions.try_update(pin, id, [](const session &old) noexcept { return next_of(old); });
+}
+auto added = sessions.try_insert(id, std::move(s));      // already_exists if there is one
+sessions.erase(id);
+```
+
+Looking up takes no lock. Writers wait only for writers of the same part (`Shards`, 16 by default), and never while memory
+is allocated or a value destroyed. Values do not change in the map: they are replaced, and freed once nobody can be
+reading them. If others choose the keys, use `keyed_hash` as `Hash`. For numbers that are close together `radix_map`
+needs less memory.
 
 ## `address_map<T>`
 

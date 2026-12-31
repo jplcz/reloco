@@ -62,6 +62,8 @@ class epoch_thread;
 class epoch_pin;
 template <typename T> class epoch_ptr;
 template <typename T> class radix_map; // radix_map.hpp
+template <typename K, typename V, typename Hash, typename Equal, std::size_t Shards>
+class concurrent_hash_map; // concurrent_hash_map.hpp
 
 namespace detail {
 
@@ -78,6 +80,65 @@ struct epoch_retired {
 template <typename T> struct epoch_node : epoch_retired {
   template <typename... Args> explicit epoch_node(Args &&...args) noexcept : value(std::forward<Args>(args)...) {}
   T value;
+};
+
+/** @brief An `N`, which is an `epoch_retired`, that no other thread can reach (yet). */
+template <typename N> class RELOCO_OWNER epoch_fresh {
+public:
+  explicit epoch_fresh(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : alloc_(alloc) {}
+  epoch_fresh(const epoch_fresh &) = delete;
+  epoch_fresh &operator=(const epoch_fresh &) = delete;
+  ~epoch_fresh() {
+    if (made_ != nullptr) {
+      RELOCO_UNSAFE("it was never linked, so nothing refers to it") { made_->destroy(*made_, alloc_); }
+    }
+  }
+
+  template <typename... Args> [[nodiscard]] result<void> make(Args &&...args) noexcept {
+    RELOCO_UNSAFE("a fresh block of N's size and alignment, which destroy gives back") {
+      auto block = alloc_.allocate(sizeof(N), alignof(N));
+      if (!block) {
+        return reloco::unexpected(block.error());
+      }
+      made_ = ::new (block->ptr) N(std::forward<Args>(args)...);
+      made_->destroy = &destroy;
+    }
+    return {};
+  }
+  /** @brief Takes one that was made in another way, if it was; it brings its `destroy`. */
+  RELOCO_UNSAFE("callers pass an N from this object's allocator that nothing refers to")
+  [[nodiscard]] result<void> adopt(result<N *> made) noexcept {
+    if (!made) {
+      return reloco::unexpected(made.error());
+    }
+    RELOCO_UNSAFE("this function's contract; what was here was never linked") {
+      if (N *const old = std::exchange(made_, *made); old != nullptr) {
+        old->destroy(*old, alloc_);
+      }
+    }
+    return {};
+  }
+  [[nodiscard]] bool has() const noexcept { return made_ != nullptr; }
+  [[nodiscard]] const N &peek() const noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_ASSERT(made_ != nullptr, "epoch_fresh: nothing was made");
+    RELOCO_UNSAFE("made_ is not null, and this owns it") { return *made_; }
+  }
+  RELOCO_UNSAFE("callers link it where others find it, and it is then retired once") [[nodiscard]] N *take() noexcept {
+    return std::exchange(made_, nullptr);
+  }
+
+private:
+  RELOCO_UNSAFE("callers pass an N from alloc that nothing refers to, once")
+  static void destroy(epoch_retired &retired, allocator_ref alloc) noexcept {
+    RELOCO_UNSAFE("this function's contract: callers pass an N from alloc that nothing refers to, once") {
+      auto *const made = static_cast<N *>(&retired);
+      made->~N();
+      alloc.deallocate(made, sizeof(N));
+    }
+  }
+
+  allocator_ref alloc_;
+  RELOCO_UNSAFE("null, or what make made, owned by this until it is taken") N *made_ { nullptr };
 };
 
 /** @brief One thread's announcement of what it may be reading. */
@@ -163,6 +224,7 @@ public:
 private:
   template <typename> friend class epoch_ptr;
   template <typename> friend class radix_map;
+  template <typename, typename, typename, typename, std::size_t> friend class concurrent_hash_map;
   friend class detail::epoch_participant;
 
   // Collecting looks at every participant, so not every retired value should start it.
@@ -300,6 +362,7 @@ private:
   friend class epoch_thread;
   template <typename> friend class epoch_ptr;
   template <typename> friend class radix_map;
+  template <typename, typename, typename, typename, std::size_t> friend class concurrent_hash_map;
 
   explicit epoch_pin(const detail::epoch_participant &participant RELOCO_LIFETIMEBOUND) noexcept
       : participant_(&participant) {
