@@ -42,6 +42,7 @@ where, not a tutorial.
 | `flat_hash_map.hpp` | `flat_hash_map<Key, Mapped, Hash, KeyEqual>` | Unordered, unique-key map backed by an open-addressing `vector<optional<std::pair<Key, Mapped>>>` hash table, with fallible insertion |
 | `sparse_set.hpp` | `sparse_set<Index>`, `inline_sparse_set<Universe, Index>`, `sparse_set_erase_result` | Set of small unsigned integers with O(1) insert, erase and lookup, iterable as one gap-free array (heap-grown or fixed inline universe) |
 | `bit_set.hpp` | `bit_set`, `inline_bit_set<Bits>` | One bit for each number: ranges, searching, joining |
+| `compressed_set.hpp` | `compressed_set` | A set of 32-bit numbers, small whether they are few, many or in long rows (Roaring bitmap) |
 | `bit_matrix.hpp` | `bit_matrix` | One bit for each pair of numbers, with the transitive closure |
 | `string_interner.hpp` | `string_interner`, `string_interner::symbol` | Stores each distinct string once in an internal arena and hands out dense 32-bit symbols; views stay valid until `clear()` |
 | `interner.hpp` | `interner<T, Id>` | Stores each distinct value once and numbers them; equal values have the same number |
@@ -4526,6 +4527,29 @@ log.roll_back(start, [&](const change &c) noexcept { parent[c.node] = c.old_pare
 
 Snapshots are inside of each other. `commit` keeps the changes, which an outer snapshot can still undo; nothing is
 recorded while there is none.
+
+## `compressed_set`
+
+`include/reloco/compressed_set.hpp`
+
+A set of 32-bit numbers for indexes and filters: which documents have a word, which rows match, which blocks are free.
+Sets are joined block by block, without looking at each number.
+
+```cpp
+reloco::compressed_set red(alloc);
+RELOCO_RETURN_IF_ERROR(red.try_insert(3));                    // result<bool>: whether it is new
+RELOCO_RETURN_IF_ERROR(red.try_insert_range(1000, 2000000));  // both included; takes about 1 KiB
+RELOCO_RETURN_IF_ERROR(red.try_intersect(large));             // also try_unite, try_subtract, try_toggle
+for (const std::uint32_t i : red) ...                         // the lowest first
+red.count_common(large);                                      // without making a set of them
+auto n = red.write(buffer);                                   // red.written_size() bytes
+auto back = reloco::compressed_set::try_read(bytes, alloc);   // bad_message if they are wrong
+```
+
+Each block of 65536 numbers is a sorted list, a bit for each, or its rows of successive numbers. Lists and bits change
+places by themselves; `try_optimize` also looks for rows, before a set is stored or kept. The format of `write` is the
+portable one of Roaring bitmaps, which has libraries in most languages; `try_read` checks all of it, so it may come from
+anybody. For numbers up to a few thousand `bit_set` is simpler and faster.
 
 ## `worklist` and `ordered_worklist`
 
