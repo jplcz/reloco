@@ -5402,12 +5402,14 @@ lwm2m::client<> client(o, random, work);                 // work: bytes for the 
 while (std::size_t n = client.poll(room, device, now())) send(room.first(n));      // at client.wake_at()
 if (std::size_t n = client.handle(datagram, room, device, now())) send(room.first(n));
 client.changed(lwm2m::path(3, 0, 9));                    // whoever observes it is told, when its time has come
+client.set_lifetime(lifetime);                           // after the server has written it: /1/0/1
 ```
 
 It registers and renews that, answers reads, writes, executions, discovery and composite operations, notifies observers
 by their attributes (`pmin`, `pmax`, `gt`, `lt`, `st`), takes firmware in blocks, and bootstraps. All values of a message
 are tried before the first one is set. Numbers with a fraction are `value::decimal(2150, 2)`, which is 21.50, without
-floats. CoAP protects nothing: use DTLS, and give `handle` only what comes from the server.
+floats. CoAP protects nothing: use DTLS, and give `handle` only what comes from the server. It has been tried with
+the server of Eclipse Wakaama.
 
 `lwm2m_content.hpp` has the formats alone: `content_writer` and `read_content`, for TLV, SenML JSON, SenML CBOR, CBOR,
 plain text and bytes.

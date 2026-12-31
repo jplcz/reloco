@@ -318,6 +318,20 @@ TEST(Lwm2mContent, SenmlJson) {
   }
 }
 
+TEST(Lwm2mContent, SenmlJsonBytes) { // Wakaama sends the last two
+  const auto blob = raw(0xFB, 0xFF, 0x00, 0x01);
+  for (const string_view text :
+       {string_view(R"([{"n":"/3/0/12","vd":"-_8AAQ"}])"), string_view(R"([{"n":"/3/0/12","vd":"-_8AAQ=="}])"),
+        string_view(R"([{"n":"/3/0/12","vd":"+/8AAQ"}])"), string_view(R"([{"n":"/3/0/12","vd":"+/8AAQ=="}])")}) {
+    const collector c = collect(content_format::senml_json, path(3, 0), text.as_bytes());
+    EXPECT_EQ(c.code, coap::code::changed);
+    ASSERT_EQ(c.size, 1U);
+    EXPECT_EQ(string_view(c.all[0].what), string_view(bytes(blob.as_span()).as_chars()));
+  }
+  const string_view both = R"([{"n":"/3/0/12","vd":"-/8AAQ"}])";
+  EXPECT_EQ(collect(content_format::senml_json, path(3, 0), both.as_bytes()).code, coap::code::bad_request);
+}
+
 TEST(Lwm2mContent, SenmlCbor) {
   // [{-2: "/3/0/", 0: "0", 3: "Pumps"}, {0: "9", 2: 95}, {0: "13", 2: 21.5}, {0: "10", 4: true}, ...]
   reloco::array<std::byte, 256> room{};
@@ -646,6 +660,39 @@ TEST_F(Lwm2mClient, RegistersUpdatesAndLeaves) {
   reply(bye, coap::code::deleted);
   EXPECT_EQ(client.state(), lwm2m::state::stopped);
   EXPECT_FALSE(client.wake_at());
+  EXPECT_TRUE(silent());
+}
+
+TEST_F(Lwm2mClient, AnotherLifetime) {
+  enter();
+  client.set_lifetime(300); // as before
+  EXPECT_TRUE(silent());
+  client.set_lifetime(150);
+  EXPECT_TRUE(got(client.wake_at()) <= now);
+  const coap::message update = polled();
+  EXPECT_TRUE(update.path_is("rd/5a3f"));
+  EXPECT_EQ(string_view(queries(update)), "lt=150");
+  EXPECT_TRUE(update.payload().empty());
+
+  device.timers[2] = true; // while the server has not answered yet
+  client.objects_changed();
+  EXPECT_TRUE(silent());
+  reply(update, coap::code::changed);
+  const coap::message list = polled();
+  EXPECT_NE(text(list).find("</9/2>"), string_view::npos);
+  EXPECT_TRUE(string_view(queries(list)).empty());
+  reply(list, coap::code::changed);
+  EXPECT_TRUE(silent());
+  EXPECT_TRUE(got(client.wake_at()) == now + duration::from_secs(75));
+
+  device.timers[2] = false;
+  client.objects_changed();
+  client.set_lifetime(200);
+  const coap::message both = polled();
+  EXPECT_EQ(string_view(queries(both)), "lt=200");
+  EXPECT_EQ(text(both).find("</9/2>"), string_view::npos);
+  EXPECT_FALSE(both.payload().empty());
+  reply(both, coap::code::changed);
   EXPECT_TRUE(silent());
 }
 

@@ -1256,8 +1256,12 @@ private:
           return coap::code::bad_request;
         }
         const string_view coded = item->text();
-        const auto n =
-            base64_decode(coded, scratch, coded.ends_with('=') ? base64_variant::url : base64_variant::url_unpadded);
+        // The standard is the alphabet for URLs, without padding (RFC 8428, 4.3), but some send the other one.
+        const bool padded = coded.ends_with('=');
+        const bool other = coded.find('+') != string_view::npos || coded.find('/') != string_view::npos;
+        const auto n = base64_decode(coded, scratch,
+                                     other ? (padded ? base64_variant::standard : base64_variant::standard_unpadded)
+                                           : (padded ? base64_variant::url : base64_variant::url_unpadded));
         if (!n) {
           return n.error() == error::capacity_exceeded ? coap::code::request_entity_too_large : coap::code::bad_request;
         }

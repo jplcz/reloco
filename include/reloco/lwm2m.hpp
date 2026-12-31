@@ -35,6 +35,7 @@
  *     if (std::size_t n = client.handle(*datagram, room, device, now())) send(room.first(n));
  *   }
  *   if (battery_changed) client.changed(path(3, 0, 9));    // whoever observes it is told, when its time has come
+ *   client.set_lifetime(lifetime);                         // /1/0/1, which the server may have written
  * }
  * @endcode
  *
@@ -248,6 +249,12 @@ public:
   }
   /** @brief There are more or fewer objects or instances: the server gets the new list. */
   void objects_changed() noexcept { list_changed_ = true; }
+  /** @brief After the server has written the lifetime (/1/0/1), or when the device wants another one: tells the server.
+   */
+  void set_lifetime(std::uint32_t seconds) noexcept {
+    lifetime_changed_ = lifetime_changed_ || options_.lifetime != seconds;
+    options_.lifetime = seconds;
+  }
   /** @brief Tells the server that the device goes. Go on with `poll` and `handle` until the state is `stopped`. */
   void stop() noexcept {
     if (state_ == state::registered) {
@@ -287,11 +294,12 @@ public:
     if (state_ == state::bootstrapping && asked_ && now >= again_) {
       wait_longer(now); // the server began, and did not end
     }
-    const purpose what = state_ == state::registering                                       ? purpose::enter
-                         : state_ == state::stopping                                        ? purpose::leave
-                         : state_ == state::bootstrapping && !asked_                        ? purpose::bootstrap
-                         : state_ == state::registered && (list_changed_ || now >= update_) ? purpose::update
-                                                                                            : purpose::none;
+    const purpose what = state_ == state::registering                ? purpose::enter
+                         : state_ == state::stopping                 ? purpose::leave
+                         : state_ == state::bootstrapping && !asked_ ? purpose::bootstrap
+                         : state_ == state::registered && (list_changed_ || lifetime_changed_ || now >= update_)
+                             ? purpose::update
+                             : purpose::none;
     if (what == purpose::none) {
       return notify(out, device, now, true);
     }
@@ -309,7 +317,7 @@ public:
     } else if (state_ == state::waiting || (state_ == state::bootstrapping && asked_)) {
       at(again_);
     } else if (state_ == state::registered) {
-      at(list_changed_ ? instant() : update_);
+      at(list_changed_ || lifetime_changed_ ? instant() : update_);
     } else if (state_ != state::stopped && state_ != state::bootstrapped) {
       at(instant());
     }
@@ -359,6 +367,8 @@ private:
   struct exchange {
     purpose what{purpose::none};
     bool acknowledged{false}; // the answer comes later
+    bool with_list{false};    // of an update
+    bool with_lifetime{false};
     std::uint16_t id{0};
     std::uint32_t token{0};
     unsigned sent{0};
@@ -399,6 +409,10 @@ private:
     exchange_.id = next_id();
     exchange_.token = static_cast<std::uint32_t>(random_());
     exchange_.wait = first_wait();
+    if (what == purpose::enter || what == purpose::update) { // what changes from now on is for the next one
+      exchange_.with_list = std::exchange(list_changed_, false);
+      exchange_.with_lifetime = std::exchange(lifetime_changed_, false);
+    }
   }
   [[nodiscard]] duration first_wait() noexcept {
     const std::uint64_t ms = options_.acknowledge.as_millis();
@@ -442,11 +456,14 @@ private:
         w.add(coap::option::uri_path, rest.substr(1, n));
         rest = rest.substr(1U + n);
       }
-      if (exchange_.what == purpose::update && list_changed_) {
+      const bool updates = exchange_.what == purpose::update;
+      if (updates && exchange_.with_list) {
         w.content(coap::content_format::link_format);
-        return finish_list(w, device);
       }
-      return finish(w, 0);
+      if (updates && exchange_.with_lifetime) {
+        add_query(w, "lt=", options_.lifetime);
+      }
+      return updates && exchange_.with_list ? finish_list(w, device) : finish(w, 0);
     }
     }
   }
@@ -575,7 +592,6 @@ private:
       return;
     }
     retry_ = options_.retry;
-    list_changed_ = false;
     // Early enough that all attempts fit into the lifetime, if it is long enough for that.
     const std::uint64_t life = options_.lifetime;
     update_ = now.saturating_add(duration::from_secs(life > 200 ? life - 100U : life / 2U));
@@ -1362,6 +1378,7 @@ private:
   exchange exchange_{};
   std::uint16_t id_{0};
   bool list_changed_{false};
+  bool lifetime_changed_{false};
   bool asked_{false}; // the bootstrap server, which has said that it will write
   instant update_{};
   instant again_{};
