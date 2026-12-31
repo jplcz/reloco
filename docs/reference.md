@@ -238,6 +238,7 @@ where, not a tutorial.
 | `checked.hpp` | `checked<T>` | Integral newtype whose arithmetic is always explicitly fallible via `try_add/sub/mul/div/rem/neg/abs` returning `result<checked<T>>` |
 | `bit_ops.hpp` | `count_ones`, `leading_zeros`, `trailing_zeros`, `swap_bytes`, `reverse_bits`, `rotate_left/right`, `next_power_of_two`, `div_ceil`, `ilog2/ilog10`, `checked_pow`, `checked_shl/shr` | Rust-style integer bit operations (compiler builtins where available); failures are `result` values (see [bit-ops.md](bit-ops.md)) |
 | `split_field.hpp` | `split_field<Word, Value, N>`, `make_split_field` | A number whose bits are scattered over a word, as the immediates of instructions: told once, to write, read and match it |
+| `code_buffer.hpp` | `code_buffer`, `code_patch` | Machine code that grows, with labels: distances are filled in, however an instruction set writes them |
 | `int_ops.hpp` | `checked_add/sub/mul/div/rem/neg/abs`, `wrapping_add/sub/mul`, `saturating_add/sub/mul`, `saturating_sum`, `saturating_product`, `overflowing_add/sub/mul`, `overflowing_result<T>`, `checked_cast<To>` | Free-function Rust-style checked/wrapping/saturating/overflowing integer arithmetic and range-checked numeric casts |
 | `big_uint.hpp` | `big_uint<Bits>`, `multiply`, `montgomery<Bits>` | Unsigned integers of any size, exact and in place, with text and bytes; arithmetic modulo an odd number (not for secrets) |
 | `convert.hpp` | `try_from<To>(from)`, `try_into<To>(from)`, `try_from_traits<To, From>`, `try_convertible<To, From>` | Rust `TryFrom`/`TryInto`: one fallible-conversion entry point returning `result<To>`; see [convert.md](convert.md) |
@@ -4598,6 +4599,31 @@ branch_distance.encode(0x00000063, 4096); // out_of_range
 
 With `constexpr` a description with pieces that overlap does not compile. `mask` gives the bits of the word that
 belong to the field; the others tell which instruction it is.
+
+## `code_buffer`
+
+`include/reloco/code_buffer.hpp`
+
+The part of an assembler that does not depend on the machine: bytes, labels, and references to labels that have no
+place yet.
+
+```cpp
+inline constexpr auto branch_distance = reloco::make_split_field<...>(...);        // see split_field.hpp
+constexpr auto to_branch = reloco::code_patch::field<branch_distance>();           // RISC-V: from its own start
+constexpr auto rel32 = reloco::code_patch::relative<std::int32_t>(4);              // x86: from its own end
+
+reloco::code_buffer code(alloc);
+RELOCO_ASSIGN_OR_RETURN(const auto done, code.try_label());
+RELOCO_RETURN_IF_ERROR(code.try_put_reference(done, to_branch, 0x00000063U));      // beq x0, x0, done
+...
+RELOCO_RETURN_IF_ERROR(code.try_bind(done));                                       // done is here: all are filled in
+if (code.unresolved() == 0) use(code.bytes());
+```
+
+A `code_patch` says which bytes hold a distance, from where it is counted, and how it is written: as a plain number,
+in a `split_field`, or by a function of your own, as for the two instructions of a far call. `try_bind` changes nothing
+if one of the references cannot reach, so the caller can put a jump in between and try again. The reference section of
+`executable_memory.hpp` tells how to run the result.
 
 ## `slot_map<T>` / `slot_key`
 

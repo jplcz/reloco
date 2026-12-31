@@ -33,6 +33,7 @@
 - `bit_matrix.hpp`: one bit for each pair of numbers, with the transitive closure.
 - `compact_graph.hpp`: a graph in two arrays, its reverse, and post-orders without recursion.
 - `split_field.hpp`: numbers whose bits are scattered over a word, as the immediates of instructions.
+- `code_buffer.hpp`: machine code with labels, for any instruction set.
 
 ### Changed
 
