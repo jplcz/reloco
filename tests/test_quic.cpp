@@ -20,7 +20,7 @@ namespace {
 using quic::event_kind;
 using reloco::error;
 
-std::byte pattern(quic::stream_id id, std::uint64_t i) {
+[[maybe_unused]] std::byte pattern(quic::stream_id id, std::uint64_t i) {
   return static_cast<std::byte>((i * 31 + i / 251 + id * 17) & 0xFF);
 }
 
@@ -196,20 +196,7 @@ template <typename World> void echo(World &w, std::uint64_t total, std::size_t s
   }
 }
 
-#define QUIC_TEST(name)                                                                                                \
-  template <typename Block> struct Quic##name {                                                                        \
-    static void run();                                                                                                 \
-  };                                                                                                                   \
-  template <typename Block, bool = Block::supported> struct Run##name {                                                \
-    static void run() { Quic##name<Block>::run(); }                                                                    \
-  };                                                                                                                   \
-  template <typename Block> struct Run##name<Block, false> {                                                           \
-    static void run() { GTEST_SKIP() << "reloco has no AES of its own"; }                                              \
-  };                                                                                                                   \
-  TEST(Quic, name) { Run##name<reloco::detail::block_engine>::run(); }                                                 \
-  template <typename Block> void Quic##name<Block>::run()
-
-QUIC_TEST(CleanNetwork) {
+QUIC_TEST(Quic, CleanNetwork) {
   world<Block> w(1);
   ASSERT_TRUE(w.connect());
   EXPECT_LE(w.now, 60U); // hello, hello and certificates, end: a round trip has 20 ms
@@ -230,7 +217,7 @@ QUIC_TEST(CleanNetwork) {
   EXPECT_FALSE(w.client.wake_at());
 }
 
-QUIC_TEST(BadNetworks) {
+QUIC_TEST(Quic, BadNetworks) {
   for (std::uint64_t seed = 0; seed < 24; ++seed) {
     SCOPED_TRACE(seed);
     wire::conditions c;
@@ -246,13 +233,13 @@ QUIC_TEST(BadNetworks) {
   }
 }
 
-QUIC_TEST(KeysChange) {
+QUIC_TEST(Quic, KeysChange) {
   world<Block> w(5);
   ASSERT_TRUE(w.connect());
   echo(w, 300'000, 2, true);
 }
 
-QUIC_TEST(ManyStreams) { // one after another: the other side allows new ones as old ones end
+QUIC_TEST(Quic, ManyStreams) { // one after another: the other side allows new ones as old ones end
   world<Block> w(2);
   ASSERT_TRUE(w.connect());
   for (int i = 0; i < 60; ++i) {
@@ -284,7 +271,7 @@ QUIC_TEST(ManyStreams) { // one after another: the other side allows new ones as
   }
 }
 
-QUIC_TEST(SlowReaderStopsTheOther) {
+QUIC_TEST(Quic, SlowReaderStopsTheOther) {
   world<Block> w(3);
   ASSERT_TRUE(w.connect());
   const auto id = w.client.open(quic::direction::both);
@@ -306,7 +293,7 @@ QUIC_TEST(SlowReaderStopsTheOther) {
   EXPECT_EQ(e.stream, *id);
 }
 
-QUIC_TEST(GivingUpStreams) {
+QUIC_TEST(Quic, GivingUpStreams) {
   world<Block> w(4);
   ASSERT_TRUE(w.connect());
   const auto a = w.client.open(quic::direction::both);
@@ -332,9 +319,17 @@ QUIC_TEST(GivingUpStreams) {
   EXPECT_EQ(e.stream, *b);
   EXPECT_EQ(e.code, 77U);
   EXPECT_EQ(w.server.write(1, {}, true).error(), error::not_found);
+  // One of which the end was seen, but not all was taken.
+  const auto c = w.client.open(quic::direction::send_only);
+  ASSERT_TRUE(c);
+  ASSERT_TRUE(w.client.write(*c, string_view("whole").as_bytes(), true));
+  EXPECT_EQ(w.wait(quic::side::server).kind, event_kind::readable);
+  EXPECT_TRUE(w.server.read(*c).end);
+  w.server.stop(*c, 1);
+  EXPECT_TRUE(w.server.read(*c).data.empty());
 }
 
-QUIC_TEST(StoppedStreamsLeaveNothing) { // although the other side had sent all before it heard of it
+QUIC_TEST(Quic, StoppedStreamsLeaveNothing) { // although the other side had sent all before it heard of it
   world<Block> w(12);
   ASSERT_TRUE(w.connect());
   const reloco::array<std::byte, 3000> some{};
@@ -361,14 +356,42 @@ QUIC_TEST(StoppedStreamsLeaveNothing) { // although the other side had sent all 
   }
 }
 
-QUIC_TEST(HandshakeFails) {
+QUIC_TEST(Quic, MoreSmallPacketsThanRecords) { // 64 of them, and all may be lost
+  for (const bool lost : {false, true}) {
+    world<Block> w(13);
+    ASSERT_TRUE(w.connect());
+    const auto id = w.client.open(quic::direction::both);
+    ASSERT_TRUE(id);
+    std::size_t sent = 0;
+    w.how.lost = lost ? 100 : 0;
+    for (int i = 0; i < 300; ++i) {
+      const auto n = w.client.write(*id, string_view("x").as_bytes(), false);
+      ASSERT_TRUE(n);
+      sent += *n;
+      int packets = 0;
+      while (const std::size_t size = w.client.poll(w.room.as_span(), at_millis(w.now))) {
+        ASSERT_LT(++packets, 10) << i;
+        w.to_server->send(w.room.as_span().first(size), w.now, w.how, w.random);
+      }
+    }
+    w.how.lost = 0;
+    std::size_t got = 0;
+    for (int i = 0; i < 100 && got < sent; ++i) {
+      w.step();
+      got = w.server.read(*id).data.size();
+    }
+    EXPECT_EQ(got, 300U);
+  }
+}
+
+QUIC_TEST(Quic, HandshakeFails) {
   world<Block> w(6, {}, toy_tls(), toy_tls(0, true));
   EXPECT_FALSE(w.connect());
   EXPECT_EQ(w.client.next().kind, event_kind::none);
   EXPECT_TRUE(w.server.finished());
 }
 
-QUIC_TEST(SilenceEndsIt) {
+QUIC_TEST(Quic, SilenceEndsIt) {
   world<Block> w(7);
   ASSERT_TRUE(w.connect());
   w.how.lost = 100;
@@ -383,7 +406,7 @@ QUIC_TEST(SilenceEndsIt) {
   EXPECT_EQ(e.code, 0U);
 }
 
-QUIC_TEST(NoiseIsIgnored) {
+QUIC_TEST(Quic, NoiseIsIgnored) {
   world<Block> w(8);
   reloco::array<std::byte, 1200> noise{};
   for (std::byte &b : noise) {
@@ -404,7 +427,7 @@ QUIC_TEST(NoiseIsIgnored) {
   echo(w, 5'000, 2);
 }
 
-QUIC_TEST(InitialPacketsFillTheirDatagrams) {
+QUIC_TEST(Quic, InitialPacketsFillTheirDatagrams) {
   for (std::size_t hello = 0; hello <= 1200; hello += hello < 1000 ? 100 : 1) {
     world<Block> w(9, {}, toy_tls(hello % 3 == 0 ? 0 : 900, false, hello));
     ASSERT_TRUE(w.client.start(at_millis(0)));
@@ -419,7 +442,7 @@ QUIC_TEST(InitialPacketsFillTheirDatagrams) {
   }
 }
 
-QUIC_TEST(ClosingEarly) {
+QUIC_TEST(Quic, ClosingEarly) {
   for (const bool client : {true, false}) {
     world<Block> w(10, {}, toy_tls(4500));
     ASSERT_TRUE(w.client.start(at_millis(0)));
@@ -443,7 +466,7 @@ QUIC_TEST(ClosingEarly) {
   }
 }
 
-QUIC_TEST(NoAmplification) { // a server that hears nothing more sends no more than three times what came
+QUIC_TEST(Quic, NoAmplification) { // a server that hears nothing more sends no more than three times what came
   world<Block> w(9, {}, toy_tls(4500));
   ASSERT_TRUE(w.client.start(at_millis(0)));
   const std::size_t n = w.client.poll(w.room.as_span(), at_millis(0));

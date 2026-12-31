@@ -6,6 +6,7 @@
 // For the tests and the fuzzer of quic.hpp: a handshake that protects nothing, and a network that loses things.
 
 #include <reloco/array.hpp>
+#include <reloco/detail/crypto/block_engine.hpp>
 #include <reloco/digest.hpp>
 #include <reloco/duration.hpp>
 #include <reloco/instant.hpp>
@@ -16,6 +17,20 @@
 
 #include <cstddef>
 #include <cstdint>
+
+/** @brief A test that is a template with the parameter `Block`; without a crypto library it is skipped. */
+#define QUIC_TEST(suite, name)                                                                                         \
+  template <typename Block> struct suite##name {                                                                       \
+    static void run();                                                                                                 \
+  };                                                                                                                   \
+  template <typename Block, bool = Block::supported> struct Run##suite##name {                                         \
+    static void run() { suite##name<Block>::run(); }                                                                   \
+  };                                                                                                                   \
+  template <typename Block> struct Run##suite##name<Block, false> {                                                    \
+    static void run() { GTEST_SKIP() << "reloco has no AES of its own"; }                                              \
+  };                                                                                                                   \
+  TEST(suite, name) { Run##suite##name<reloco::detail::block_engine>::run(); }                                         \
+  template <typename Block> void suite##name<Block>::run()
 
 namespace quic_tests {
 

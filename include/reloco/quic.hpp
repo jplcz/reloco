@@ -191,9 +191,9 @@ struct RELOCO_POINTER stream {
   bool used{false};
   bool sends{false};
   bool receives{false};
-  bool came{false};       // something new to read, not told yet
-  bool wants_room{false}; // `write` did not take all
-  bool end_read{false};   // the program knows that there is no more
+  bool came{false};          // something new to read, not told yet
+  std::size_t wants_room{0}; // `write` did not take all: tell when there is so much; 0: nobody waits
+  bool end_read{false};      // the program knows that there is no more
   bool window_due{false};
   bool reset_told{false};
   bool reset_arrived{false};
@@ -453,8 +453,8 @@ public:
         free_if_done(slot);
         return e;
       }
-      if (s.wants_room && s.out.free() != 0 && !s.reset_out) {
-        s.wants_room = false;
+      if (s.wants_room != 0 && s.out.free() >= s.wants_room && !s.reset_out) {
+        s.wants_room = 0;
         e.kind = event_kind::writable;
         return e;
       }
@@ -474,7 +474,7 @@ public:
       return reloco::unexpected(error::not_connected);
     }
     const std::size_t kind = d == direction::both ? 0 : 1;
-    if (own_opened_[kind] >= own_allowed_[kind] || own_in_use() >= own_room()) {
+    if (!may_open(d)) {
       return reloco::unexpected(error::busy);
     }
     const stream_id id = own_opened_[kind] << 2U | (kind << 1U) | (link_.side_ == side::client ? 0U : 1U);
@@ -499,8 +499,22 @@ public:
       return reloco::unexpected(error::broken_pipe);
     }
     const std::size_t n = rooms_.streams[*s].out.write(data, end);
-    rooms_.streams[*s].wants_room = n < data.size();
+    rooms_.streams[*s].wants_room = n < data.size() ? 1U : 0U;
     return n;
+  }
+  /** @brief How much `write` takes now; 0 if the stream does not send. If that is less than @p wanted, an event
+   * `writable` comes once there is so much, or as much as there can be. */
+  [[nodiscard]] std::size_t room(stream_id id, std::size_t wanted = 0) noexcept {
+    const auto s = find(id);
+    if (!s || !rooms_.streams[*s].sends || rooms_.streams[*s].reset_out || state_ != state::open) {
+      return 0;
+    }
+    const std::size_t free = rooms_.streams[*s].out.free();
+    const std::size_t need = wanted < window_ ? wanted : window_;
+    if (free < need) {
+      rooms_.streams[*s].wants_room = need;
+    }
+    return free;
   }
   /** @brief What came and was not consumed yet. */
   [[nodiscard]] received_part read(stream_id id) noexcept RELOCO_LIFETIMEBOUND {
@@ -547,10 +561,9 @@ public:
   /** @brief Asks the other side to give up sending. `read` gives nothing any more: what still comes is ignored. */
   void stop(stream_id id, std::uint64_t code) noexcept {
     const auto s = find(id);
-    if (s && rooms_.streams[*s].receives && !rooms_.streams[*s].reset_in && !rooms_.streams[*s].end_read &&
-        !rooms_.streams[*s].stop_out) {
+    if (s && rooms_.streams[*s].receives && !rooms_.streams[*s].reset_in && !rooms_.streams[*s].stop_out) {
       rooms_.streams[*s].stop_out = code;
-      rooms_.streams[*s].stop_due = true;
+      rooms_.streams[*s].stop_due = !rooms_.streams[*s].end_read; // or it has sent all
       discard(*s);
     }
   }
@@ -564,6 +577,16 @@ public:
     return state_ == state::open && confirmed_ && own_phase_ == their_phase_ && acked && *acked >= phase_began_ &&
            change_keys();
   }
+
+  /** @brief Whether `open` would give a stream now. */
+  [[nodiscard]] bool may_open(direction d) const noexcept {
+    const std::size_t kind = d == direction::both ? 0 : 1;
+    return state_ == state::open && parameters_known_ && done_ && own_opened_[kind] < own_allowed_[kind] &&
+           own_in_use() < own_room();
+  }
+  /** @brief How much of a stream may lie here, and so the most that `read` ever shows. */
+  [[nodiscard]] std::size_t window() const noexcept { return window_; }
+  [[nodiscard]] quic::side side() const noexcept { return link_.side(); }
 
   [[nodiscard]] bool finished() const noexcept { return state_ == state::closed; }
   [[nodiscard]] bool ready() const noexcept { return done_ && state_ == state::open; }
@@ -1572,6 +1595,10 @@ private:
       }
       if (oldest) {
         send_again(*oldest);
+        if (!free_record()) { // this one is needed for the probe
+          oldest->used = false;
+          in_flight_ -= oldest->size;
+        }
       }
     }
   }
@@ -1606,7 +1633,8 @@ private:
   }
   [[nodiscard]] bool wants(std::size_t s, std::uint64_t t) const noexcept {
     const packet_space &space = spaces_[s];
-    return space.seals && ((space.ack_due && t >= space.ack_at) || (wants_eliciting(s) && may_send(s)));
+    return space.seals &&
+           ((space.ack_due && t >= space.ack_at) || (wants_eliciting(s) && may_send(s) && free_record()));
   }
   /** @brief Whether a handshake packet surely comes after an initial one, in the same datagram. */
   [[nodiscard]] bool follows(std::uint64_t t) const noexcept {
@@ -1687,12 +1715,13 @@ private:
     }
     const span<std::byte> body = room.first(room.size() - packet_keys::tag_size).subspan(number_at + 4U);
     writer w(body);
-    if (!spaces_[s].came.empty() && (spaces_[s].ack_due || wants_eliciting(s))) {
+    // Without a free record only acknowledgements go: nobody would know what to send again.
+    const optional<std::size_t> record = wants_eliciting(s) && may_send(s) ? free_record() : nullopt;
+    if (!spaces_[s].came.empty() && (spaces_[s].ack_due || record)) {
       write_ack(w, spaces_[s], s, t);
     }
     const std::size_t before = w.size();
     detail::sent_packet made;
-    const optional<std::size_t> record = wants_eliciting(s) && may_send(s) ? free_record() : nullopt;
     if (record) {
       write_frames(w, s, made);
       if (w.size() == before && spaces_[s].probes != 0) {

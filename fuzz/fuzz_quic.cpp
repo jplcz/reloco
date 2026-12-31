@@ -94,7 +94,8 @@ struct world {
 
 void pump(world &w, const network::conditions &c, reloco::xoshiro256ss &random) {
   reloco::array<std::byte, 1200> room{};
-  for (int i = 0; i < 40; ++i) {
+  for (int i = 0;; ++i) {
+    RELOCO_FUZZ_CHECK(i < 500); // it comes to an end
     const std::size_t n = w.client.c.poll(room.as_span(), at_millis(w.now));
     const std::size_t m = n != 0 ? 0 : w.server.c.poll(room.as_span(), at_millis(w.now));
     if (n + m == 0) {
