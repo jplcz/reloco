@@ -42,6 +42,7 @@
 - `compressed_set.hpp`: sets of 32-bit numbers in little memory (Roaring bitmaps), with their common file format.
 - `concurrent_hash_map.hpp`: a hash map for many threads, looked up without a lock.
 - `work_pool.hpp`: loops, sums and sorting on all processors.
+- `lwm2m.hpp`: lets a server manage a device: an LwM2M 1.1 client over CoAP, without I/O or allocation.
 
 ### Changed
 

@@ -133,6 +133,7 @@ where, not a tutorial.
 | `sse.hpp` | `sse_parser`, `sse_event`, `write_sse_event`, `sse_comment` | Server-sent events (`text/event-stream`), without I/O |
 | `mqtt.hpp` | `mqtt::session<InFlight, Incoming>`, `mqtt::event`, `topic_matches`, `for_each_user_property` | The client's side of MQTT 3.1.1 and 5, without I/O |
 | `coap.hpp` | `coap::message`, `message_writer`, `token`, `block_option` | CoAP messages (RFC 7252), without I/O |
+| `lwm2m.hpp`, `lwm2m_content.hpp` | `lwm2m::client`, `lwm2m::path`, `lwm2m::value`, `content_writer`, `read_content` | An LwM2M 1.1 device: registration, reads, writes, observation, firmware, bootstrap; without I/O or allocation |
 | `modbus.hpp` | `modbus::rtu`, `modbus::tcp`, `read_holding_registers`…, `serve`, `registers_in`, `bits_in` | Modbus requests, answers and frames, for both sides, without I/O |
 | `isotp.hpp` | `isotp_link<MaxMessage>`, `can_frame` | Messages of up to 4095 bytes over CAN (ISO 15765-2) |
 | `uds.hpp` | `uds::read_data`…, `check_answer`, `refusal_in`, `answer_writer`, `trouble_codes` | Vehicle diagnostics (ISO 14229), for the tester and the device, without I/O |
@@ -5359,6 +5360,32 @@ the node of `j1939.hpp`. What the PDOs contain is fixed by the program. There ar
 `request(random)` makes the question, and `read_answer` gives the time, when that was, and by how much it may be off.
 `sntp::clock` goes on from there. Nobody signs the answer, so do not base security on it. On a reactor, use
 [`io/sntp.hpp`](io-reactor.md#the-time).
+
+## `lwm2m.hpp`
+
+`include/reloco/lwm2m.hpp`, `include/reloco/lwm2m_content.hpp`
+
+`lwm2m::client` lets a server manage a device: LwM2M 1.1 over CoAP, without I/O or allocation. The device is a class of
+yours with `next(path)`, which gives the resources in order, and `get(path)`; `set`, `set_part`, `execute`, `create`,
+`remove` and `clear` may be left out.
+
+```cpp
+lwm2m::options o;
+o.endpoint = "urn:imei:490154203237518";
+lwm2m::client<> client(o, random, work);                 // work: bytes for the longest content, such as 1024
+
+while (std::size_t n = client.poll(room, device, now())) send(room.first(n));      // at client.wake_at()
+if (std::size_t n = client.handle(datagram, room, device, now())) send(room.first(n));
+client.changed(lwm2m::path(3, 0, 9));                    // whoever observes it is told, when its time has come
+```
+
+It registers and renews that, answers reads, writes, executions, discovery and composite operations, notifies observers
+by their attributes (`pmin`, `pmax`, `gt`, `lt`, `st`), takes firmware in blocks, and bootstraps. All values of a message
+are tried before the first one is set. Numbers with a fraction are `value::decimal(2150, 2)`, which is 21.50, without
+floats. CoAP protects nothing: use DTLS, and give `handle` only what comes from the server.
+
+`lwm2m_content.hpp` has the formats alone: `content_writer` and `read_content`, for TLV, SenML JSON, SenML CBOR, CBOR,
+plain text and bytes.
 
 ## `snmp.hpp`
 

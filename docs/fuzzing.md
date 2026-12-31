@@ -43,6 +43,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_cron` | `cron.hpp` | The next time matches the schedule, and none before it does; timers with a clock that is set at random |
 | `fuzz_image_files` | `ihex.hpp`, `srecord.hpp`, `uf2.hpp` | A file gives the same however it is cut; what is written is read as the same bytes at the same places |
 | `fuzz_interval_map` | `interval_map.hpp`, `prefix_table.hpp` | Both hold what a table of all keys holds, in as few entries as can be |
+| `fuzz_lwm2m` | `lwm2m.hpp` | an answer fits and is a CoAP message; only a bootstrap server reaches the Security object; values are set only if all of the message could be |
 | `fuzz_compressed_set` | `compressed_set.hpp` | Sets of others are read whole or refused; two sets that change and are joined hold what a bit for each number says |
 | `fuzz_mdns` | `net/mdns.hpp` | A responder, a browser and a query get any messages: what they send can be read, and they do not send without end |
 | `fuzz_merkle_tree` | `merkle_tree.hpp` | With changes in the image or the tree, each read gives the original or `security_violation` |

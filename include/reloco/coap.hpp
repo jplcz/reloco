@@ -128,6 +128,7 @@ enum class content_format : std::uint16_t {
   cbor = 60,
   senml_json = 110,
   senml_cbor = 112,
+  lwm2m_tlv = 11542, ///< See `lwm2m_content.hpp`.
 };
 
 /** @brief 0 to 8 bytes that tell which request an answer belongs to; the server only gives them back. */
