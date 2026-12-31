@@ -45,7 +45,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_interval_map` | `interval_map.hpp`, `prefix_table.hpp` | Both hold what a table of all keys holds, in as few entries as can be |
 | `fuzz_text_diff` | `text_diff.hpp` | a patch makes one text of the other in both directions, with no more changes than needed |
 | `fuzz_text_search` | `text_search.hpp`, `suffix_array.hpp` | all find the same as a search that tries every place |
-| `fuzz_http3` | `http3.hpp`, `qpack.hpp` | whatever comes on any stream, events have the right order and belong to open requests, and headers are the same after a round trip |
+| `fuzz_http3` | `http3.hpp`, `qpack.hpp` | whatever comes on any stream, events have the right order and belong to open requests or allowed pushes, and headers are the same after a round trip |
 | `fuzz_quic` | `quic.hpp` | a client and a server over a bad network, and a third one who has all keys: what is read is what was written, all arrives in the end, and a server does not send too much to a stranger |
 | `fuzz_quic_packet` | `quic_packet.hpp` | what a head refers to is inside the datagram; numbers are the same after a round trip |
 | `fuzz_tpm2` | `tpm2.hpp` | a TPM that answers anything: commands have their right size, and no secret comes from an answer without its proof |

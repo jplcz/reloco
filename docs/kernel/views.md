@@ -89,8 +89,8 @@ operators: the offset math and the final element read use `unchecked_at` (see
 [hardened-containers.md](../hardened-containers.md)), because the factory already proved the range. Where an extra
 re-check is wanted (tests), it is controlled by `RELOCO_KERNEL_CHECKS` ([checks.md](checks.md)).
 
-The next layer (binding views to loop domains so that even the per-access index check disappears) is planned, as are
-projections such as slicing and transposing.
+[Projections](projections.md) give a part of a view, or the same elements in another order, without copying. For spans,
+[binding](bind.md) to a loop checks once before the loop, so that even the per-access index check disappears.
 
 ## Custom lane types
 

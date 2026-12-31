@@ -166,10 +166,9 @@ element type can grow, shrink, or shift its storage with a raw
 `memcpy`/`memmove`/`realloc` instead of a loop of move-construct-then-destroy
 for every element — the same optimization `reloco::basic_string::try_reserve`
 already applies to its own backing `char` buffer, generalized to any element
-type a future container might hold. `reloco` does not yet ship a container
-built on this trait; `is_trivially_relocatable` is provided now so both
-generic algorithms and reloco's own future containers have a single,
-already-verified customization point to build on, rather than every author
+type. The vectors of reloco (`vector`, `sso_vector` and the others on the same
+base) and what is built on them do so. Your own containers and generic
+algorithms can build on the same customization point, rather than every author
 inventing (and getting slightly wrong) their own relocatability trait.
 
 ## Experimental: reflection-derived composition

@@ -26,9 +26,8 @@ std::size_t sum_of_indexes(std::size_t n) {
 }
 ```
 
-Today the proof is about the *domain's own size*. Once the planned tensor views and bindings land,
-a view will accept only indexes minted for **its** size, so using an index with the wrong
-buffer becomes a compile error instead of a memory bug.
+The proof is about the *domain's own size*. [Binding](bind.md) ties a loop to buffers: a bound view accepts only indexes
+minted for **its** binding, so using an index with the wrong buffer is a compile error instead of a memory bug.
 
 ## `proven_index<Tag>`
 

@@ -45,15 +45,13 @@
  * - Names of headers are in small letters, and those that are about a connection are not allowed: `invalid_argument`.
  *   What is wrong in what others send ends that request, or the connection.
  * - Who opens requests and takes them back all the time is thrown out: `security_violation`.
- *
  * - What is more urgent is sent first (RFC 9218), if a client says so with `request_head::priority` or `prioritize`. Of
  *   what is as urgent, and that is all if nobody says anything, one goes after the other in the order of the requests.
+ * - A server may send what was not asked for yet, with `push`, if the client has allowed that: `allow_pushes`. Browsers
+ *   do not any more; it is of use between programs that know each other.
  *
  * With memory for it, as `http3::storage<16, 8192, 4096>`, headers that were sent before are remembered and sent as a
  * number, in both directions. That needs two more streams; no request waits for that of this side.
- *
- * - A server may send what was not asked for yet, with `push`, if the client has allowed that: `allow_pushes`. Browsers
- * do not any more; it is of use between programs that know each other.
  */
 
 #include "array.hpp"

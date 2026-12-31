@@ -18,18 +18,25 @@ where, not a tutorial.
 | `error.hpp` | `error`, `result<T>` | The one error enum every fallible reloco operation returns, and its `expected<T, error>` alias |
 | `error_std.hpp` | `error_category()`, `make_error_code(error)`, `make_error_condition(error)` | Opt-in `<system_error>` binding: makes `reloco::error` convert to `std::error_code`/`std::error_condition` |
 | `error_errno.hpp` | `to_errno(error)`, `from_errno(int)` | Opt-in, allocation-free `reloco::error` -> POSIX `errno` mapping (no `<system_error>`) |
+| `mem.hpp` | `replace`, `take` | Move a value out of a live object and leave another, or an empty one, in its place (Rust's `std::mem`) |
 | `span.hpp` | `span<T>` | Non-owning, checked view over a contiguous range (Rust-style slice ops: `docs/span-slice-ops.md`) |
 | `array.hpp` | `array<T, N>` | Fixed-size owning array with hardened element access |
 | `string_view.hpp` | `basic_string_view<CharT, TraitsT>` (`string_view`, `wstring_view`) | Non-owning, checked view over character data (Rust-style text ops: `docs/string-view-ops.md`) |
 | `string.hpp` | `basic_string<CharT, TraitsT>` (`string`, `wstring`) | Move-only, allocator-backed, growable character buffer (shared editing/encoding ops for all mutable strings: `docs/string-ops.md`) |
 | `inline_string.hpp` | `basic_inline_string<Capacity, CharT, TraitsT>` | Fixed-capacity, trivially-copyable, allocation-free character buffer (same shared ops, see `docs/string-ops.md`) |
 | `vector.hpp` | `vector<T>` | Move-only, allocator-backed, growable dynamic array |
+| `external_vector.hpp` | `external_vector<T>` | A bounded, fallible vector in memory of the caller, who also ends the lifetimes of its elements |
+| `typed_arena.hpp` | `typed_arena<T>` | Hands out objects through shared access; they stay where they are until the arena goes (Rust's `typed_arena`) |
+| `byte_like.hpp` | `is_byte_like_v<T>` | Whether a type is one of the byte types used for raw memory: `char`, `unsigned char`, `char8_t`, `std::byte` ... |
+| `from_bytes.hpp` | `is_from_bytes<T>`, `RELOCO_FROM_BYTES` | Whether each bit pattern is a value of a type, so that it can be made from any bytes (Rust's zerocopy `FromBytes`) |
 | `soa_vector.hpp` | `soa_vector<Ts...>` | Records whose fields are apart, each in a column of its own |
 | `secure_wipe.hpp` | `secure_wipe(void*, size_t)`, `secure_wipe(T&)` | Non-elidable erase of live storage; `RELOCO_SECURE_WIPE_IMPL` port hook (see [secure-wipe.md](secure-wipe.md)) |
 | `secure_vector.hpp` | `secure_vector<T>` | Move-only growable buffer of trivial `T` that wipes every block it releases (see [secure-wipe.md](secure-wipe.md)) |
 | `secret.hpp` | `secret<T>` | A key or password: wiped when it dies or is moved from, never copied, printed or compared with `==`; read only through `expose()` (Rust's `secrecy`) |
 | `constant_time.hpp` | `ct_bool`, `ct_eq`, `ct_less`, `ct_select`, `ct_assign`, `ct_lookup` | Comparing and selecting without branches or addresses that depend on the values (Rust's `subtle`) |
 | `untrusted.hpp` | `untrusted<T>`, `untrusted_bytes`, `untrusted_bytes_mut`, `fetch<T>` | Values and memory from across a trust boundary: each read copies once, and the copy is usable only after a check, so there is no double fetch |
+| `masked_pointer.hpp` | `masked_pointer<T, AuthPolicy>` | A pointer that is never stored as it is, and with some policies tells when it was changed in memory |
+| `speculation_defense.hpp` | `nospec::barrier`, `nospec::sanitize` | Against Spectre: waits until earlier branches are decided, or gives a harmless value if a check failed |
 | `set.hpp` | `set<T, Compare>` | Balanced (red-black) ordered set, `O(log n)` worst case; see [Balanced containers](balanced-containers.md) |
 | `map.hpp` | `map<Key, Mapped, Compare>` | Balanced (red-black) ordered map, `O(log n)` worst case; see [Balanced containers](balanced-containers.md) |
 | `flat_set.hpp` | `flat_set<T, Compare>` | Sorted, unique-element set backed by `vector<T>`, with fallible insertion |
@@ -75,12 +82,18 @@ where, not a tutorial.
 | `deferred_allocator.hpp` | `deferred_allocator`, `deferred_allocator_tag`, `deferred_allocator_context` | Bind-once `allocator_traits` placeholder backend (built on `once_lock<allocator_ref>`) for early (e.g. static-init-time) `allocator_ref`s in embedded/RTOS code, before the real allocator exists; every operation fails explicitly until a single `try_bind()` call switches it over to forwarding to the real backend |
 | `bucket_growth.hpp` | `bucket_growth::linear`, `bucket_growth::doubling_then_ratio`, `bucket_growth::fixed_ratio`, `bucket_growth::power_of_two`, `bucket_growth::prime_growth`, `bucket_growth::chunked`, `bucket_growth::sqrt_curve` | Optional, integer-only bucket-count growth curves for hash containers whose bucket array is caller-sized (e.g. `intrusive_hash_table`); each exposes the same `next_bucket_count(current_buckets, projected_elements, elements_per_bucket, min_buckets, max_buckets)` interface |
 | `keyed_intrusive_registry.hpp` | `keyed_intrusive_registry<T, OwnerKey, Tag, Lock, Hash, KeyEqual>` | Locked, self-allocating "one `T` per `OwnerKey`" registry built on `intrusive_hash_table`; the hash-table-per-owner-key building block for a `RELOCO_TLS_MODEL_OS` kernel/RTOS port (see `tls_provider.hpp`) |
+| `pin_list.hpp` | `pin_list<T, &T::hook>`, `pin_list_hook` | A list of pinned nodes that are part of your objects, and leave it by themselves when they go |
 | `tls_slot_vector.hpp` | `tls_slot_vector<Lock, Growth>`, `tls_slot_index<T, Tag>`, `tls_local_slots<Lock, Growth, Tag>`, `tls_local_state_traits<Tag>` | The classic pthread-key design (global slot table + atomic generation counter, per-context growable pointer vector) as an alternative to `keyed_intrusive_registry.hpp` for the same `RELOCO_TLS_MODEL_OS` use case; `O(1)` slot indexing instead of a hash lookup per `get()`/`set()` |
 | `unique_ptr.hpp` | `unique_ptr<T>` | Move-only, allocator-backed smart pointer with fallible construction |
+| `unique_polymorphic_ptr.hpp` | `unique_polymorphic_ptr<Base>` | Owns an object of a derived class by its base; see [unique_ptr](unique-ptr.md) |
+| `static_ref.hpp` | `static_ref<T>`, `static_ptr<T>` | A reference to an object with static storage duration, or nothing (Rust's `&'static T`) |
+| `owner_from_member.hpp` | `owner_from_member<Member>` | From a pointer to a member to the object that has it (Linux's `container_of`) |
 | `shared_ptr.hpp` | `shared_ptr<T>`, `weak_ptr<T>`, `enable_shared_from_this<T>` | Reference-counted, allocator-backed smart pointer with fallible construction; `unsafe_release`/`unsafe_adopt` store a reference in C structs via `shared_ref.h` (see `docs/shared-ptr.md`) |
 | `rc.hpp` | `rc<T>`, `weak_rc<T>`, `enable_rc_from_this<T>` | Single-threaded (non-atomic) reference-counted smart pointer, matching Rust's `Rc<T>`/`Weak<T>` |
 | `endian.hpp` | `byte_order`, `native_byte_order`, `byteswap`, `to_byte_order`/`from_byte_order`, `try_load`/`try_store` | Byte order tags and shift-based integer <-> byte conversions (no `memcpy`, no float); see [Endian](endian.md) |
 | `byte_cursor.hpp` | `byte_reader`, `byte_writer` | Bounds-checked, all-or-nothing sequential binary parser/serializer over a caller-owned buffer, with explicit byte order, `try_split` for length-prefixed records, reserve/patch, C strings and LEB128; see [Byte cursors](byte-cursor.md) |
+| `packed_header.hpp` | `packed_writer`, `packed_reader` | Small headers of frames with numbers of variable length (LEB128); see [Byte cursors](byte-cursor.md) |
+| `packed_bits.hpp` | `packed_bits<T>`, `bitfield<Offset, Bits, IsSigned>` | Named bit fields in an integer, without those of the language |
 | `kernel/kernel.hpp` | `proven_index`, `domain`, `blocks`, `tail`, `pairs`, `windows`, `strided`, `shape`, `strides`, `tensor_view`, `try_make_tensor`, `lane_traits`, `fill`, `try_copy`, `try_transform`, `try_sum`, `try_dot`, `try_inclusive_scan`, `try_slice`, `try_row`, `try_column`, `try_tile`, `transpose`, `permute`, `diagonal`, `try_reshape`, `try_broadcast`, `try_bind`, `with_bound`, `bound_span`, `block_span`, `try_blockwise`, `RELOCO_KERNEL_BIND`, `RELOCO_KERNEL_CHECKS` | C++20+. Loop domains that only produce in-range indexes, and validated rank-N tensor views, for bounds-proven compute kernels; see [Kernel framework](kernel/README.md) |
 | `intrusive_ptr.hpp` | `intrusive_ptr<T>`, `intrusive_ref_counted<Derived, Counter>`, `atomic_refcount`, `local_refcount`, `intrusive_ptr_traits<T>` | Reference-counted smart pointer whose count lives inside the pointee (one word, no control block, no weak pointers), with a customizable retain/release protocol; see [Intrusive pointers](intrusive-ptr.md) |
 | `bytes.hpp` | `bytes`, `bytes_mut` | Immutable, reference-counted, cheaply-cloneable byte buffer and its growable, exclusively-owned mutable counterpart, matching Rust's `bytes::Bytes`/`bytes::BytesMut` |
@@ -116,6 +129,7 @@ where, not a tutorial.
 | `memory_map.hpp` | `memory_map`, `memory_map_mut`, `shared_memory_map`, `shared_memory_map_mut`, `basic_*<System>`, `posix_map_system` | Memory mappings over a system traits struct, after Rust's `memmap2`. The first two lend spans, so mapping a file with them is unsafe (another process may write to it); the shared ones copy bytes in and out atomically and are safe. The POSIX aliases need `RELOCO_HAS_POSIX_MMAP` |
 | `buf_io.hpp` | `buf_reader<Source>`, `buf_writer<Sink>` | Buffered reads (lines, up to a delimiter, exact sizes) and writes over `c_fd`, streams or anything alike, after Rust's `BufReader`/`BufWriter` |
 | `posix/entropy.hpp` | `posix::fill_random`, `random_value<T>` | Random bytes from the system, fit for keys. This and the other `posix/` headers need `RELOCO_HAS_POSIX_OS` |
+| `posix/syscall.hpp` | | What the other headers of `posix/` share |
 | `posix/atomic_file.hpp` | `posix::atomic_file`, `temporary_file`, `replace_file` | Replaces a file whole: readers see the old contents or the new, also after a crash. `temporary_file` is removed at the end unless it is kept (Rust's `tempfile`) |
 | `posix/confined_directory.hpp` | `posix::confined_directory` | Opens, lists, creates, renames and removes files below one directory only: a path or symbolic link that leads out is `error::security_violation` (Rust's `cap_std::fs::Dir`) |
 | `posix/dynamic_library.hpp` | `posix::dynamic_library`, `library_symbol<R(Args...)>` | A library opened at run time, whose symbols borrow it (Rust's `libloading`). Needs `RELOCO_HAS_DYNAMIC_LIBRARY` |
@@ -157,7 +171,7 @@ where, not a tutorial.
 | `http_priority.hpp` | `http::priority`, `http::read_priority`, `http::priority_text` | How urgent a request is, as the header `priority` says it |
 | `quic.hpp`, `io/quic.hpp`, `io/quic_openssl.hpp` | `quic::connection`, `quic::storage`, `quic::handshake_link`, `io::quic_endpoint`, `io::quic_peer`, `io::openssl_quic` | Connections of QUIC version 1 with streams, for clients and servers |
 | `tpm2.hpp` | `tpm2::client`, `tpm2::policy`, `tpm2::session`, `tpm2::key_template` | A TPM 2.0: sealed secrets, keys, quotes, measurements, non-volatile memory; without I/O or allocation |
-| `rsa.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
+| `rsa.hpp`, `rsa_key.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
 | `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256`, and the same for P-384 | ASN.1 DER, read value by value |
 | `x509.hpp`, `x509_verify.hpp` | `x509_certificate`, `x509_public_key`, `x509_check_issued` | Certificates: what they say, whom they are for, and who issued them |
 | `pem.hpp` | `pem_reader`, `pem_block`, `pem_write`, `pem_size` | Certificates, requests and keys as PEM text |
@@ -252,6 +266,8 @@ where, not a tutorial.
 | `ssh_client.hpp` | `ssh_client`, `ssh_client_settings` | An SSH client: runs a command or a subsystem on another machine, by a crypto library of your choice |
 | `sftp.hpp`, `io/sftp.hpp` | `sftp::client`, `sftp::open`, `sftp::read`, `sftp::write`, `sftp::stat`, `io::sftp_connection` | The files of another machine over SSH: an SFTP client |
 | `http2.hpp`, `hpack.hpp`, `io/http2.hpp` | `http2::session`, `http2::storage`, `io::http2_connection`, `io::http2_client` | HTTP/2 for servers and clients: many requests at once on one connection |
+| `io/http_client.hpp` | `io::http_client`, `io::http_client_connection`, `io::tcp_dialer` | An HTTP/1.1 client with connections that are kept, redirects and time limits; see [I/O reactor](io-reactor.md) |
+| `io/http_server.hpp` | `io::http_server_connection`, `io::serve_http`, `io::http_router` | An HTTP/1.1 server; see [I/O reactor](io-reactor.md) |
 | `io/dtls.hpp`, `io/dtls_openssl.hpp`, `io/dtls_mbedtls.hpp` | `io::dtls_socket`, `io::openssl_dtls`, `io::mbedtls_dtls`, `io::dtls_options` | Encrypted datagrams with one or many others (DTLS 1.2), by certificates or shared keys; also for CoAP |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
@@ -260,6 +276,8 @@ where, not a tutorial.
 | `checked_value.hpp` | `checked_value<T>` | Move-only wrapper with Rust-like use-after-move checks |
 | `coroutine.hpp` | `task<T>` | C++20 lazy coroutine returning `result<T>`; frame from `default_allocator()`; see [coroutine.md](coroutine.md) |
 | `cell.hpp` | `cell<T>`, `ref_cell<T>` | Interior-mutability wrappers matching Rust's `Cell<T>`/`RefCell<T>` |
+| `unsafe_cell.hpp` | `unsafe_cell<T>` | The primitive below `cell`: a value that changes through shared access (Rust's `UnsafeCell`) |
+| `volatile_cell.hpp` | `volatile_cell<T>` | A value that hardware reads and writes too, such as a DMA descriptor; every access is volatile (Rust's `VolatileCell`) |
 | `non_zero.hpp` | `non_zero<T>` | Integral wrapper statically known to never be `0`, matching Rust's `NonZero*` family |
 | `wrapping.hpp` | `wrapping<T>` | Integral newtype whose arithmetic operators always wrap on overflow, matching Rust's `std::num::Wrapping<T>` |
 | `saturating.hpp` | `saturating<T>` | Integral newtype whose arithmetic operators always clamp on overflow, matching Rust's `std::num::Saturating<T>` |
@@ -306,6 +324,8 @@ where, not a tutorial.
 | `cwt.hpp` | `cwt_claims`, `write_cwt_claims` | Tokens in CBOR (RFC 8392): who somebody is and until when (reloco's own cryptography is not for security) |
 | `suit.hpp` | `suit_open`, `suit_manifest`, `suit_processor`, `suit_device`, `suit_sign`, `write_suit_update` | Signed manifests for updates (IETF SUIT): which image for which device, from where, how to check it; [guide](firmware-update.md) (reloco's own cryptography is not for security) |
 | `cbor_item.hpp` | `cbor_item_reader`, `cbor_item_writer`, `cbor_find` | CBOR in memory, item by item, with hardly any state: for formats built on it; for documents see `cbor.hpp` |
+| `msgpack.hpp` | `msgpack_writer`, `msgpack_reader` | MessagePack in steps, with the events of CBOR and JSON; see [CBOR and JSON](cbor-json.md) |
+| `data_event.hpp` | `data_event`, `buffer_sink`, `string_sink` | What the readers of CBOR, JSON and MessagePack return, and where their writers write to |
 | `random.hpp` | `splitmix64`, `xoshiro256ss`, `pcg32`, `next_u64`, `uniform_below`, `uniform_in`, `uniform_unit`, `bernoulli`, `shuffle` | Small deterministic non-cryptographic generators (UniformRandomBitGenerator-compatible) and unbiased range helpers |
 | `keyed_hash.hpp` | `keyed_hash<T>`, `table_hash_key`, `set_table_hash_key` | Hash functor for tables whose keys come from outside: SipHash with a random key |
 | `siphash.hpp` | `siphash13_hasher`, `siphash24_hasher`, `basic_siphash_hasher<C, D>`, `siphash_key` | Keyed SipHash hashers for hash tables fed untrusted keys (HashDoS resistance) |
@@ -337,6 +357,8 @@ where, not a tutorial.
 | `tls_provider.hpp` | `tls_provider<T, Tag>` | Tag-differentiated, fallible, allocator-aware thread-local storage, selectable (`RELOCO_TLS_MODEL`) between `thread_local`, pthread keys, a custom OS/kernel backend, or a single-threaded global; `RELOCO_TLS_DECLARE`/`RELOCO_TLS_DEFINE` give a slot one owning module across shared objects |
 | [`call_location.hpp`](call_location.md) | `call_location`, `call_location_ref`/`debug_call_location_ref`, `release_call_location_ref` | Optional, compile-time-stripable `file:line` caller location for assert/fault-reporting APIs: `call_location_ref` is the thin, pointer-plus-`int` by-value currency (`none()` means "no location"), `current()` captures the real caller's location through any number of default-argument hops via `__builtin_FILE()`/`__builtin_LINE()` (or expands to `none()` when `RELOCO_ENABLE_CALL_LOCATION` is off); `release_call_location_ref` is a permanently empty companion type for an inter-module ABI boundary that must never vary in shape, with `RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG`/`RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE` giving exactly one of a paired overload's two parameters a default (selected build-wide by `RELOCO_CALL_LOCATION_DEBUG`) so an omitted-argument call is never ambiguous between the two; `unique_lock`/`shared_lock` detect and forward it to a `MutexT`/`SharedMutexT` that opts in |
 | `mutex.hpp` | `mutex`, `recursive_mutex`, `error_checking_mutex`, `shared_mutex`, `condition_variable` | Backend-selected (`pthread`/`std`/custom) mutex/reader-writer-lock/condvar primitives, annotated for compiler thread-safety analysis |
+| `unique_lock.hpp`, `shared_lock.hpp`, `lock_tags.hpp` | `unique_lock<MutexT>`, `shared_lock<SharedMutexT>`, `defer_lock`, `try_to_lock`, `adopt_lock` | Movable guards of a lock, as those of the standard library; see [Lock annotations](lock-annotations.md) |
+| `atomic_context.hpp` | `RELOCO_MIGHT_SLEEP`, `RELOCO_ATOMIC_SCOPE` ... | Lets reloco-tidy find what may sleep where it must not; see [Atomic context](atomic-context.md) |
 | `guarded_mutex.hpp` | `guarded_mutex<T, MutexT>` | A mutex that owns the value it protects, matching Rust's `std::sync::Mutex<T>` |
 | `rw_lock.hpp` | `rw_lock<T, SharedMutexT>` | A reader-writer lock that owns the value it protects, matching Rust's `std::sync::RwLock<T>` |
 | `thread.hpp` | `thread`, `thread_id`, `this_thread::get_id/yield`, `spawn`, `join_handle<R>`, `thread_builder` | Backend-selected (`pthread`/`std`/custom) OS thread primitive plus a Rust-like `spawn`/`JoinHandle<T>` layer built on `is_send`/`is_sync`, and a `thread_builder` for requesting a thread name/stack size, matching Rust's `std::thread::Builder` |
@@ -366,6 +388,7 @@ where, not a tutorial.
 | `timer_queue.hpp` | `timer_queue<N>`, `sleep_until` | Fixed-capacity deadline table that wakes sleeping tasks as the clock advances |
 | `cron.hpp` | `cron_schedule`, `cron_timer`, `calendar_clock` | Work at times of the calendar, written as in a crontab |
 | `io/reactor.hpp` | `io::basic_reactor<Platform, Threading>`, `watch`, `timer`, `completion`, `strand`, `cancel_signal`, `cancel_slot`, `timeout_signal`, `work_guard` | Readiness reactor for user space and kernels: callbacks on fd/wait-object readiness, timers and posted work; `single_threaded` or `multi_threaded` (see [io-reactor.md](io-reactor.md)) |
+| `io/tracer.hpp` | `io::reactor_tracer`, `io::trace_table<N>`, `io::stall_detector` | Which handlers of a reactor take long, and which operations never end; see [I/O reactor](io-reactor.md) |
 | `io/events.hpp` | `io::io_events`, `io::interest`, `io::trigger` | Readiness bits (readable, writable, priority, error, hangup) and level/edge/oneshot triggering |
 | `io/platform.hpp` | `io::reactor`, `RELOCO_IO_PLATFORM`, `RELOCO_IO_BACKEND_*` | The default platform for this build (epoll, kqueue, poll, select, `io_uring` or IOCP) and `io::reactor` on it |
 | `io/epoll_platform.hpp`, `io/kqueue_platform.hpp`, `io/poll_platform.hpp`, `io/select_platform.hpp` | `io::epoll_platform`, `io::kqueue_platform`, `io::basic_poll_platform<N>`, `io::basic_select_platform<N>` | User-space reactor platforms; each needs only its own system header |
@@ -420,6 +443,7 @@ where, not a tutorial.
 | `wait_group.hpp` | `wait_group` | Waits for an unknown-in-advance number of cloned handles to all be dropped, matching crossbeam-utils's `WaitGroup`; built on `shared_ptr` + `futex.hpp` |
 | `semaphore.hpp` | `semaphore` | Counting semaphore on a futex word (C++20 `std::counting_semaphore` for C++17); no system call when uncontended |
 | `latch.hpp` | `latch` | Single-use countdown on a futex word (C++20 `std::latch` for C++17); no allocation, unlike `wait_group` |
+| `barrier.hpp` | `barrier` | Threads wait until all of them have arrived (Rust's `std::sync::Barrier`) |
 | `event.hpp` | `event`, `auto_reset_event` | Manual- and auto-reset one-bit signals on a futex word; no system call when nobody waits |
 | `cancellation.hpp` | `cancellation_source`, `cancellation_token` | Cooperative cancellation: `is_cancelled`/`check()` and an interruptible `wait_for` |
 | `backoff.hpp` | `backoff`, `retry_backoff` | Exponential spin-wait backoff, and capped, optionally jittered delays between retries |
@@ -441,10 +465,14 @@ where, not a tutorial.
 | `fault_injection_patterns.hpp` | `RELOCO_FAULT_MUTATE`, `RELOCO_FAULT_SET`, `RELOCO_FAULT_SPY`, `RELOCO_FAULT_FIRE_N`, `RELOCO_FAULT_FIRE_ONCE`, `RELOCO_FAULT_WHEN`, `RELOCO_FAULT_SKIP_N`, `RELOCO_FAULT_NTH`, `RELOCO_FAULT_EVERY_N`, `RELOCO_FAULT_TOGGLE`, `RELOCO_FAULT_INCREMENT` | Convenience macros, built entirely on `fault_injection.hpp`'s own public/`detail` API, for common and more advanced fault-arming patterns: overwrite/mutate/toggle/nudge a single exposed value, count firings, fire only the first *N* times (or once) or only after skipping the first *N*, fire on exactly one or every *N*'th hit, or fire only when a predicate over the exposed arguments holds |
 | [`model.hpp`](model-checking.md) | `model::explore(body)`, `model::run_threads(fs...)`, `model::tracked<T>`, `model::options`, `model::report` | With `RELOCO_MODEL_CHECK`: runs a small test of threads in every order that matters, with every value a load may return (Rust's `loom`); finds races, deadlocks, lost wake-ups, missing memory orders and uses of freed memory |
 | `sync_atomic.hpp` | `sync_atomic<T>`, `sync_fence(order)` | `std::atomic<T>` and `std::atomic_thread_fence`, or the checked ones of `model.hpp` |
+| `cache_line.hpp` | `cache_line_size` | The alignment that keeps atomics on cache lines of their own; set by `RELOCO_CACHE_LINE_SIZE` |
 | `property.hpp` | `property::check(choices, body)`, `property::source`, `property::replay`, `property::check_bytes` | Property testing: many random inputs, and the first that fails made as small as possible (Rust's `proptest`); without allocating |
 | `lifetime.hpp` | `RELOCO_LIFETIMEBOUND`, `RELOCO_OWNER`, `RELOCO_POINTER`, `RELOCO_UNSAFE`, ... | Compiler-specific lifetime/ownership/safe-buffers annotation macros |
 | `rvalue_safety.hpp` | `RELOCO_BLOCK_RVALUE_ACCESS` | Deletes rvalue accessors that would otherwise dangle past a temporary |
 | `reloco_config.hpp` | (user override header hook) | How to override library-wide defaults from `detail/porting/reloco_user_config.hpp` |
+| `command_line.hpp` | `command_line` | The arguments of a program as string views, with lookups for flags and their values (Rust's `std::env::args`) |
+| `gdb_printers.hpp` | | Puts the [GDB pretty printers](gdb-pretty-printers.md) into a program |
+| `reloco_extern.hpp`, `reloco_compile.hpp` | `RELOCO_TYPE_INSTANCE` | For a [shared library](shared-library.md): instances of templates in one place, and all code that is no template |
 
 ## `expected<T, E>` / `result<T>`
 
@@ -606,12 +634,10 @@ so this is enforced rather than just a convention.
 
 The last 44 rows are counterparts of classic POSIX `errno` values (named in each row), so code that talks to an OS, file system or socket layer can keep the precise reason instead of collapsing it into `invalid_argument` or `io_error`. They were appended, so older numeric values are unchanged; `to_errno`/`from_errno` (`error_errno.hpp`) and `error_category()` (`error_std.hpp`) translate them.
 
-Several members (`no_owner`/`invalid_owner`, `deadlock`/`still_locked`/
-`not_locked`/`timed_out`, `not_initialized`, `busy`/`interrupted`/
-`io_error`/`operation_canceled`, ...) are not yet returned by any type in
-this header-only core today; they exist so that locking primitives,
-initialization protocols, and OS-backed allocators added later reuse the
-same single enum instead of introducing their own.
+Locks, initialization, I/O and protocols all use this one enum instead of
+introducing their own. A few members, such as `no_owner` and `still_locked`,
+are returned by no type of reloco itself: they are there for your code and for
+the translations above.
 
 ### `<system_error>` interop (`error_std.hpp`)
 
@@ -2312,10 +2338,9 @@ int sum = reloco::iter(v)
 
 **Item shape.** An adaptor that only *borrows* from an underlying range
 (`iter(range)` itself, `filter`, `take`, `skip`, `fuse`, `chain`) has
-`item_type = std::reference_wrapper<T>` (or `<const T>`) -- reloco's
-established "nullable reference" idiom for anything that must fit inside
-an `optional<...>` (`optional<T&>` is not supported; the same shape
-`variant<Ts...>::as<T>()` uses for the same reason, see `variant.hpp`).
+`item_type = std::reference_wrapper<T>` (or `<const T>`), so `next()`
+returns `optional<std::reference_wrapper<T>>`, not the `optional<T &>` that
+lookups such as `variant<Ts...>::as<T>()` return.
 The range-for cursor transparently unwraps this back to a plain `T &`
 before handing it to the loop body, so callers only see the
 `reference_wrapper` if they call `next()` directly. An adaptor that
@@ -5544,8 +5569,8 @@ while (auto e = server.next(now())) {
 }
 ```
 
-The events are those of HTTP/2, and two more: `may_request`, when a `request` that was `busy` may go on, and `closed`,
-the end of the connection. `e->data` lies in the memory of the connection until the next call of `next`.
+The events are those of HTTP/2, and three more: `may_request`, when a `request` that was `busy` may go on, `promise`, for
+a push (below), and `closed`, the end of the connection. `e->data` lies in the memory of the connection until the next call of `next`.
 
 - The headers of a message may have half the window of a stream (`quic::storage`), and have to fit into `rooms::text`.
 - `pause(stream)` leaves what comes where it is until `resume`; `go_away` lets what has begun go on.

@@ -30,11 +30,9 @@
  *
  * **Item shape.** An adaptor that only *borrows* from an underlying range
  * (the root `reloco::iter(range)`, `filter`, `take`, `skip`, `fuse`,
- * `chain`) has `item_type = std::reference_wrapper<T>` (or `const T`) --
- * reloco's established "nullable reference" idiom for anything that must
- * fit inside an `optional<...>` (see `variant.hpp`'s `as<T>()`, which uses
- * the exact same shape for the same reason: `optional<T&>` is not a thing
- * reloco's `optional<T>` supports, since it manages storage by value).
+ * `chain`) has `item_type = std::reference_wrapper<T>` (or `const T`), so
+ * `next()` returns `optional<std::reference_wrapper<T>>`, not the
+ * `optional<T &>` that lookups such as `variant.hpp`'s `as<T>()` return.
  * The range-for cursor transparently unwraps this back to `T &` before
  * handing it to the loop body, so callers only ever see `reference_wrapper`
  * if they call `next()` directly. An adaptor that *produces new values*
