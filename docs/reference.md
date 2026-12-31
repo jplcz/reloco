@@ -204,6 +204,9 @@ where, not a tutorial.
 | `compact_graph.hpp` | `compact_graph`, `post_order`, `reverse_post_order` | A graph in two arrays, the same the other way round, and the order of a search in depth |
 | `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch`, `min_hash` | About how many different values went by, and how often each, in little fixed memory |
+| `sat_solver.hpp` | `sat_solver` | Yes or no for many variables so that many conditions hold, or that there is no way |
+| `exact_cover.hpp` | `exact_cover` | Picks choices so that everything is covered exactly once |
+| `simplex.hpp` | `simplex` | The best amounts under limits (linear programming), exactly, with integers |
 | `number_theory.hpp` | `mul_div`, `gcd`, `lcm`, `mod_mul`, `mod_pow`, `mod_inverse`, `is_prime`, `nearest_fraction`, `solve_congruences` | Calculations with 64 bits that never overflow on the way |
 | `line_fit.hpp` | `line_fit` | The straight line nearest to many points, exactly, with integers |
 | `curve.hpp` | `curve` | A function from some points: straight or smooth between them |
@@ -5825,6 +5828,59 @@ RELOCO_ASSIGN_OR_RETURN(const auto temperature, reloco::curve::try_create(table.
 temperature.linear(4700);
 temperature.smooth(4700);          // a cubic spline that never goes above or below both neighbours (Steffen)
 ```
+
+## `sat_solver.hpp`
+
+`include/reloco/sat_solver.hpp`
+
+Yes or no for many variables so that many conditions hold, or the certainty that there is no way: which versions fit
+together, which options exclude each other, plans, puzzles. It learns from each dead end (CDCL), in memory of the caller.
+
+```cpp
+// Variables count from 1; -2 is "not 2". Each clause says: at least one of these.
+RELOCO_ASSIGN_OR_RETURN(auto s, reloco::sat_solver::try_create(3, memory));     // sat_solver::memory_for(3, 2, 4)
+RELOCO_RETURN_IF_ERROR(s.try_add({1, 2}));
+RELOCO_RETURN_IF_ERROR(s.try_add({-1, 3}));                       // if 1, then 3
+RELOCO_ASSIGN_OR_RETURN(const bool possible, s.solve());
+if (possible) use(s.value(3));
+s.solve({-3}, 10'000);                                            // if it is not 3; timed_out after so many dead ends
+```
+
+Nobody knows a way that is always fast: give `solve` a limit if the clauses are not your own.
+
+## `exact_cover.hpp`
+
+`include/reloco/exact_cover.hpp`
+
+Picks some of many choices so that everything is covered exactly once (Knuth's dancing links): tiles, shifts,
+timetables, sudoku. One way or all of them.
+
+```cpp
+reloco::array<reloco::cover_node, reloco::exact_cover::memory_for(3, 6)> memory;    // 3 items, 6 in all choices
+RELOCO_ASSIGN_OR_RETURN(auto floor, reloco::exact_cover::try_create(3, 0, memory.as_span()));
+RELOCO_RETURN_IF_ERROR(floor.try_add(0, {0, 1}));          // choice 0 covers the items 0 and 1
+RELOCO_RETURN_IF_ERROR(floor.try_add(1, {2}));
+floor.solve(room, [&](reloco::span<const std::uint32_t> choices) noexcept { show(choices); return false; });
+```
+
+## `simplex.hpp`
+
+`include/reloco/simplex.hpp`
+
+The best amounts under limits (linear programming): what to make from what there is, how to mix, how to share. Exact,
+with integers only; the results are fractions.
+
+```cpp
+// 3 a + 5 b as large as possible, with a <= 4, 2 b <= 12 and 3 a + 2 b <= 18; none is negative
+RELOCO_ASSIGN_OR_RETURN(auto plan, reloco::simplex::try_create(3, 2, memory));  // simplex::memory_for(3, 2)
+RELOCO_RETURN_IF_ERROR(plan.set_goal(goal));                                // {3, 5}
+RELOCO_RETURN_IF_ERROR(plan.set_limit(0, first, 4));                        // {1, 0}, and so on
+RELOCO_ASSIGN_OR_RETURN(auto outcome, plan.solve());                        // found, impossible or unlimited
+plan.best();                                                                // 36 / 1
+plan.value(1);                                                              // 6 / 1
+```
+
+For some tens of limits with small numbers: `integer_overflow` if a number needs more than 64 bits.
 
 ## `snmp.hpp`
 

@@ -390,6 +390,9 @@
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/address_map.hpp>
+#include <reloco/exact_cover.hpp>
+#include <reloco/sat_solver.hpp>
+#include <reloco/simplex.hpp>
 #include <reloco/number_theory.hpp>
 #include <reloco/curve.hpp>
 #include <reloco/line_fit.hpp>
