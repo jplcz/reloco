@@ -5543,7 +5543,10 @@ the end of the connection. `e->data` lies in the memory of the connection until 
 What is more urgent is sent first (RFC 9218): a client says so with `request_head::priority`, or later with
 `prioritize`; a server keeps to it, and may change it for itself. `http_priority.hpp` reads and writes that header alone.
 
-Not there: server push.
+A server may answer what was not asked for yet, if the client has allowed that, with `allow_pushes` and
+`for_client(pushes)`: `push(request, head)` gives a stream for `respond` and `write`. The client gets a `promise` on the
+stream of the request, and then the events of the push with its number, `e->push`; `refuse_push` stops one. Browsers do
+not allow it any more, so this is for programs that know each other.
 
 ## `text_search.hpp` / `suffix_array.hpp`
 

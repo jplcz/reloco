@@ -41,14 +41,11 @@ struct known {
 
 struct world {
   /** @brief With few enough requests there are streams for the table of the headers. */
-  world(bool is_server, bool table)
+  world(bool is_server, bool table, bool pushes)
       : server(is_server), raw(is_server ? quic::side::client : quic::side::server, toy_tls(0), raw_room.rooms(),
                                http3::for_server(is_server ? 0 : 3), seed_of(1)),
         own(is_server ? quic::side::server : quic::side::client, toy_tls(0), own_room.rooms(),
-            http3::for_server(!is_server ? 0
-                              : table    ? 1
-                                         : 3),
-            seed_of(100)),
+            !is_server ? http3::for_client(pushes ? 2 : 0) : http3::for_server(table ? 1 : 3), seed_of(100)),
         session(own, rooms.rooms()) {}
   void exchange() {
     reloco::array<std::byte, 1200> room{};
@@ -134,6 +131,20 @@ void look(world &w, reloco_fuzz::input &in) {
       RELOCO_FUZZ_CHECK(!w.server || e->kind == event_kind::going_away);
       continue;
     }
+    if (e->push) {
+      RELOCO_FUZZ_CHECK(*e->push < 1000);
+      RELOCO_FUZZ_CHECK(
+          (e->kind != event_kind::request && (e->kind == event_kind::promise) == quic::is_both_ways(id)) ||
+          (e->kind == event_kind::reset && id == 0));
+      RELOCO_FUZZ_CHECK(!w.server || e->kind == event_kind::reset || e->kind == event_kind::writable);
+      if (e->kind == event_kind::promise) {
+        RELOCO_FUZZ_CHECK(!e->method.empty() && !e->authority.empty());
+        if ((in.take_byte() & 1U) != 0) {
+          (void)w.session.refuse_push(*e->push);
+        }
+      }
+      continue;
+    }
     if (e->kind == event_kind::request) {
       RELOCO_FUZZ_CHECK(w.server && w.find(id) == w.all.size());
       RELOCO_FUZZ_CHECK(!e->method.empty() && (!e->target.empty() || e->method == "CONNECT"));
@@ -175,6 +186,12 @@ void look(world &w, reloco_fuzz::input &in) {
       const auto r = w.session.respond(id, (what & 2U) != 0 ? 200U : 103U, some.as_span().first(what >> 6U & 2U),
                                        (what & 6U) == 6U);
       k.answered = r && (what & 6U) == 6U;
+    } else if (w.server && (what & 0x28U) == 0x28U) {
+      http3::request_head head;
+      head.authority = "fuzz";
+      if (const auto push = w.session.push(id, head)) {
+        RELOCO_FUZZ_CHECK(w.session.respond(*push, 200, {}, (what & 2U) != 0));
+      }
     } else if ((what & 8U) != 0) {
       const auto r = w.session.write(id, string_view("some text").as_bytes(), (what & 16U) != 0);
       k.answered = k.answered || (r && *r == 9 && (what & 16U) != 0);
@@ -214,7 +231,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     round_trip(in.bytes());
     return 0;
   }
-  world w((first & 1U) != 0, (first & 4U) != 0);
+  world w((first & 1U) != 0, (first & 4U) != 0, (first & 8U) != 0);
+  if (!w.server && (first & 8U) != 0) {
+    w.session.allow_pushes(2);
+  }
   (void)(w.server ? w.raw : w.session.quic()).start(at_millis(0));
   for (int i = 0; i < 6; ++i) {
     w.exchange();

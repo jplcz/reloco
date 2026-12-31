@@ -51,8 +51,8 @@
  *
  * With memory for it, as `http3::storage<16, 8192, 4096>`, headers that were sent before are remembered and sent as a
  * number, in both directions. That needs two more streams; no request waits for that of this side.
- *
- * Not here: server push, which nobody uses any more.
+ * - A server may send what was not asked for yet, with `push`, if the client has allowed that: `allow_pushes`. Browsers
+ * do not any more; it is of use between programs that know each other.
  */
 
 #include "array.hpp"
@@ -110,13 +110,19 @@ enum class reason : std::uint64_t {
   s.their_one_way = 3;
   return s;
 }
-/** @brief Of a client's; what the connection has more than 4 streams, or 6 with a table, is for requests. */
-[[nodiscard]] constexpr quic::settings for_client() noexcept { return for_server(0); }
+/** @brief Of a client's, which allows so many pushes at once; what the connection has more than 4 streams and those, or
+ * 6 with a table, is for requests. */
+[[nodiscard]] constexpr quic::settings for_client(std::uint16_t pushes = 0) noexcept {
+  quic::settings s = for_server(0);
+  s.their_one_way = static_cast<std::uint16_t>(s.their_one_way + pushes);
+  return s;
+}
 
 enum class event_kind : std::uint8_t {
   none,        ///< Nothing until something comes.
   request,     ///< Of a client: `method`, `target`, `authority`, `scheme` and `headers`.
   response,    ///< `status` and `headers`. One below 200 is followed by another.
+  promise,     ///< On the stream of a request: another one that the server answers by itself, as `push`, with its head.
   data,        ///< `data`; it may be empty at the end.
   trailers,    ///< `headers` after the data; always the end.
   reset,       ///< The other side has given up this request, or it was wrong; `why`.
@@ -133,6 +139,7 @@ struct RELOCO_POINTER event {
   reason why{reason::none};
   std::uint64_t code{0};
   bool by_quic{false};
+  optional<std::uint64_t> push{}; ///< The number of a push, with all events about it. A `reset` may have no stream.
   string_view method{};
   string_view target{};
   string_view authority{};
@@ -153,7 +160,7 @@ struct RELOCO_POINTER request_head {
 
 namespace detail {
 
-enum class role : std::uint8_t { free, request, unknown, control, encoder, decoder, ignored };
+enum class role : std::uint8_t { free, request, pushed, unknown, pushing, control, encoder, decoder, ignored };
 
 /** @brief What is known of a stream. */
 struct stream {
@@ -176,7 +183,8 @@ struct stream {
   bool unwanted{false};  // the other side does not want what this one sends
   bool no_body{false};   // a response to HEAD
   bool reordered{false}; // what is urgent was said again
-  bool blocked{false};   // its headers need more of the table
+  bool blocked{false};   // its headers need more of the table, or nothing was promised yet
+  optional<std::uint64_t> push{};
 };
 
 } // namespace detail
@@ -254,6 +262,7 @@ public:
           }
         }
       } while (again_ && !failure_);
+      begin(); // there may be room for more pushes
     }
     if (failure_) {
       if (!failure_told_) {
@@ -271,26 +280,9 @@ public:
     if (failure_ || closed_ || server_ || leaving_ || leaves_at_) {
       return reloco::unexpected(error::invalid_state);
     }
-    const bool connects = head.method == "CONNECT";
-    if (!http::detail::is_target(head.method) ||
-        (!connects && (!http::detail::is_target(head.target) || !http::detail::is_target(head.scheme))) ||
-        (!head.authority.empty() && !http::detail::is_target(head.authority))) {
-      return reloco::unexpected(error::invalid_argument);
-    }
     const http::priority_text urgency(head.priority.value_or(http::priority()));
     array<http::header, 5> first{};
-    std::size_t n = 0;
-    first[n++] = {":method", head.method};
-    if (!connects) {
-      first[n++] = {":scheme", head.scheme};
-      first[n++] = {":path", head.target};
-    }
-    if (!head.authority.empty()) {
-      first[n++] = {":authority", head.authority};
-    }
-    if (head.priority) {
-      first[n++] = {"priority", urgency.view()};
-    }
+    RELOCO_ASSIGN_OR_RETURN(const std::size_t n, write_pseudo(head, urgency.view(), first.as_span()));
     const optional<std::size_t> slot = free_slot();
     if (!control_ || !slot || !quic_.may_open(quic::direction::both)) {
       request_waits_ = true;
@@ -311,6 +303,78 @@ public:
     s.our_end = end;
     s.no_body = head.method == "HEAD";
     return id;
+  }
+  /**
+   * @brief A server's promise to answer something that the client has not asked for, but will want because of @p
+   * request, whose answer has not ended yet: the stream for `respond` and so on. Best before what makes the client want
+   * it. `unsupported_operation` if the client has allowed none so far, `busy` if there is no room for one now.
+   */
+  [[nodiscard]] result<stream_id> push(stream_id request, const request_head &head) noexcept {
+    if (failure_ || closed_ || !server_ || leaves_at_) {
+      return reloco::unexpected(error::invalid_state);
+    }
+    if (!push_limit_) {
+      return reloco::unexpected(error::unsupported_operation);
+    }
+    if ((head.method != "GET" && head.method != "HEAD") || head.authority.empty()) {
+      return reloco::unexpected(error::invalid_argument);
+    }
+    const http::priority_text urgency(head.priority.value_or(http::priority()));
+    array<http::header, 5> first{};
+    RELOCO_ASSIGN_OR_RETURN(const std::size_t n, write_pseudo(head, urgency.view(), first.as_span()));
+    RELOCO_RETURN_IF_ERROR(sending(request));
+    const optional<std::size_t> slot = free_slot();
+    if (next_push_ > *push_limit_ || !slot || !quic_.may_open(quic::direction::send_only)) {
+      return reloco::unexpected(error::busy);
+    }
+    RELOCO_ASSIGN_OR_RETURN(const span<const std::byte> what,
+                            encode(first.as_span().first(n), head.headers, next_push_));
+    if (quic_.room(request, what.size()) < what.size()) {
+      return reloco::unexpected(error::busy);
+    }
+    RELOCO_ASSIGN_OR_RETURN(const stream_id id, quic_.open(quic::direction::send_only));
+    (void)quic_.write(request, what, false);
+    out_.sent(request, encoded_);
+    array<std::byte, 9> begin{};
+    quic::writer w(begin.as_span());
+    w.varint(1);
+    w.varint(next_push_);
+    const std::size_t size = w.size();
+    (void)quic_.write(id, begin.as_span().first(size), false);
+    detail::stream &s = room_.streams[*slot];
+    s = detail::stream();
+    s.id = id;
+    s.is = detail::role::pushed;
+    s.push = next_push_;
+    s.told = true;
+    s.their_end = true;
+    ++next_push_;
+    order(id, head.priority.value_or(http::priority()));
+    return id;
+  }
+  /** @brief A client lets the server push, up to @p at_once answers at the same time, 16 at most. Once, at the
+   * beginning; see also `for_client`. */
+  void allow_pushes(std::size_t at_once) noexcept {
+    if (!server_ && push_room_ == 0) {
+      push_room_ = at_once < promises_.size() ? at_once : promises_.size();
+      limit_due_ = push_room_ != 0;
+    }
+  }
+  /** @brief A client does not want what was promised. Nothing more comes of it. `busy` if there is no room to say so.
+   */
+  [[nodiscard]] result<void> refuse_push(std::uint64_t push) noexcept {
+    const auto at = promise_of(push);
+    if (server_ || !at || !promises_[*at].promised || promises_[*at].over) {
+      return reloco::unexpected(error::not_found);
+    }
+    if (const auto slot = find_push(push)) {
+      give_up(*slot, reason::cancelled);
+      return {};
+    }
+    RELOCO_RETURN_IF_ERROR(tell(frame::cancel_push, push));
+    promises_[*at].over = true; // if its stream is on its way, that is given up when it comes
+    allow_more();
+    return {};
   }
   /** @brief A server's answer; with @p end it has no body. One with a status below 200 is followed by another. `busy`
    * if what was written before has to be sent first, and `writable` tells when; `not_found` if the client has given up.
@@ -381,7 +445,7 @@ public:
   }
   /** @brief Gives up a request. Nothing more comes of it. */
   void reset(stream_id id, reason why = reason::cancelled) noexcept {
-    if (const auto slot = find(id); slot && room_.streams[*slot].is == detail::role::request) {
+    if (const auto slot = find(id); slot && is_message(room_.streams[*slot].is)) {
       give_up(*slot, why);
     }
   }
@@ -390,16 +454,18 @@ public:
    * server may know better than the client, and changes only what it sends itself. */
   [[nodiscard]] result<void> prioritize(stream_id id, http::priority p) noexcept {
     const auto slot = find(id);
-    if (!slot || room_.streams[*slot].is != detail::role::request) {
+    if (!slot || !is_message(room_.streams[*slot].is)) {
       return reloco::unexpected(error::not_found);
     }
     if (!server_) {
+      const optional<std::uint64_t> push = room_.streams[*slot].push;
+      const std::uint64_t number = push.value_or(stream_id{id});
       const http::priority_text text(p);
       array<std::byte, 24> what{};
       quic::writer w(what.as_span());
-      w.varint(static_cast<std::uint64_t>(frame::priority_of_request));
-      w.varint(saturating_sum(quic::varint_size(id), text.view().size()));
-      w.varint(id);
+      w.varint(static_cast<std::uint64_t>(push ? frame::priority_of_push : frame::priority_of_request));
+      w.varint(saturating_sum(quic::varint_size(number), text.view().size()));
+      w.varint(number);
       w.raw(text.view().as_bytes());
       if (!control_ || quic_.room(*control_) < w.size()) {
         return reloco::unexpected(error::busy);
@@ -430,11 +496,11 @@ public:
     leave_due_ = leave_due_ || !leaving_;
     leaving_ = true;
   }
-  /** @brief How many requests are open. */
+  /** @brief How many requests are open, and pushes. */
   [[nodiscard]] std::size_t open() const noexcept {
     std::size_t n = 0;
     for (const detail::stream &s : room_.streams) {
-      n += s.is == detail::role::request ? 1U : 0U;
+      n += is_message(s.is) ? 1U : 0U;
     }
     return n;
   }
@@ -453,7 +519,19 @@ private:
   };
   static constexpr std::size_t frame_head = 16;
 
+  /** @brief What a client knows of a push; the one with number n is at n % 16. */
+  struct promise {
+    bool promised{false};
+    bool head_only{false};
+    bool over{false};
+    bool untold{false}; // that it is over
+  };
+
   // ---- Streams ----
+
+  [[nodiscard]] static constexpr bool is_message(detail::role r) noexcept {
+    return r == detail::role::request || r == detail::role::pushed;
+  }
 
   [[nodiscard]] optional<std::size_t> find(stream_id id) const noexcept {
     for (std::size_t i = 0; i < room_.streams.size(); ++i) {
@@ -474,7 +552,7 @@ private:
   /** @brief A request on which this side may send. */
   [[nodiscard]] result<std::size_t> sending(stream_id id) const noexcept {
     const auto slot = find(id);
-    if (!slot || room_.streams[*slot].is != detail::role::request || !room_.streams[*slot].told) {
+    if (!slot || !is_message(room_.streams[*slot].is) || !room_.streams[*slot].told) {
       return reloco::unexpected(error::not_found);
     }
     if (room_.streams[*slot].unwanted) {
@@ -488,7 +566,9 @@ private:
   void free_if_done(std::size_t slot) noexcept {
     detail::stream &s = room_.streams[slot];
     if (s.their_end && (s.our_end || s.unwanted)) {
+      const optional<std::uint64_t> push = s.push;
       s = detail::stream();
+      push_over(push);
     }
   }
   void give_up(std::size_t slot, reason why) noexcept {
@@ -498,7 +578,55 @@ private:
     }
     quic_.reset(id, static_cast<std::uint64_t>(why));
     quic_.stop(id, static_cast<std::uint64_t>(why));
+    const optional<std::uint64_t> push = room_.streams[slot].push;
     room_.streams[slot] = detail::stream();
+    push_over(push);
+    if (server_ && push) {
+      (void)tell(frame::cancel_push, *push); // the client may never see to which push that stream belonged
+    }
+  }
+
+  // ---- Pushes, as a client has them ----
+
+  /** @brief Where there is something about a push; nothing if it is over for long, or not allowed yet. */
+  [[nodiscard]] optional<std::size_t> promise_of(std::uint64_t push) const noexcept {
+    if (push < push_base_ || push - push_base_ >= push_room_) {
+      return nullopt;
+    }
+    return static_cast<std::size_t>(push % promises_.size());
+  }
+  void push_over(optional<std::uint64_t> push) noexcept {
+    const auto at = push && !server_ ? promise_of(*push) : nullopt;
+    if (at) {
+      promises_[*at].over = true;
+      allow_more();
+    }
+  }
+  /** @brief The oldest ones that are over make room for others. */
+  void allow_more() noexcept {
+    for (;;) {
+      promise &p = promises_[static_cast<std::size_t>(push_base_ % promises_.size())];
+      if (!p.over || p.untold) {
+        return;
+      }
+      p = promise();
+      ++push_base_;
+      limit_due_ = true;
+    }
+  }
+  /** @brief Says a number on the control stream. */
+  [[nodiscard]] result<void> tell(frame what, std::uint64_t number) noexcept {
+    array<std::byte, 16> text{};
+    quic::writer w(text.as_span());
+    w.varint(static_cast<std::uint64_t>(what));
+    w.varint(quic::varint_size(number));
+    w.varint(number);
+    const std::size_t size = w.size();
+    if (!control_ || quic_.room(*control_) < size) {
+      return reloco::unexpected(error::busy);
+    }
+    (void)quic_.write(*control_, text.as_span().first(size), false);
+    return {};
   }
   /** @brief Tells the other encoder that nobody reads that stream any more. */
   void abandon(stream_id id) noexcept {
@@ -533,9 +661,34 @@ private:
     quic_.prioritize(id, static_cast<std::uint8_t>((p.urgency < 7U ? p.urgency : 7U) + 1U), p.incremental);
   }
 
-  /** @brief A frame with these headers, in `rooms::out`. */
-  [[nodiscard]] result<span<const std::byte>> encode(span<const http::header> first,
-                                                     span<const http::header> rest) noexcept RELOCO_LIFETIMEBOUND {
+  /** @brief What a request begins with; how many headers. */
+  [[nodiscard]] static result<std::size_t> write_pseudo(const request_head &head RELOCO_LIFETIME_CAPTURE_BY(to),
+                                                        string_view urgency RELOCO_LIFETIME_CAPTURE_BY(to),
+                                                        span<http::header> to) noexcept {
+    const bool connects = head.method == "CONNECT";
+    if (!http::detail::is_target(head.method) ||
+        (!connects && (!http::detail::is_target(head.target) || !http::detail::is_target(head.scheme))) ||
+        (!head.authority.empty() && !http::detail::is_target(head.authority))) {
+      return reloco::unexpected(error::invalid_argument);
+    }
+    std::size_t n = 0;
+    to[n++] = {":method", head.method};
+    if (!connects) {
+      to[n++] = {":scheme", head.scheme};
+      to[n++] = {":path", head.target};
+    }
+    if (!head.authority.empty()) {
+      to[n++] = {":authority", head.authority};
+    }
+    if (head.priority) {
+      to[n++] = {"priority", urgency};
+    }
+    return n;
+  }
+  /** @brief A frame with these headers, in `rooms::out`; the promise of a push if it has a number. */
+  [[nodiscard]] result<span<const std::byte>>
+  encode(span<const http::header> first, span<const http::header> rest,
+         optional<std::uint64_t> push = nullopt) noexcept RELOCO_LIFETIMEBOUND {
     if (!http::detail::all_allowed(rest)) {
       return reloco::unexpected(error::invalid_argument);
     }
@@ -555,10 +708,15 @@ private:
     }
     encoded_ = *done;
     const std::size_t size = done->size;
-    const std::size_t begin = frame_head - 1U - quic::varint_size(size);
+    const std::size_t number = push ? quic::varint_size(*push) : 0U;
+    const std::size_t whole = saturating_sum(size, number);
+    const std::size_t begin = frame_head - 1U - quic::varint_size(whole) - number;
     quic::writer w(room_.out.subspan(begin).first(frame_head - begin));
-    w.varint(static_cast<std::uint64_t>(frame::headers));
-    w.varint(size);
+    w.varint(static_cast<std::uint64_t>(push ? frame::push_promise : frame::headers));
+    w.varint(whole);
+    if (push) {
+      w.varint(*push);
+    }
     return span<const std::byte>(room_.out.subspan(begin).first(saturating_sum(frame_head - begin, size)));
   }
   [[nodiscard]] result<void> send_headers(std::size_t slot, span<const http::header> first,
@@ -601,14 +759,11 @@ private:
     }
     if (control_ && leave_due_) {
       leave_due_ = false;
-      const std::uint64_t first = server_ ? next_theirs_[0] * 4U : 0U; // a client would say which pushes
-      array<std::byte, 16> what{};
-      quic::writer w(what.as_span());
-      w.varint(static_cast<std::uint64_t>(frame::go_away));
-      w.varint(quic::varint_size(first));
-      w.varint(first);
-      const std::size_t size = w.size();
-      (void)quic_.write(*control_, what.as_span().first(size), false);
+      const std::uint64_t first = server_ ? next_theirs_[0] * 4U : push_base_ + push_room_; // of pushes, for a client
+      (void)tell(frame::go_away, first);
+    }
+    if (control_ && limit_due_ && !leaving_) {
+      limit_due_ = !tell(frame::max_push_id, push_base_ + push_room_ - 1U).has_value();
     }
   }
 
@@ -737,10 +892,11 @@ private:
     if (s.is == detail::role::ignored) {
       return; // both at once
     }
-    if (s.is != detail::role::request) {
+    if (!is_message(s.is)) {
       s = detail::stream();
       return;
     }
+    const bool pushed = s.is == detail::role::pushed;
     if (!sending && !server_) { // the server knows enough; its answer goes on
       s.unwanted = true;
       free_if_done(*slot);
@@ -749,7 +905,7 @@ private:
     s.look = false;
     s.is = detail::role::ignored; // until that was told
     s.body_left = static_cast<std::int64_t>(code & 0x7FFFFFFFFFFFFFFFU);
-    if (server_) {
+    if (server_ && !pushed) {
       offend();
     }
   }
@@ -768,11 +924,19 @@ private:
       return {};
     case detail::role::ignored: {
       const auto why = static_cast<reason>(room_.streams[slot].body_left);
-      const bool told = room_.streams[slot].told;
+      const optional<std::uint64_t> push = room_.streams[slot].push;
+      const bool told = is_told(slot);
       give_up(slot, reason::cancelled);
-      return told ? ended(id, why) : event();
+      return told ? ended(id, why, push) : event();
     }
     case detail::role::request:
+      break;
+    case detail::role::pushed:
+      if (!server_ && !is_told(slot)) { // what it is comes with the promise
+        room_.streams[slot].blocked = room_.streams[slot].look;
+        room_.streams[slot].look = false;
+        return {};
+      }
       break;
     default:
       if (room_.streams[slot].look) {
@@ -781,14 +945,16 @@ private:
       }
       return {};
     }
-    if (leaves_at_ && !server_ && id >= *leaves_at_) { // it will not be answered
+    if (leaves_at_ && !server_ && id >= *leaves_at_ && quic::is_both_ways(id)) { // it will not be answered
       give_up(slot, reason::cancelled);
-      return ended(id, reason::rejected);
+      return ended(id, reason::rejected, nullopt);
     }
     if (room_.streams[slot].writable) {
       room_.streams[slot].writable = false;
       if (!room_.streams[slot].our_end) {
-        return of(event_kind::writable, id);
+        event e = of(event_kind::writable, id);
+        e.push = room_.streams[slot].push;
+        return e;
       }
     }
     while (room_.streams[slot].look && !room_.streams[slot].paused && !failure_) {
@@ -799,8 +965,14 @@ private:
     }
     return {};
   }
-  [[nodiscard]] static event ended(stream_id id, reason why) noexcept {
+  /** @brief Whether the program knows of it. */
+  [[nodiscard]] bool is_told(std::size_t slot) const noexcept {
+    const auto at = room_.streams[slot].push && !server_ ? promise_of(*room_.streams[slot].push) : nullopt;
+    return room_.streams[slot].told || (at && promises_[*at].promised);
+  }
+  [[nodiscard]] static event ended(stream_id id, reason why, optional<std::uint64_t> push) noexcept {
     event e = of(event_kind::reset, id);
+    e.push = push;
     e.why = why;
     e.end = true;
     return e;
@@ -814,6 +986,8 @@ private:
       e.by_quic = closed_by_quic_;
     } else if (closed_) {
       return e;
+    } else if (const auto push = push_untold()) {
+      e = ended(0, reason::cancelled, *push);
     } else if (they_leave_untold_) {
       they_leave_untold_ = false;
       e.kind = event_kind::going_away;
@@ -822,6 +996,19 @@ private:
       e.kind = event_kind::may_request;
     }
     return e;
+  }
+
+  /** @brief A push that the server has taken back before its stream came. */
+  [[nodiscard]] optional<std::uint64_t> push_untold() noexcept {
+    for (std::uint64_t push = push_base_; push - push_base_ < push_room_; ++push) {
+      promise &p = promises_[static_cast<std::size_t>(push % promises_.size())];
+      if (p.untold) {
+        p.untold = false;
+        allow_more();
+        return push;
+      }
+    }
+    return nullopt;
   }
 
   /** @brief The head of a frame. */
@@ -910,8 +1097,22 @@ private:
       }
       return take_message(slot, h.bytes, static_cast<std::size_t>(h.size), have, end);
     case static_cast<std::uint64_t>(frame::push_promise):
-      fail(server_ ? reason::frame_unexpected : reason::id); // nobody allowed it
-      return {};
+      if (server_ || s.is != detail::role::request) {
+        fail(reason::frame_unexpected);
+        return {};
+      }
+      if (h.size > limit_ + 10U) {
+        fail(reason::excessive_load); // its headers would be missing in the table
+        return {};
+      }
+      if (h.size > have - h.bytes) {
+        s.look = false;
+        if (end) {
+          fail(reason::frame);
+        }
+        return {};
+      }
+      return take_promise(slot, h.bytes, static_cast<std::size_t>(h.size), have, end);
     case static_cast<std::uint64_t>(frame::cancel_push):
     case static_cast<std::uint64_t>(frame::settings):
     case static_cast<std::uint64_t>(frame::go_away):
@@ -932,10 +1133,11 @@ private:
   /** @brief A message that makes no sense. */
   [[nodiscard]] event wrong(std::size_t slot, reason why) noexcept {
     const stream_id id = room_.streams[slot].id;
-    const bool told = room_.streams[slot].told;
+    const optional<std::uint64_t> push = room_.streams[slot].push;
+    const bool told = is_told(slot);
     give_up(slot, why);
     offend();
-    return told ? ended(id, why) : event();
+    return told ? ended(id, why, push) : event();
   }
   [[nodiscard]] event show_data(std::size_t slot, std::size_t n, bool ends) noexcept RELOCO_LIFETIMEBOUND {
     detail::stream &s = room_.streams[slot];
@@ -950,6 +1152,7 @@ private:
     const stream_id id = s.id;
     event e = of(event_kind::data, id);
     e.end = ends;
+    e.push = s.push;
     shown_of_ = id;
     shown_ = n;
     if (ends) {
@@ -974,30 +1177,105 @@ private:
       return {};
     }
     const bool untold = !s.trailers_came;
-    const stream_id id = s.id;
+    event e = untold ? of(event_kind::data, s.id) : event();
+    e.push = s.push;
     s.their_end = true;
     free_if_done(slot);
-    event e = untold ? of(event_kind::data, id) : event();
     e.end = untold;
+    return e;
+  }
+  /** @brief Whether the headers at @p at can be read now; if not, this stream waits. */
+  [[nodiscard]] bool can_read(std::size_t slot, std::size_t at, std::size_t size) noexcept {
+    const auto ready = in_.can_decode(quic_.read(room_.streams[slot].id).data.subspan(at).first(size));
+    if (ready && *ready && (!decoder_ || quic_.room(*decoder_, 10) >= 10)) { // for `acknowledge`
+      return true;
+    }
+    room_.streams[slot].look = false;
+    room_.streams[slot].blocked = true;
+    if (!ready) {
+      fail(reason::headers);
+    }
+    return false;
+  }
+  /** @brief Tells the other encoder that they were read. */
+  void acknowledge(stream_id id, std::size_t at, std::size_t size) noexcept {
+    if (decoder_) {
+      array<std::byte, 10> line{};
+      const std::size_t n = in_.acknowledge(id, quic_.read(id).data.subspan(at).first(size), line.as_span());
+      (void)quic_.write(*decoder_, line.as_span().first(n), false);
+    }
+  }
+  /** @brief The headers that begin with ':'. */
+  [[nodiscard]] static std::size_t count_pseudo(span<const http::header> all) noexcept {
+    std::size_t n = 0;
+    while (n < all.size() && all[n].name.starts_with(":")) {
+      ++n;
+    }
+    return n;
+  }
+  /** @brief The frame has the number of a push, and then the headers of a request. */
+  [[nodiscard]] event take_promise(std::size_t slot, std::size_t at, std::size_t size, std::size_t have,
+                                   bool end) noexcept RELOCO_LIFETIMEBOUND {
+    const stream_id id = room_.streams[slot].id;
+    const type_start number = read_type(quic_.read(id).data.subspan(at).first(size));
+    const std::uint64_t push = number.type;
+    if (number.bytes == 0) {
+      fail(reason::frame);
+      return {};
+    }
+    if (push >= push_base_ + push_room_) { // also if none are allowed
+      fail(reason::id);
+      return {};
+    }
+    const std::size_t begin = saturating_sum(at, number.bytes);
+    const std::size_t rest_size = size - number.bytes;
+    if (!can_read(slot, begin, rest_size)) {
+      return {};
+    }
+    const auto all = in_.decode(quic_.read(id).data.subspan(begin).first(rest_size), room_.text, room_.headers);
+    if (all) {
+      acknowledge(id, begin, rest_size);
+    }
+    take(slot, saturating_sum(at, size), have, end);
+    if (!all) {
+      fail(all.error() == error::capacity_exceeded ? reason::excessive_load : reason::headers);
+      return {};
+    }
+    const auto where = promise_of(push);
+    if (!where || promises_[*where].promised ||
+        promises_[*where].over) { // it was taken back, or promised because of another request, too
+      return {};
+    }
+    const std::size_t pseudo = count_pseudo(all->all());
+    event e = of(event_kind::promise, id);
+    e.push = push;
+    e.headers = http::header_list(all->all().subspan(pseudo));
+    http::detail::pseudo_headers p;
+    const bool ok = http::detail::all_allowed(e.headers.all()) &&
+                    http::detail::read_pseudo(all->all().first(pseudo), false, p) &&
+                    (p.method == "GET" || p.method == "HEAD") && !p.authority.empty();
+    if (!ok) {
+      fail(reason::message);
+      return {};
+    }
+    promises_[*where].promised = true;
+    promises_[*where].head_only = p.method == "HEAD";
+    e.method = p.method;
+    e.target = p.target;
+    e.scheme = p.scheme;
+    e.authority = p.authority;
+    unblock();
     return e;
   }
   [[nodiscard]] event take_message(std::size_t slot, std::size_t at, std::size_t size, std::size_t have,
                                    bool end) noexcept RELOCO_LIFETIMEBOUND {
     const stream_id id = room_.streams[slot].id;
-    const auto ready = in_.can_decode(quic_.read(id).data.subspan(at).first(size));
-    if (!ready || !*ready || (decoder_ && quic_.room(*decoder_, 10) < 10)) { // or nobody could be told that it was read
-      room_.streams[slot].look = false;
-      room_.streams[slot].blocked = true;
-      if (!ready) {
-        fail(reason::headers);
-      }
+    if (!can_read(slot, at, size)) {
       return {};
     }
     const auto all = in_.decode(quic_.read(id).data.subspan(at).first(size), room_.text, room_.headers);
-    if (all && decoder_) {
-      array<std::byte, 10> line{};
-      const std::size_t n = in_.acknowledge(id, quic_.read(id).data.subspan(at).first(size), line.as_span());
-      (void)quic_.write(*decoder_, line.as_span().first(n), false);
+    if (all) {
+      acknowledge(id, at, size);
     }
     take(slot, saturating_sum(at, size), have, end);
     if (!all) {
@@ -1011,10 +1289,8 @@ private:
     detail::stream &s = room_.streams[slot];
     const bool trailers = s.head_came;
     event e = of(trailers ? event_kind::trailers : server_ ? event_kind::request : event_kind::response, id);
-    std::size_t pseudo = 0;
-    while (pseudo < all->size() && all->all()[pseudo].name.starts_with(":")) {
-      ++pseudo;
-    }
+    e.push = s.push;
+    const std::size_t pseudo = count_pseudo(all->all());
     const span<const http::header> rest = all->all().subspan(pseudo);
     e.headers = http::header_list(rest);
     e.end = ends || trailers;
@@ -1073,15 +1349,21 @@ private:
     order(id, p);
     return p;
   }
-  void take_priority(std::size_t control, std::size_t at_byte, std::size_t size) noexcept {
+  void take_priority(std::size_t control, std::size_t at_byte, std::size_t size, bool of_push) noexcept {
     const span<const std::byte> in = quic_.read(room_.streams[control].id).data.subspan(at_byte).first(size);
     const type_start of = read_type(in);
     const auto p = http::read_priority(string_view::from_bytes(in.subspan(of.bytes)));
-    if (of.bytes == 0 || of.type % 4U != 0) {
+    if (of.bytes == 0 || (of_push ? !push_limit_ || of.type > *push_limit_ : of.type % 4U != 0)) {
       fail(of.bytes == 0 ? reason::frame : reason::id);
       return;
     }
     if (!p) {
+      return;
+    }
+    if (of_push) {
+      if (const auto slot = find_push(of.type); slot && !room_.streams[*slot].reordered) {
+        order(room_.streams[*slot].id, *p);
+      }
       return;
     }
     if (const auto slot = find(of.type); slot && room_.streams[*slot].told) {
@@ -1114,7 +1396,7 @@ private:
       if (have == 0) {
         s.look = false;
         if (end) {
-          if (s.is != detail::role::unknown) {
+          if (s.is != detail::role::unknown && s.is != detail::role::pushing) {
             fail(reason::closed_critical_stream);
           }
           s = detail::stream();
@@ -1125,6 +1407,12 @@ private:
       if (s.is == detail::role::unknown) {
         if (t.bytes != 0 && learn_role(slot, t.type)) {
           used = t.bytes;
+        }
+      } else if (s.is == detail::role::pushing) {
+        used = t.bytes;
+        if (used != 0) {
+          begin_push(slot, t.type, used, have, end);
+          return;
         }
       } else if (s.left != 0) {
         used = s.left < have ? static_cast<std::size_t>(s.left) : have;
@@ -1156,8 +1444,12 @@ private:
   /** @brief False if there is nothing more to read of it. */
   [[nodiscard]] bool learn_role(std::size_t slot, std::uint64_t type) noexcept {
     if (type == 1) {
-      fail(server_ ? reason::stream_creation : reason::id); // a push, which nobody allowed
-      return false;
+      if (push_room_ == 0) {
+        fail(server_ ? reason::stream_creation : reason::id);
+        return false;
+      }
+      room_.streams[slot].is = detail::role::pushing;
+      return true;
     }
     if (type > 3) {
       quic_.stop(room_.streams[slot].id, static_cast<std::uint64_t>(reason::stream_creation));
@@ -1175,6 +1467,28 @@ private:
     }
     room_.streams[slot].is = is;
     return true;
+  }
+  /** @brief The stream of a push says which one it is; from there on it is like a response. */
+  void begin_push(std::size_t slot, std::uint64_t push, std::size_t used, std::size_t have, bool end) noexcept {
+    bool wrong = push >= push_base_ + push_room_;
+    for (const detail::stream &other : room_.streams) {
+      wrong = wrong || (other.push && *other.push == push);
+    }
+    if (wrong) {
+      fail(reason::id); // not allowed, or twice
+      return;
+    }
+    take(slot, used, have, end);
+    const auto at = promise_of(push);
+    room_.streams[slot].is = detail::role::pushed;
+    room_.streams[slot].our_end = true; // nothing is sent on it
+    room_.streams[slot].push = push;
+    room_.streams[slot].no_body = at && promises_[*at].head_only;
+    if (!at || promises_[*at].over) {
+      give_up(slot, reason::cancelled);
+      return;
+    }
+    again_ = true;
   }
   /** @brief Reads what the other side says about what is remembered: how many bytes; 0 if it is not all there. */
   [[nodiscard]] std::size_t read_line(std::size_t slot, std::size_t have) noexcept {
@@ -1218,11 +1532,7 @@ private:
       fail(reason::frame_unexpected);
       return 0;
     }
-    if (of_push) {
-      fail(reason::id); // there was none
-      return 0;
-    }
-    if (!settings && !number && !urgent) {
+    if (!settings && !number && !urgent && !of_push) {
       room_.streams[slot].left = h.size;
       return h.bytes;
     }
@@ -1244,8 +1554,8 @@ private:
       if (what.wrong != reason::none) {
         fail(what.wrong);
       }
-    } else if (urgent) {
-      take_priority(slot, h.bytes, size);
+    } else if (urgent || of_push) {
+      take_priority(slot, h.bytes, size, of_push);
     } else {
       const type_start v = read_type(quic_.read(room_.streams[slot].id).data.subspan(h.bytes).first(size));
       if (v.bytes == 0 || v.bytes != size) {
@@ -1264,13 +1574,34 @@ private:
       they_leave_untold_ = they_leave_untold_ || !leaves_at_;
       leaves_at_ = v;
     } else if (type == static_cast<std::uint64_t>(frame::max_push_id)) {
-      if (v < pushes_) {
+      if (push_limit_ && v < *push_limit_) {
         fail(reason::id);
       }
-      pushes_ = v;
-    } else {
-      fail(reason::id); // there was no push
+      push_limit_ = v;
+    } else if (server_) { // the client does not want a push
+      const auto slot = find_push(v);
+      if (v >= next_push_) {
+        fail(reason::id);
+      } else if (slot) {
+        room_.streams[*slot].is = detail::role::ignored; // until that was told
+        room_.streams[*slot].body_left = static_cast<std::int64_t>(reason::cancelled);
+        again_ = true;
+      }
+    } else if (v >= push_base_ + push_room_) {
+      fail(reason::id);
+    } else if (const auto at = promise_of(v); at && !find_push(v) && !promises_[*at].over) {
+      promises_[*at].over = true;
+      promises_[*at].untold = promises_[*at].promised;
+      allow_more();
     }
+  }
+  [[nodiscard]] optional<std::size_t> find_push(std::uint64_t push) const noexcept {
+    for (std::size_t i = 0; i < room_.streams.size(); ++i) {
+      if (room_.streams[i].is == detail::role::pushed && room_.streams[i].push == push) {
+        return i;
+      }
+    }
+    return nullopt;
   }
   struct said {
     std::uint64_t limit{~std::uint64_t{0}};
@@ -1333,7 +1664,12 @@ private:
   bool closed_told_{false};
   bool closed_by_quic_{false};
   std::uint64_t closed_code_{0};
-  std::uint64_t pushes_{0};
+  optional<std::uint64_t> push_limit_{}; // the last number that the client allows a server
+  std::uint64_t next_push_{0};
+  std::uint64_t push_base_{0}; // of a client: those before are over
+  std::size_t push_room_{0};
+  bool limit_due_{false};
+  array<promise, 16> promises_{};
   array<std::uint64_t, 2> next_theirs_{}; // so many streams it has opened: requests, and in one direction
   std::uint32_t offences_{0};
   array<early_priority, 4> early_{};

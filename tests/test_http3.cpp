@@ -65,16 +65,20 @@ template <typename Block> struct link {
   }
 };
 
-template <typename Block, std::size_t Table = 0> struct world {
+template <typename Block, std::size_t Table = 0, std::uint16_t Pushes = 0> struct world {
   using connection = typename link<Block>::connection;
   using session = http3::session<connection>;
 
   link<Block> net;
   http3::storage<slots, 2048, Table> client_rooms;
   http3::storage<slots, 2048, Table> server_rooms;
-  connection client_quic{quic::side::client, toy_tls(200), net.client_memory->rooms(), http3::for_client(), seed_of(1)};
+  connection client_quic{quic::side::client, toy_tls(200), net.client_memory->rooms(), http3::for_client(Pushes),
+                         seed_of(1)};
   connection server_quic{quic::side::server, toy_tls(200), net.server_memory->rooms(),
-                         http3::for_server(Table == 0 ? 5 : 3), seed_of(100)};
+                         http3::for_server(Pushes != 0  ? 1
+                                           : Table == 0 ? 5
+                                                        : 3),
+                         seed_of(100)};
   session client{client_quic, client_rooms.rooms()};
   session server{server_quic, server_rooms.rooms()};
 
@@ -91,6 +95,7 @@ struct seen {
   reason why{reason::none};
   std::uint64_t code{0};
   std::string text{}; // the target, then the headers; or the data
+  reloco::optional<std::uint64_t> push{};
 };
 void add(std::string &to, string_view text) {
   for (const char c : text) {
@@ -105,6 +110,7 @@ void add(std::string &to, string_view text) {
   s.status = e.status;
   s.why = e.why;
   s.code = e.code;
+  s.push = e.push;
   add(s.text, e.method);
   add(s.text, e.target);
   for (const http::header &h : e.headers.all()) {
@@ -376,11 +382,10 @@ template <typename Block, std::size_t Table = 0> struct against {
   http3::session<connection> session;
   bool server;
 
-  explicit against(bool is_server)
+  explicit against(bool is_server, quic::settings own_settings = http3::for_server(Table == 0 ? 5 : 3))
       : raw(is_server ? quic::side::client : quic::side::server, toy_tls(0), net.client_memory->rooms(),
             is_server ? http3::for_client() : http3::for_server(5), seed_of(1)),
-        own(is_server ? quic::side::server : quic::side::client, toy_tls(0), net.server_memory->rooms(),
-            http3::for_server(Table == 0 ? 5 : 3),
+        own(is_server ? quic::side::server : quic::side::client, toy_tls(0), net.server_memory->rooms(), own_settings,
             seed_of(100)), // a client would allow no streams: see what it says to them
         session(own, rooms.rooms()), server(is_server) {
     EXPECT_TRUE((server ? raw : session.quic()).start(at_millis(0)));
@@ -696,6 +701,189 @@ QUIC_TEST(Http3, HeadersThatWaitForTheTable) {
   EXPECT_EQ((code_for<Block, 1024>(true, one_way, these(2, 0x3F, 0xE2, 0x07))), 0x201U); // more than the table has
   EXPECT_EQ((code_for<Block, 1024>(true, one_way, these(3, 0x01))), 0x202U);             // nothing was sent yet
   EXPECT_EQ((code_for<Block, 1024>(true, both, these(1, 3, 0xFF, 0, 0x80))), 0x200U);    // more than there can be
+}
+
+http3::request_head pushed(string_view target RELOCO_LIFETIMEBOUND) {
+  http3::request_head head;
+  head.target = target;
+  head.authority = "example.org";
+  return head;
+}
+
+template <typename Block, std::size_t Table> void one_push() {
+  world<Block, Table, 2> w;
+  (void)wait(w, true, 10);
+  const auto a = w.client.request({}, true);
+  ASSERT_TRUE(a);
+  ASSERT_EQ(wait(w, false).kind, event_kind::request);
+  EXPECT_EQ(w.server.push(*a, pushed("/b")).error(), error::unsupported_operation); // the client has not allowed it
+  w.client.allow_pushes(2);
+  (void)wait(w, true, 5);
+  (void)wait(w, false, 5);
+  http3::request_head bad = pushed("/b");
+  bad.method = "POST";
+  EXPECT_EQ(w.server.push(*a, bad).error(), error::invalid_argument);
+  EXPECT_EQ(w.server.push(*a + 4, pushed("/b")).error(), error::not_found);
+  EXPECT_EQ(w.client.push(*a, pushed("/b")).error(), error::invalid_state);
+
+  const auto b = w.server.push(*a, pushed("/b"));
+  const auto c = w.server.push(*a, pushed("/c"));
+  ASSERT_TRUE(b && c);
+  EXPECT_EQ(w.server.push(*a, pushed("/d")).error(), error::busy);
+  const reloco::array<http::header, 1> headers{{{"server", "test"}}};
+  ASSERT_TRUE(w.server.respond(*c, 200, headers.as_span(), false));
+  EXPECT_EQ(w.server.write(*c, string_view("answer").as_bytes(), true).value_or(0), 6U);
+  ASSERT_TRUE(w.server.respond(*b, 404, {}, true));
+  ASSERT_TRUE(w.server.respond(*a, 200, headers.as_span(), true));
+  EXPECT_EQ(w.server.open(), 0U);
+
+  std::string all; // the promises, and what came of them
+  std::map<std::uint64_t, std::string> of;
+  for (int i = 0; i < 6; ++i) {
+    const seen e = wait(w, true, 50);
+    if (e.kind == event_kind::promise) {
+      EXPECT_EQ(e.stream, *a);
+      add(all, "p");
+    } else if (e.stream == *a) {
+      EXPECT_TRUE(e.kind == event_kind::response && !e.push);
+      add(all, "a");
+      continue;
+    }
+    ASSERT_TRUE(e.push);
+    std::string &text = of[*e.push];
+    text += e.text;
+    if (e.status != 0) {
+      text += std::to_string(e.status);
+    }
+    if (e.end) {
+      add(text, ".");
+    }
+  }
+  EXPECT_EQ(all, "ppa");
+  EXPECT_EQ(of[0], "GET/b404.");
+  EXPECT_EQ(of[1], "GET/c|server=test200answer.");
+  EXPECT_EQ(wait(w, true, 5).kind, event_kind::none);
+  EXPECT_EQ(w.client.open(), 0U);
+  (void)wait(w, false, 5);
+  EXPECT_EQ(w.server.push(*a, pushed("/d")).error(), error::not_found); // that answer has ended
+}
+QUIC_TEST(Http3, Pushes) { one_push<Block, 0>(); }
+QUIC_TEST(Http3, PushesWithATable) { one_push<Block, 512>(); }
+
+QUIC_TEST(Http3, ManyPushesOnABadNetwork) {
+  world<Block, 512, 2> w;
+  w.net.how.lost = 10;
+  w.net.how.doubled = 10;
+  w.net.how.slowest = 15;
+  w.client.allow_pushes(2);
+  while (!w.client.request({}, true)) {
+    (void)wait(w, true, 1);
+    w.step();
+  }
+  constexpr int most = 60;
+  int promised = 0;
+  int answered = 0;
+  int ended = 0;
+  int given_up = 0;
+  const std::string body(3000, 'x');
+  std::map<std::uint64_t, std::size_t> got;
+  reloco::optional<http3::stream_id> request;
+  std::map<http3::stream_id, std::size_t> sent;
+  for (int turn = 0; ended + given_up < most; ++turn) {
+    ASSERT_LT(turn, 20000) << promised << ' ' << answered << ' ' << ended << ' ' << given_up;
+    for (;;) {
+      const auto e = w.server.next(w.net.time());
+      ASSERT_TRUE(e);
+      if (e->kind == event_kind::none) {
+        break;
+      }
+      if (e->kind == event_kind::request) {
+        request = e->stream;
+        ASSERT_TRUE(w.server.respond(*request, 200, {}, false));
+      } else if (e->kind == event_kind::reset) {
+        ASSERT_TRUE(e->push);
+        RELOCO_UNSAFE("erases by the key") { sent.erase(e->stream); }
+      } else {
+        ASSERT_EQ(e->kind, event_kind::writable);
+      }
+    }
+    while (request && promised < most) {
+      const auto id = w.server.push(*request, pushed("/x"));
+      if (!id) {
+        ASSERT_TRUE(id.error() == error::busy || (promised == 0 && id.error() == error::unsupported_operation));
+        break;
+      }
+      ++promised;
+      if (promised % 7 == 0) {
+        w.server.reset(*id);
+      } else {
+        ASSERT_TRUE(w.server.respond(*id, 200, {}, false));
+        sent[*id] = 0;
+      }
+    }
+    for (auto &[id, n] : sent) {
+      if (n < body.size()) {
+        const auto k = w.server.write(id, string_view(body).substr(n, body.size() - n).as_bytes(), true);
+        n += k.value_or(0);
+      }
+    }
+    for (;;) {
+      const auto e = w.client.next(w.net.time());
+      ASSERT_TRUE(e);
+      if (e->kind == event_kind::none) {
+        break;
+      }
+      const seen s = keep(*e);
+      if (s.kind == event_kind::promise && *s.push % 5 == 0) {
+        const auto refused = w.client.refuse_push(*s.push);
+        EXPECT_TRUE(refused);
+        EXPECT_EQ(w.client.refuse_push(*s.push).error(), error::not_found);
+        ++given_up;
+      } else if (s.kind == event_kind::response && s.push) {
+        ++answered;
+      } else if (s.kind == event_kind::data) {
+        ASSERT_TRUE(s.push);
+        got[*s.push] += s.text.size();
+        if (s.end) {
+          EXPECT_EQ(got[*s.push], body.size());
+          ++ended;
+        }
+      } else if (s.kind == event_kind::reset) {
+        EXPECT_TRUE(s.push);
+        ++given_up;
+      }
+    }
+    w.step();
+  }
+  EXPECT_GT(ended, 30);
+  EXPECT_EQ(w.client.open(), 1U); // the request
+}
+
+QUIC_TEST(Http3, BadPushes) {
+  // A client that allows two, and a server that writes what it likes.
+  const auto code = [](auto on_request, auto one_way_stream) -> std::uint64_t {
+    against<Block> w(false, http3::for_client(2));
+    w.session.allow_pushes(2);
+    EXPECT_TRUE(w.session.request({}, true));
+    (void)w.event();
+    w.send_on(0, on_request, false);
+    (void)w.event();
+    (void)w.send(one_way, one_way_stream, false);
+    (void)w.event();
+    return w.code();
+  };
+  // GET https / www, as the promise of number 1.
+  EXPECT_EQ(code(these(5, 10, 1, 0, 0, 0xD1, 0xD7, 0xC1, 0x50, 1, 'w', 0x00), these(1, 1)), 0x200U); // cut off
+  EXPECT_EQ(code(these(5, 9, 1, 0, 0, 0xD1, 0xD7, 0xC1, 0x50, 1, 'w'), these(1, 1)), 0U);
+  EXPECT_EQ(code(these(5, 9, 1, 0, 0, 0xD1, 0xD7, 0xC1, 0x50, 1, 'w'), these(1, 1, 5, 1, 0)), 0x105U); // on a push
+  EXPECT_EQ(code(these(5, 9, 2, 0, 0, 0xD1, 0xD7, 0xC1, 0x50, 1, 'w'), these(1, 1)), 0x108U);
+  EXPECT_EQ(code(these(5, 6, 0, 0, 0, 0xD1, 0xD7, 0xC1), these(1, 0)), 0x10EU);               // no authority
+  EXPECT_EQ(code(these(5, 9, 0, 0, 0, 0xD4, 0xD7, 0xC1, 0x50, 1, 'w'), these(1, 0)), 0x10EU); // POST
+  EXPECT_EQ(code(these(5, 0), these(1, 0)), 0x106U);
+  EXPECT_EQ(code(these(0x21, 0), these(1, 2)), 0x108U);
+  EXPECT_EQ(code(these(0x21, 0), these(0, 4, 0, 3, 1, 1)), 0U);
+  EXPECT_EQ(code(these(0x21, 0), these(0, 4, 0, 3, 1, 2)), 0x108U);
+  EXPECT_EQ(code_for<Block>(true, one_way, these(0, 4, 0, 3, 1, 0)), 0x108U); // a client refuses what was not promised
 }
 
 QUIC_TEST(Http3, TakingBackAllTheTime) {
