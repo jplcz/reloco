@@ -40,6 +40,23 @@
 
 namespace reloco {
 
+namespace detail {
+
+/** Something that no constructor asks for, unless it takes everything. */
+struct unlike_any_argument {};
+
+/**
+ * Whether @p T has a constructor that takes an allocator behind @p Args, as `explicit T(int, allocator_ref =
+ * default_allocator())`. One that takes everything (`any`, a wrapper) would keep the allocator as its value.
+ */
+template <typename T, typename... Args>
+inline constexpr bool takes_allocator_v =
+    std::conjunction_v<std::is_class<T>, std::negation<std::is_aggregate<T>>,
+                       std::is_constructible<T, Args..., allocator_ref>,
+                       std::negation<std::is_constructible<T, Args..., unlike_any_argument>>>;
+
+} // namespace detail
+
 struct RELOCO_EXPORT construction_helpers {
   /**
    * @brief High-level in-place constructor dispatcher for caller-owned
@@ -59,12 +76,13 @@ struct RELOCO_EXPORT construction_helpers {
    *    move-constructs the result into `storage`.
    * 4. **Standard nothrow**: falls back to plain placement-new with the
    *    given arguments; `T` must be `std::is_nothrow_constructible_v<T,
-   *    Args...>`.
+   *    Args...>`. If a constructor takes an `allocator_ref` behind them, it
+   *    gets @p alloc.
    *
    * @note If any fallible tier fails, `storage` is left destroyed (the
    * shell's destructor has already run) rather than partially initialized.
    *
-   * @param alloc The allocator to use for tier 2.
+   * @param alloc The allocator to use for tiers 2 and 4.
    * @param storage Uninitialized memory of size >= `sizeof(T)`.
    * @param args Arguments forwarded to whichever tier is selected.
    */
@@ -170,7 +188,11 @@ construction_helpers::try_construct(allocator_ref alloc, T *storage, Args &&...a
 #if RELOCO_HAS_EXCEPTIONS
     // Boundary adapter: converts std/user exceptions into reloco::error.
     try {
-      new (storage) T(std::forward<Args>(args)...);
+      if constexpr (detail::takes_allocator_v<T, Args...>) {
+        new (storage) T(std::forward<Args>(args)..., alloc);
+      } else {
+        new (storage) T(std::forward<Args>(args)...);
+      }
       return {};
     } catch (std::bad_alloc &) { // std-interop-ok: translate libstdc++'s thrown bad_alloc at the one exception boundary
                                  // into result<>
@@ -179,7 +201,11 @@ construction_helpers::try_construct(allocator_ref alloc, T *storage, Args &&...a
       return reloco::unexpected(error::unsupported_operation);
     }
 #else
-    new (storage) T(std::forward<Args>(args)...);
+    if constexpr (detail::takes_allocator_v<T, Args...>) {
+      new (storage) T(std::forward<Args>(args)..., alloc);
+    } else {
+      new (storage) T(std::forward<Args>(args)...);
+    }
     return {};
 #endif
   }
@@ -224,7 +250,11 @@ construction_helpers::try_allocate(allocator_ref alloc, Args &&...args) noexcept
 #if RELOCO_HAS_EXCEPTIONS
     // Boundary adapter: converts std/user exceptions into reloco::error.
     try {
-      return result<T>(T(std::forward<Args>(args)...));
+      if constexpr (detail::takes_allocator_v<T, Args...>) {
+        return result<T>(T(std::forward<Args>(args)..., alloc));
+      } else {
+        return result<T>(T(std::forward<Args>(args)...));
+      }
     } catch (std::bad_alloc &) { // std-interop-ok: translate libstdc++'s thrown bad_alloc at the one exception boundary
                                  // into result<>
       return reloco::unexpected(error::allocation_failed);
@@ -232,7 +262,11 @@ construction_helpers::try_allocate(allocator_ref alloc, Args &&...args) noexcept
       return reloco::unexpected(error::unsupported_operation);
     }
 #else
-    return result<T>(T(std::forward<Args>(args)...));
+    if constexpr (detail::takes_allocator_v<T, Args...>) {
+      return result<T>(T(std::forward<Args>(args)..., alloc));
+    } else {
+      return result<T>(T(std::forward<Args>(args)...));
+    }
 #endif
   }
 }
@@ -333,8 +367,7 @@ namespace detail {
 /** An empty @p T that takes its memory from @p alloc if it can be told one, such as the container that a caller names
  * for a result. */
 template <typename T> [[nodiscard]] T empty_with(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
-  // A bool could be made from an allocator_ref too: it says whether there is one.
-  if constexpr (std::is_class_v<T> && !std::is_aggregate_v<T> && std::is_constructible_v<T, allocator_ref>) {
+  if constexpr (takes_allocator_v<T>) {
     return T(alloc);
   } else {
     (void)alloc;

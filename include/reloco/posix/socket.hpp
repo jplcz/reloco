@@ -377,7 +377,7 @@ protected:
  * @brief Looks up the addresses of @p host, a name or an address, best first; each gets @p port.
  *
  * It asks the system's resolver, which may take many seconds. `error::not_found` if the name has no address,
- * `error::try_again` if a name server did not answer.
+ * `error::try_again` if a name server did not answer. They are in memory of the allocator of @p host.
  */
 [[nodiscard]] inline result<vector<socket_address>> resolve(const string &host, std::uint16_t port) noexcept {
   if (!detail::is_c_text(host.view())) {
@@ -386,7 +386,7 @@ protected:
   struct addrinfo hints = {};
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM; // or every address comes once for each type
-  vector<socket_address> found;
+  vector<socket_address> found(host.get_allocator());
   RELOCO_UNSAFE("host is NUL-terminated; getaddrinfo gives a list whose entries hold an address of ai_addrlen bytes, "
                 "freed once here and not used afterwards") {
     struct addrinfo *list = nullptr;

@@ -116,7 +116,7 @@ template <typename Dialer, typename Tls> class tls_dial {
 
 public:
   tls_dial(const reactor_type &r RELOCO_LIFETIMEBOUND, const tls_dialer<Dialer, Tls> &d RELOCO_LIFETIMEBOUND) noexcept
-      : reactor_(std::addressof(r)), tls_(d.tls_), refuse_(r), dial_(r, d.dialer()), handshake_(r) {}
+      : reactor_(std::addressof(r)), tls_(d.tls_), alloc_(d.alloc_), refuse_(r), dial_(r, d.dialer()), handshake_(r) {}
   tls_dial(const tls_dial &) = delete;
   tls_dial &operator=(const tls_dial &) = delete;
   ~tls_dial() = default;
@@ -159,7 +159,8 @@ private:
       return;
     }
     RELOCO_UNSAFE("as in start(); reactor_ is the constructor's and cancel_ start()'s, which outlive this") {
-      auto made = secure_stream::try_create(*reactor_, std::move(*s), std::move(*session_));
+      auto made =
+          secure_stream::try_create(*reactor_, std::move(*s), std::move(*session_), tls_stream_options{}, alloc_);
       if (!made) {
         fail(made.error());
         return;
@@ -189,6 +190,7 @@ private:
 
   value_ptr<const reactor_type> reactor_;
   value_ptr<const Tls> tls_;
+  allocator_ref alloc_;
   value_ptr<const cancel_signal> cancel_{};
   handler_type handler_{};
   optional<typename Tls::session_type> session_{};
@@ -202,6 +204,7 @@ private:
 /**
  * @brief Connects an `http_client` with @p Dialer, such as a `tcp_dialer`, and for `https` agrees on TLS with settings
  * of @p Tls, such as `openssl_tls`. It borrows both. @p Dialer is asked for an `http` connection in either case.
+ * The buffers of TLS are from the allocator.
  */
 template <typename Dialer, typename Tls> class RELOCO_POINTER tls_dialer {
 public:
@@ -209,8 +212,9 @@ public:
   using stream = maybe_tls_stream<typename Dialer::stream, typename Tls::session_type>;
   using cancel_signal = typename reactor_type::cancel_signal;
 
-  tls_dialer(const Dialer &dialer RELOCO_LIFETIMEBOUND, const Tls &tls RELOCO_LIFETIMEBOUND) noexcept
-      : dialer_(std::addressof(dialer)), tls_(std::addressof(tls)) {}
+  tls_dialer(const Dialer &dialer RELOCO_LIFETIMEBOUND, const Tls &tls RELOCO_LIFETIMEBOUND,
+             allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
+      : dialer_(std::addressof(dialer)), tls_(std::addressof(tls)), alloc_(alloc) {}
 
   using operation = detail::tls_dial<Dialer, Tls>;
 
@@ -221,6 +225,7 @@ private:
   }
   value_ptr<const Dialer> dialer_;
   value_ptr<const Tls> tls_;
+  allocator_ref alloc_;
 };
 
 } // namespace reloco::io
@@ -250,14 +255,14 @@ namespace detail {
 template <typename Reactor, typename Socket, typename Tls, typename Handler>
 reloco::task<void, !handlers_cross_threads<Reactor>>
 serve_https_socket(const Reactor &r, const Socket &socket, const Tls &tls, const http_server_options &options,
-                   const Handler &handler, server_signals<Reactor> signals) {
+                   const Handler &handler, server_signals<Reactor> signals, allocator_ref alloc) {
   using transport = socket_stream<Reactor, Socket>;
   using stream_type = tls_stream<transport, typename Tls::session_type>;
   auto session = tls.server_session();
   if (!session) {
     co_await result<void>(reloco::unexpected(session.error()));
   }
-  const auto stream = stream_type::try_create(r, transport(socket), std::move(*session));
+  const auto stream = stream_type::try_create(r, transport(socket), std::move(*session), tls_stream_options{}, alloc);
   if (!stream) {
     co_await result<void>(reloco::unexpected(stream.error()));
   }
@@ -268,18 +273,18 @@ serve_https_socket(const Reactor &r, const Socket &socket, const Tls &tls, const
   } else {
     co_await co_await async_handshake(r, *stream, signals.stop());
   }
-  co_await co_await run_http_session(r, *stream, options, handler, signals);
+  co_await co_await run_http_session(r, *stream, options, handler, signals, alloc);
 }
 
 template <typename Reactor, typename Peer, typename Tls, typename Handler>
 reloco::task<void, !handlers_cross_threads<Reactor>>
 serve_https_connection(const Reactor &r, Peer peer, const Tls &tls, const http_server_options &options,
-                       const Handler &handler, server_signals<Reactor> signals) {
+                       const Handler &handler, server_signals<Reactor> signals, allocator_ref alloc) {
   if constexpr (std::is_same_v<Peer, reloco::net::tcp_connection>) {
     (void)peer.stream.set_nodelay(true); // responses are written whole
-    co_await co_await serve_https_socket(r, peer.stream, tls, options, handler, signals);
+    co_await co_await serve_https_socket(r, peer.stream, tls, options, handler, signals, alloc);
   } else {
-    co_await co_await serve_https_socket(r, peer, tls, options, handler, signals);
+    co_await co_await serve_https_socket(r, peer, tls, options, handler, signals, alloc);
   }
 }
 } // namespace detail
@@ -288,12 +293,13 @@ serve_https_connection(const Reactor &r, Peer peer, const Tls &tls, const http_s
  * `options.progress` for its handshake. */
 template <typename Reactor, typename Listener, typename Tls, typename Handler>
 reloco::task<void> serve_https(const Reactor &r, const Listener &on, const Tls &tls, http_server_options options,
-                               const Handler &handler, const typename Reactor::cancel_signal &shutdown) {
+                               const Handler &handler, const typename Reactor::cancel_signal &shutdown,
+                               allocator_ref alloc = default_allocator()) {
   co_await co_await serve(
       r, on, options.connections,
-      [&r, &tls, &options, &handler](auto peer, server_signals<Reactor> signals)
+      [&r, &tls, &options, &handler, alloc](auto peer, server_signals<Reactor> signals)
           -> reloco::task<void, !handlers_cross_threads<Reactor>> { // serve() keeps this lambda as long as its tasks
-        co_await co_await detail::serve_https_connection(r, std::move(peer), tls, options, handler, signals);
+        co_await co_await detail::serve_https_connection(r, std::move(peer), tls, options, handler, signals, alloc);
       },
       shutdown);
 }

@@ -944,6 +944,10 @@ const io::proxy_dialer proxy(tcp, reloco::net::socks5_proxy{"localhost", 1080});
 const io::tls_dialer dialer(proxy, *tls);
 ```
 
+The dialers, `serve_http` and `serve_https` take an allocator as their last argument, for everything that their
+connections need. Only the frames of coroutines come from the default allocator. A lookup of a name
+(`dns_lookup`, `resolve`, `connect_host`) uses the allocator of the string that it is given.
+
 - A client always checks the server's certificate and name; a wrong one is `security_violation`. `failure()` of the stream
   says what was wrong. Only TLS 1.2 and later are allowed.
 - Mbed TLS does not know the system's certificates: give its `client` the ones to trust.

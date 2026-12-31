@@ -555,9 +555,10 @@ private:
 template <typename Stream, typename Handler>
 reloco::task<void, !handlers_cross_threads<typename Stream::reactor_type>>
 run_http_session(const typename Stream::reactor_type &r, const Stream &stream, const http_server_options &options,
-                 const Handler &handler, server_signals<typename Stream::reactor_type> signals) {
+                 const Handler &handler, server_signals<typename Stream::reactor_type> signals,
+                 allocator_ref alloc = default_allocator()) {
   http_server_connection<Stream> c(options, signals.closing(), signals.stop());
-  if (auto opened = c.open(r, stream); !opened) {
+  if (auto opened = c.open(r, stream, alloc); !opened) {
     co_await result<void>(reloco::unexpected(opened.error()));
   }
   for (;;) {
@@ -578,14 +579,14 @@ namespace detail {
 template <typename Reactor, typename Peer, typename Handler>
 reloco::task<void, !handlers_cross_threads<Reactor>>
 serve_http_connection(const Reactor &r, Peer peer, const http_server_options &options, const Handler &handler,
-                      server_signals<Reactor> signals) {
+                      server_signals<Reactor> signals, allocator_ref alloc) {
   if constexpr (std::is_same_v<Peer, reloco::net::tcp_connection>) {
     (void)peer.stream.set_nodelay(true); // responses are written whole
     const socket_stream<Reactor, reloco::net::tcp_stream> stream(peer.stream);
-    co_await co_await run_http_session(r, stream, options, handler, signals);
+    co_await co_await run_http_session(r, stream, options, handler, signals, alloc);
   } else {
     const socket_stream<Reactor, Peer> stream(peer);
-    co_await co_await run_http_session(r, stream, options, handler, signals);
+    co_await co_await run_http_session(r, stream, options, handler, signals, alloc);
   }
 }
 } // namespace detail
@@ -594,16 +595,17 @@ serve_http_connection(const Reactor &r, Peer peer, const http_server_options &op
  * @brief Serves HTTP to the connections of @p on, a `tcp_listener` or `unix_listener`, until @p shutdown is emitted:
  * `serve` with `run_http_session`. @p handler is an `http_router`, or a coroutine `task(http_connection_of<Reactor>
  * &)`; it is called for several connections at once. On a shutdown, requests that have begun may finish within
- * `options.connections.grace`.
+ * `options.connections.grace`. The buffers of the connections are from @p alloc.
  */
 template <typename Reactor, typename Listener, typename Handler>
 reloco::task<void> serve_http(const Reactor &r, const Listener &on, http_server_options options, const Handler &handler,
-                              const typename Reactor::cancel_signal &shutdown) {
+                              const typename Reactor::cancel_signal &shutdown,
+                              allocator_ref alloc = default_allocator()) {
   co_await co_await serve(
       r, on, options.connections,
-      [&r, &options, &handler](auto peer, server_signals<Reactor> signals)
+      [&r, &options, &handler, alloc](auto peer, server_signals<Reactor> signals)
           -> reloco::task<void, !handlers_cross_threads<Reactor>> { // serve() keeps this lambda as long as its tasks
-        co_await co_await detail::serve_http_connection(r, std::move(peer), options, handler, signals);
+        co_await co_await detail::serve_http_connection(r, std::move(peer), options, handler, signals, alloc);
       },
       shutdown);
 }

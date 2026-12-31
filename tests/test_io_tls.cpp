@@ -5,6 +5,7 @@
 // io/tls.hpp and io/https.hpp with each TLS library that RELOCO_TEST_TLS_* names, and every pair of them. Built as
 // C++17 and as C++20.
 
+#include "given_allocator.hpp"
 #include "run_ready.hpp"
 #include "test_cell.hpp"
 
@@ -644,9 +645,13 @@ template <typename Reactor, typename Sides, bool Proxied = false> void fetch_man
   }));
 
   const proxy_server proxy;
-  const io::tcp_dialer<Reactor> tcp(r, pool);
-  const io::proxy_dialer tunnel(tcp, net::http_proxy{"127.0.0.1", proxy.port});
-  const io::tls_dialer dialer(pick<Proxied>(tcp, tunnel), ct);
+  const io::tcp_dialer<Reactor> tcp(r, pool, given_allocator<1>());
+  const io::proxy_dialer tunnel(tcp, net::http_proxy{"127.0.0.1", proxy.port}, given_allocator<2>());
+  const io::tls_dialer dialer(pick<Proxied>(tcp, tunnel), ct, given_allocator<3>());
+  const auto given = [] {
+    return reloco::array<int, 5>{{blocks_given<1>, blocks_given<2>, blocks_given<3>, blocks_given<4>, blocks_given<5>}};
+  };
+  const auto before = given();
   const io::http_client client(r, dialer);
   typename Reactor::cancel_signal shutdown(r);
   io::http_server_options options;
@@ -654,11 +659,11 @@ template <typename Reactor, typename Sides, bool Proxied = false> void fetch_man
   std::atomic<int> left{8};
   std::atomic<int> good{0};
   const auto serve_both = [&]() -> task {
-    const auto ended = co_await io::serve_https(r, secure, st, options, routes, shutdown);
+    const auto ended = co_await io::serve_https(r, secure, st, options, routes, shutdown, given_allocator<4>());
     EXPECT_TRUE(ended);
   };
   const auto serve_open = [&]() -> task {
-    const auto ended = co_await io::serve_http(r, open, options, moved, shutdown);
+    const auto ended = co_await io::serve_http(r, open, options, moved, shutdown, given_allocator<5>());
     EXPECT_TRUE(ended);
   };
   const auto body = pattern(50'000, 1);
@@ -690,6 +695,10 @@ template <typename Reactor, typename Sides, bool Proxied = false> void fetch_man
   run_on(r, threads);
   EXPECT_EQ(good, 48);
   EXPECT_EQ(proxy.tunnels() != 0, Proxied);
+  const auto after = given();
+  for (std::size_t i = 0; i < before.size(); ++i) {
+    EXPECT_EQ(after[i] > before[i], i != 1 || Proxied) << i; // each takes from the allocator that it was given
+  }
 }
 
 TYPED_TEST(IoTlsTest, Https) { fetch_many<reactor, TypeParam>(1); }

@@ -226,6 +226,19 @@ reloco::result<void> constructed =
 reloco::result<widget> cloned = reloco::construction_helpers::try_clone(alloc, source);
 ```
 
+A plain constructor gets the allocator too if it takes an `allocator_ref` as
+its last argument, with or without a default:
+
+```cpp
+class model {
+public:
+  explicit model(int rows, reloco::allocator_ref alloc = reloco::default_allocator()) noexcept;
+};
+auto m = reloco::unique_ptr<model>::try_allocate(alloc, 3); // model(3, alloc)
+```
+
+A constructor that takes anything, as that of `reloco::any`, does not get it.
+
 Under C++20, the underlying traits are also available as real `concept`s
 (`reloco::has_try_create<T, Args...>`, etc.), usable directly in a
 `template` constraint or `requires` clause instead of `if constexpr`:

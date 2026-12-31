@@ -4,6 +4,7 @@
 
 // net/dns.hpp and io/dns.hpp, with a DNS server made here. Built as C++17 and as C++20.
 
+#include "given_allocator.hpp"
 #include "run_ready.hpp"
 #include "test_cell.hpp"
 
@@ -404,7 +405,7 @@ protected:
   void use(const socket_address &a) { ASSERT_TRUE(config.servers.try_push_back(a)); }
   static void start(io::dns_lookup<reactor> &op, reloco::string_view host,
                     const test_cell<outcome> &to RELOCO_LIFETIME_CAPTURE_BY(op)) {
-    auto name = reloco::string::try_create(host);
+    auto name = reloco::string::try_allocate(given_allocator<0>(), host);
     ASSERT_TRUE(name);
     *to = outcome();
     op.start(std::move(*name), 443, [&to](result<reloco::vector<socket_address>> v) noexcept {
@@ -582,9 +583,11 @@ TEST_F(IoDnsTest, LongAnswersOverTcp) {
     bytes framed;
     put(framed, static_cast<unsigned>(m.size()));
     append(framed, m);
+    const int before = blocks_given<0>;
     ASSERT_TRUE(peer.write_all(view(framed)));
     ASSERT_TRUE(r.run());
     EXPECT_EQ(got->found.size(), 100U);
+    EXPECT_GE(blocks_given<0> - before, 2); // the answer and the addresses, as the name
   }
   {
     (void)ask(); // hangs up at once: nothing was found

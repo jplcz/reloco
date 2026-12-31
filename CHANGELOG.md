@@ -2,8 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- `io::tcp_dialer`, `io::tls_dialer`, `io::proxy_dialer`, `io::serve_http` and `io::serve_https` take an allocator, as
+  their last argument.
+
 ### Changed
 
+- `unique_ptr<T>::try_allocate(alloc, ..)`, `vector<T>::try_emplace_back` and all others that construct a `T` with an
+  allocator at hand pass it to a constructor of `T` that takes an `allocator_ref` as its last argument.
+- `net::resolve`, `io::resolve`, `io::connect_host` and `io::dns_lookup` take their memory from the allocator of the
+  host's name.
 - `try_convert_to`, `try_drain`, `try_extract_if`, `into_keys` and `into_values` make their result in memory of the
   container's allocator, no longer of the default one. A result that has to outlive that allocator takes another:
   `try_convert_to<Other>(alloc)`.

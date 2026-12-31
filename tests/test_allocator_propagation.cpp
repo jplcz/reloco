@@ -5,11 +5,15 @@
 // A container that was given an allocator hands it on to the elements that it makes, whichever function makes them:
 // nothing of it comes from the default allocator. The elements here are vectors, which remember their allocator.
 
+#include "given_allocator.hpp"
+
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
+#include <reloco/any.hpp>
 #include <reloco/boxed_slice.hpp>
 #include <reloco/btree_map.hpp>
 #include <reloco/cow.hpp>
+#include <reloco/default_allocator.hpp>
 #include <reloco/range.hpp>
 #include <reloco/ring_buffer.hpp>
 #include <reloco/sso_string.hpp>
@@ -18,41 +22,18 @@
 #include <reloco/string.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/tree_map.hpp>
+#include <reloco/unique_ptr.hpp>
 #include <reloco/vec_deque.hpp>
 #include <reloco/vector.hpp>
 
 #include <atomic>
 #include <cstddef>
-#include <cstdlib>
 #include <utility>
 
 namespace {
 
-struct given_tag {};
-std::atomic<int> given{0};
-
-} // namespace
-
-template <> struct reloco::allocator_traits<given_tag> {
-  using context_type = void;
-  static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("a test allocator over malloc: it returns null for alignments malloc cannot give") {
-      void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
-      if (p == nullptr) {
-        return reloco::unexpected(reloco::error::allocation_failed);
-      }
-      ++given;
-      return reloco::mem_block{p, bytes};
-    }
-  }
-  static void deallocate(void *p, std::size_t) noexcept {
-    RELOCO_UNSAFE("p came from this allocator's malloc and is freed once") { std::free(p); }
-  }
-};
-
-namespace {
-
 using reloco::allocator_ref;
+const std::atomic<int> &given = blocks_given<0>;
 using inner = reloco::vector<int>;
 constexpr std::size_t sixteen = 16;
 
@@ -77,7 +58,7 @@ template <typename F> int taken(F &&make) {
 }
 
 template <typename Container> void emplaces_from_its_allocator() {
-  const allocator_ref alloc(given_tag{});
+  const allocator_ref alloc = given_allocator<0>();
   Container c(alloc);
   ASSERT_TRUE(c.try_reserve(4));
   EXPECT_EQ(taken([&] { return c.try_emplace_back(sixteen).has_value(); }), 1); // there is room
@@ -103,14 +84,14 @@ TEST(AllocatorPropagationTest, SsoVecDequeHandsItsAllocatorToEmplacedElements) {
 }
 
 TEST(AllocatorPropagationTest, VecDequeHandsItsAllocatorToElementsAtTheFront) {
-  const allocator_ref alloc(given_tag{});
+  const allocator_ref alloc = given_allocator<0>();
   reloco::vec_deque<inner> d(alloc);
   ASSERT_TRUE(d.try_reserve(4));
   EXPECT_EQ(taken([&] { return d.try_emplace_front(sixteen).has_value(); }), 1);
 }
 
 TEST(AllocatorPropagationTest, VecDequeClonesIntoItsOwnAllocator) {
-  const allocator_ref alloc(given_tag{});
+  const allocator_ref alloc = given_allocator<0>();
   reloco::vec_deque<inner> d(alloc);
   ASSERT_TRUE(d.try_emplace_back());
   ASSERT_TRUE(d.back().try_push_back(7));
@@ -122,7 +103,7 @@ TEST(AllocatorPropagationTest, VecDequeClonesIntoItsOwnAllocator) {
 }
 
 TEST(AllocatorPropagationTest, ElementsMadeByAFactoryGetTheAllocator) {
-  const allocator_ref alloc(given_tag{});
+  const allocator_ref alloc = given_allocator<0>();
   reloco::vector<copied> v(alloc);
   ASSERT_TRUE(v.try_reserve(1));
   EXPECT_EQ(taken([&] { return v.try_emplace_back(3).has_value(); }), 1);
@@ -130,7 +111,7 @@ TEST(AllocatorPropagationTest, ElementsMadeByAFactoryGetTheAllocator) {
 }
 
 TEST(AllocatorPropagationTest, ConvertedContainersStayInTheAllocator) {
-  const allocator_ref alloc(given_tag{});
+  const allocator_ref alloc = given_allocator<0>();
   auto v = inner::try_allocate_sized(alloc, 3);
   ASSERT_TRUE(v);
   EXPECT_EQ(taken([&] { return v->try_convert_to<reloco::boxed_slice<int>>().has_value(); }), 1);
@@ -149,7 +130,7 @@ TEST(AllocatorPropagationTest, ConvertedContainersStayInTheAllocator) {
 }
 
 template <typename Map> void takes_keys_and_values() {
-  const allocator_ref alloc(given_tag{});
+  const allocator_ref alloc = given_allocator<0>();
   for (const bool keys : {true, false}) {
     auto m = Map::try_allocate(alloc);
     ASSERT_TRUE(m);
@@ -166,7 +147,7 @@ TEST(AllocatorPropagationTest, KeysAndValuesOfMapsStayInTheAllocator) {
 }
 
 TEST(AllocatorPropagationTest, TheCopyOfACowKeepsTheAllocator) {
-  const allocator_ref alloc(given_tag{});
+  const allocator_ref alloc = given_allocator<0>();
   const auto v = inner::try_allocate_sized(alloc, 3);
   ASSERT_TRUE(v);
   const reloco::cow<inner> borrowed(*v, alloc);
@@ -176,10 +157,51 @@ TEST(AllocatorPropagationTest, TheCopyOfACowKeepsTheAllocator) {
 }
 
 TEST(AllocatorPropagationTest, RingBuffersCloneIntoTheirAllocator) {
-  const allocator_ref alloc(given_tag{});
+  const allocator_ref alloc = given_allocator<0>();
   reloco::ring_buffer<int> r(alloc);
   ASSERT_TRUE(r.try_push_back(1));
   EXPECT_EQ(taken([&] { return r.try_clone().has_value(); }), 1);
+}
+
+// Told its allocator only by its constructor.
+class model {
+public:
+  explicit model(int first, allocator_ref alloc RELOCO_LIFETIMEBOUND = reloco::default_allocator()) noexcept
+      : first_(first), rows_(alloc) {}
+  [[nodiscard]] reloco::result<void> fill() noexcept { return rows_.try_push_back(first_); }
+
+private:
+  int first_;
+  inner rows_;
+};
+// Takes anything: an allocator would become its value.
+struct holder {
+  holder() noexcept = default;
+  template <typename T> explicit holder(const T &) noexcept : full(true) {}
+  bool full{false};
+};
+
+TEST(AllocatorPropagationTest, ConstructorsThatTakeAnAllocatorGetIt) {
+  const allocator_ref alloc = given_allocator<0>();
+  auto one = reloco::unique_ptr<model>::try_allocate(alloc, 5);
+  ASSERT_TRUE(one);
+  EXPECT_EQ(taken([&] { return (*one)->fill().has_value(); }), 1);
+  reloco::vector<model> many(alloc);
+  ASSERT_TRUE(many.try_emplace_back(5));
+  EXPECT_EQ(taken([&] { return many[0].fill().has_value(); }), 1);
+}
+
+TEST(AllocatorPropagationTest, WhatTakesAnythingDoesNotGetTheAllocatorAsItsValue) {
+  const allocator_ref alloc = given_allocator<0>();
+  const auto h = reloco::unique_ptr<holder>::try_allocate(alloc);
+  ASSERT_TRUE(h);
+  EXPECT_FALSE((*h)->full);
+  const auto a = reloco::unique_ptr<reloco::any>::try_allocate(alloc);
+  ASSERT_TRUE(a);
+  EXPECT_FALSE((*a)->has_value());
+  const auto b = reloco::unique_ptr<bool>::try_allocate(alloc);
+  ASSERT_TRUE(b);
+  EXPECT_FALSE(**b);
 }
 
 } // namespace

@@ -904,19 +904,22 @@ private:
 };
 
 /** @brief Connects an `http_client` over TCP, for `http` URLs. It looks names up as `host_connector` does: on a
- * `blocking_pool`, or with DNS by a `net::dns::resolver_config` (`dns.hpp`). It borrows both. */
+ * `blocking_pool`, or with DNS by a `net::dns::resolver_config` (`dns.hpp`). It borrows both. What a lookup needs is
+ * from the allocator. */
 template <typename Reactor, typename Source = blocking_pool> class RELOCO_POINTER tcp_dialer {
 public:
   using reactor_type = Reactor;
   using stream = tcp_transport<Reactor>;
   using cancel_signal = typename Reactor::cancel_signal;
 
-  tcp_dialer(const Reactor &, const Source &names RELOCO_LIFETIMEBOUND) noexcept : names_(std::addressof(names)) {}
+  tcp_dialer(const Reactor &, const Source &names RELOCO_LIFETIMEBOUND,
+             allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
+      : names_(std::addressof(names)), alloc_(alloc) {}
 
   class operation {
   public:
     operation(const Reactor &r RELOCO_LIFETIMEBOUND, const tcp_dialer &d RELOCO_LIFETIMEBOUND) noexcept
-        : refuse_(r), connect_(r, d.names()) {}
+        : alloc_(d.alloc_), refuse_(r), connect_(r, d.names()) {}
 
     template <typename Handler>
     void start(string_view scheme, string_view host, std::uint16_t port,
@@ -926,7 +929,7 @@ public:
         refuse(handler, error::protocol_not_supported);
         return;
       }
-      auto name = string::try_create(host);
+      auto name = string::try_allocate(alloc_, host);
       if (!name) {
         refuse(handler, name.error());
         return;
@@ -950,6 +953,7 @@ public:
                     [handler](result<void> r) noexcept { handler(result<stream>(reloco::unexpected(r.error()))); });
     }
 
+    allocator_ref alloc_;
     detail::post_operation<Reactor> refuse_;
     host_connector<Reactor, Source> connect_;
   };
@@ -959,6 +963,7 @@ private:
     RELOCO_UNSAFE("the constructor's, which outlives this") { return *names_; }
   }
   value_ptr<const Source> names_;
+  allocator_ref alloc_;
 };
 
 } // namespace reloco::io

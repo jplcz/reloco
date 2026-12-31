@@ -46,7 +46,7 @@ template <typename Dialer, typename Proxy> class proxy_dial {
 public:
   proxy_dial(const reactor_type &r RELOCO_LIFETIMEBOUND,
              const proxy_dialer<Dialer, Proxy> &d RELOCO_LIFETIMEBOUND) noexcept
-      : reactor_(std::addressof(r)), dialer_(std::addressof(d)), refuse_(r), dial_(r, d.dialer()) {}
+      : reactor_(std::addressof(r)), dialer_(std::addressof(d)), host_(d.alloc_), refuse_(r), dial_(r, d.dialer()) {}
   proxy_dial(const proxy_dial &) = delete;
   proxy_dial &operator=(const proxy_dial &) = delete;
   ~proxy_dial() = default;
@@ -142,7 +142,7 @@ private:
   value_ptr<const proxy_dialer<Dialer, Proxy>> dialer_;
   value_ptr<const cancel_signal> cancel_{};
   handler_type handler_{};
-  string host_{};
+  string host_;
   array<std::byte, 1024> memory_{};
   optional<typename Proxy::handshake> ask_{};
   optional<stream> stream_{};
@@ -165,8 +165,9 @@ public:
   using cancel_signal = typename reactor_type::cancel_signal;
   using operation = detail::proxy_dial<Dialer, Proxy>;
 
-  proxy_dialer(const Dialer &dialer RELOCO_LIFETIMEBOUND, Proxy proxy RELOCO_LIFETIMEBOUND) noexcept
-      : dialer_(std::addressof(dialer)), proxy_(proxy) {}
+  proxy_dialer(const Dialer &dialer RELOCO_LIFETIMEBOUND, Proxy proxy RELOCO_LIFETIMEBOUND,
+               allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
+      : dialer_(std::addressof(dialer)), proxy_(proxy), alloc_(alloc) {}
 
 private:
   friend operation;
@@ -176,6 +177,7 @@ private:
   [[nodiscard]] const Proxy &proxy() const noexcept RELOCO_LIFETIMEBOUND { return proxy_; }
   value_ptr<const Dialer> dialer_;
   Proxy proxy_;
+  allocator_ref alloc_;
 };
 
 } // namespace reloco::io

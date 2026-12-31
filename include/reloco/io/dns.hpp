@@ -141,7 +141,8 @@ public:
   /**
    * @brief Looks up @p host, a name or an address; @p handler gets a `result<vector<socket_address>>` with @p port,
    * IPv6 first, on the reactor. `not_found` if there is no such name or it has no address, `timed_out` if no server
-   * answers, `try_again` if none can say. Not while `busy()`. Ends with `operation_canceled` when @p cancel is emitted.
+   * answers, `try_again` if none can say. Not while `busy()`. Ends with
+   * `operation_canceled` when @p cancel is emitted. All memory is from the allocator of @p host, the answer too.
    */
   template <typename Handler>
   void start(string host RELOCO_LIFETIME_CAPTURE_BY_THIS, std::uint16_t port,
@@ -182,6 +183,8 @@ private:
                   "io: the handler must be callable noexcept with result<vector<socket_address>>");
     RELOCO_ASSERT(!busy(), "io: operation started while the previous one is still running");
     host_ = std::move(host);
+    found_ = addresses(host_.get_allocator());
+    long_answer_ = vector<std::byte>(host_.get_allocator());
     port_ = port;
     handler_ = std::forward<Handler>(handler);
     cancel_requested_.store(false, std::memory_order_relaxed);
