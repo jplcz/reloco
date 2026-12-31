@@ -24,6 +24,7 @@
 - `sftp.hpp`, `io/sftp.hpp`: an SFTP client, for the files of other machines over SSH.
 - `raft.hpp`: several machines agree on one sequence of commands (Raft), with snapshots and changing members.
 - `http2.hpp`, `hpack.hpp`, `io/http2.hpp`: HTTP/2 for servers and clients.
+- `typed_index.hpp`: numbers of things that cannot be mixed up, and vectors and tables that they index.
 
 ### Changed
 

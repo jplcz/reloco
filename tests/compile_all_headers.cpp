@@ -389,6 +389,7 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/typed_index.hpp>
 #include <reloco/io/http2.hpp>
 #include <reloco/http2.hpp>
 #include <reloco/hpack.hpp>

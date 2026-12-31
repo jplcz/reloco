@@ -43,6 +43,7 @@ where, not a tutorial.
 | `bit_set.hpp` | `bit_set`, `inline_bit_set<Bits>` | One bit for each number: ranges, searching, joining |
 | `string_interner.hpp` | `string_interner`, `string_interner::symbol` | Stores each distinct string once in an internal arena and hands out dense 32-bit symbols; views stay valid until `clear()` |
 | `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
+| `typed_index.hpp` | `typed_index<Tag>`, `index_vector<Id, T>`, `index_map<Id, T>` | Numbers of things that cannot be mixed up, the vector they index, and further tables about the same things |
 | `flash_store.hpp` | `flash_store<Flash>`, `flash_geometry` | Named settings in flash memory that survive a loss of power at any moment, with wear levelling |
 | `id_allocator.hpp` | `inline_id_allocator<Count>`, `id_allocator`, `id_lease` | Small unique integers from a bitmap, lowest first or in turn, lock-free and without allocation (Linux's IDA) |
 | `bloom_filter.hpp` | `bloom_filter<T, H>` | Probabilistic set: exact "not present", ~1% false positives at 10 bits per value; integer-only sizing |
@@ -4402,6 +4403,32 @@ numbers. It is a tree with 64 places in each node, as deep as the largest key ne
 
 `T` is Send and Sync and borrows nothing. A key far from all others needs a node of some 550 bytes for each 6 bits; use a
 hash map for scattered keys.
+
+## `typed_index<Tag>`, `index_vector<Id, T>` and `index_map<Id, T>`
+
+`include/reloco/typed_index.hpp`
+
+The number of a block and the number of a value are both 32 bits, and a program that mixes them up compiles. As a
+`typed_index` with a tag of its own each is a type of its own. `index_vector` hands them out in order and takes no other
+kind; `index_map` keeps something else about the same things, with one value for all that nobody has set.
+
+```cpp
+using block_id = reloco::typed_index<struct block_tag>;
+using value_id = reloco::typed_index<struct value_tag>;
+
+reloco::index_vector<block_id, block> blocks(alloc);
+auto entry = blocks.try_push_back(block{});              // result<block_id>
+blocks[*entry].size = 3;                                 // blocks[some_value_id] does not compile
+for (const block_id b : blocks.ids()) ...
+
+reloco::index_map<block_id, std::uint32_t> depth(0, alloc); // 0 for all that nobody has set
+auto ok = depth.try_set(*entry, 1);
+depth[*entry];                                           // 1
+```
+
+An index that was made without a number names nothing (`is_none`), and takes no more room for that. Using one, or one
+that is too large, is an error of the program (`RELOCO_ASSERT`); a table is full with `capacity_exceeded`. `ids()` gives
+all indices for a loop during which elements may be added.
 
 ## `slot_map<T>` / `slot_key`
 
