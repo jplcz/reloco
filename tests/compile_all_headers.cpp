@@ -389,6 +389,8 @@
 #include <reloco/conversions.hpp>
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
+#include <reloco/io/dbus.hpp>
+#include <reloco/dbus.hpp>
 #include <reloco/snmp.hpp>
 #include <reloco/ptp.hpp>
 #include <reloco/io/dns_tls.hpp>

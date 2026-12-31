@@ -344,6 +344,7 @@ where, not a tutorial.
 | `io/can.hpp` | `io::can_open`, `async_receive_can`, `async_send_can`, `isotp_exchange`, `isotp_ask`, `isotp_server` | CAN frames, and messages over them (ISO-TP), on Linux |
 | `io/uds.hpp` | `io::uds_exchange`, `uds_options` | A tester's requests over a CAN bus |
 | `io/sntp.hpp` | `io::sntp_query`, `sntp_ask` | Asks a time server |
+| `dbus.hpp`, `io/dbus.hpp` | `dbus::client`, `dbus::message_writer`, `dbus::reader`, `io::dbus_connection` | A client of D-Bus: calls, signals and services, without libdbus |
 | `io/stun.hpp` | `io::stun_query`, `stun_ask` | Asks a STUN server by which address others see a socket |
 | `io/retry.hpp` | `io::retry_operation`, `retry` | Tries an operation again, with pauses, time limits and a circuit breaker |
 | `io/dns.hpp` | `io::system_resolver`, `dns_lookup`, `resolve`; `connect_host` and `tcp_dialer` with a `resolver_config` | Name lookup on the reactor itself, without threads |
@@ -4965,6 +4966,25 @@ the node of `j1939.hpp`. What the PDOs contain is fixed by the program. There ar
 `net-snmp` asks it so: `snmpwalk -v3 -u name -l authPriv -a SHA-256 -A password -x AES -X other device 1.3.6.1`. Keys come
 from passwords with `key_from_password`; count `boots` up at every start. Signing is by the crypto library that
 `digest.hpp` uses: reloco's own code is not for security.
+
+## `dbus.hpp`
+
+`include/reloco/dbus.hpp`, `include/reloco/io/dbus.hpp`
+
+The messages of D-Bus and a program's end of a connection to a bus, without libdbus. `dbus::client` knows nothing of
+sockets; `io::dbus_connection` runs it on a stream, with calls that wait for their answers.
+
+| | |
+|---|---|
+| `dbus::call`, `bus_call`, `signal_of`, `reply_to`, `error_to` | What a message is about |
+| `dbus::message_writer` | Adds values as the signature says: `add`, `add_variant`, `open`, `open_variant`, `close` |
+| `dbus::reader` | Reads values: `read`, `number`, `text`, `list`, `structure`, `variant`, `skip` |
+| `dbus::read_message`, `message_size` | Checks and reads the bytes of a message |
+| `dbus::client` | `start`, `next`, `send`, `write`, `refuse` |
+| `dbus::socket_path`, `system_bus` | Where a bus is |
+| `io::dbus_connection` | `start`, `call`, `start_call`, `send`, `on_message`, `on_end` |
+
+To offer an object call `RequestName` and answer what `on_message` gets. Descriptors are not passed along.
 
 ## `ptp.hpp`
 

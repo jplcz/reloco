@@ -682,6 +682,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_uds.cpp
         tests/test_can.cpp
         tests/test_sntp.cpp
+        tests/test_dbus.cpp
         tests/test_snmp.cpp
         tests/test_ptp.cpp
         tests/test_http_range.cpp
@@ -986,6 +987,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_http_client.cpp
         tests/test_io_http_server.cpp
         tests/test_io_http_files.cpp
+        tests/test_io_dbus.cpp
         tests/test_sse.cpp
         tests/test_smtp.cpp
         tests/test_io_blocking.cpp
