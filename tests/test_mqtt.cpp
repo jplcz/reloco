@@ -590,7 +590,8 @@ protected:
 
   /** The two ends of a connection. */
   std::pair<transport, net::tcp_stream> connection() const {
-    const auto l = io::tcp_listen({net::ipv4_address::loopback(), 0});
+    // One that blocks: on macOS a client may be connected before there is something to accept.
+    const auto l = net::tcp_listener::bind({net::ipv4_address::loopback(), 0});
     EXPECT_TRUE(l);
     const auto at = l->local_address();
     EXPECT_TRUE(at);
