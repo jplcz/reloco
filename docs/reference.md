@@ -44,6 +44,7 @@ where, not a tutorial.
 | `string_interner.hpp` | `string_interner`, `string_interner::symbol` | Stores each distinct string once in an internal arena and hands out dense 32-bit symbols; views stay valid until `clear()` |
 | `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
 | `typed_index.hpp` | `typed_index<Tag>`, `index_vector<Id, T>`, `index_map<Id, T>` | Numbers of things that cannot be mixed up, the vector they index, and further tables about the same things |
+| `list_pool.hpp` | `list_pool<T>`, `pooled_list<T>` | Very many short lists of numbers in one piece of memory; a list is 32 bits |
 | `flash_store.hpp` | `flash_store<Flash>`, `flash_geometry` | Named settings in flash memory that survive a loss of power at any moment, with wear levelling |
 | `id_allocator.hpp` | `inline_id_allocator<Count>`, `id_allocator`, `id_lease` | Small unique integers from a bitmap, lowest first or in turn, lock-free and without allocation (Linux's IDA) |
 | `bloom_filter.hpp` | `bloom_filter<T, H>` | Probabilistic set: exact "not present", ~1% false positives at 10 bits per value; integer-only sizing |
@@ -4429,6 +4430,26 @@ depth[*entry];                                           // 1
 An index that was made without a number names nothing (`is_none`), and takes no more room for that. Using one, or one
 that is too large, is an error of the program (`RELOCO_ASSERT`); a table is full with `capacity_exceeded`. `ids()` gives
 all indices for a loop during which elements may be added.
+
+## `list_pool<T>`
+
+`include/reloco/list_pool.hpp`
+
+A vector in each instruction for its operands costs an allocation and 24 bytes or more. A `pooled_list` is 32 bits, and
+all elements are in the memory of the pool, in blocks of 4, 8, 16... numbers that are used again.
+
+```cpp
+reloco::list_pool<value_id> pool(alloc);
+reloco::pooled_list<value_id> args;                 // a part of your struct
+auto ok = pool.try_push_back(args, a);
+ok = pool.try_append(args, more);
+for (const value_id v : pool.view(args)) ...
+pool.release(args);                                 // its memory is for other lists now
+```
+
+The name of a list is copied like a number: after a change through one copy the others must not be used. They then read
+wrong numbers, but nothing outside of the pool. `edit` lends the elements to be changed, `try_insert`, `remove`,
+`swap_remove` and `truncate` do what they say, `try_copy` makes a list of its own, and `clear` ends all of them at once.
 
 ## `slot_map<T>` / `slot_key`
 

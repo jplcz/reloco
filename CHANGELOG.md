@@ -25,6 +25,7 @@
 - `raft.hpp`: several machines agree on one sequence of commands (Raft), with snapshots and changing members.
 - `http2.hpp`, `hpack.hpp`, `io/http2.hpp`: HTTP/2 for servers and clients.
 - `typed_index.hpp`: numbers of things that cannot be mixed up, and vectors and tables that they index.
+- `list_pool.hpp`: very many short lists in one piece of memory, each named by 32 bits.
 
 ### Changed
 
