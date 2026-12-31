@@ -217,7 +217,12 @@ TEST(WorkPoolThreads, OnlyStartAllocates) {
   constexpr int mine = 81;
   reloco::work_pool pool;
   blocks_left<mine> = 3;
-  EXPECT_FALSE(pool.start(20, given_allocator<mine>()));
+  const bool started = pool.start(20, given_allocator<mine>()).has_value();
+#if defined(RELOCO_THREAD_BACKEND_PTHREAD)
+  EXPECT_FALSE(started);
+#else
+  EXPECT_TRUE(started); // std::thread has memory of its own
+#endif
   blocks_left<mine> = -1;
   reloco::array<int, 100> all{};
   pool.for_each(all.as_span(), [](int &v) noexcept { ++v; }, 1);
