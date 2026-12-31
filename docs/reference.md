@@ -209,6 +209,7 @@ where, not a tutorial.
 | `range_query.hpp` | `fenwick_tree`, `segment_tree`, `range_table`, `range_sum`, `range_min`, `range_max` | The sum, the least or anything else of a part of a sequence, in a few steps |
 | `text_search.hpp`, `suffix_array.hpp` | `substring_finder`, `pattern_set`, `pattern_scanner`, `suffix_array` | Search for one text, many texts at once, or often in one text |
 | `text_diff.hpp` | `diff`, `write_unified`, `apply_unified`, `edit_distance`, `closest` | What is different between two texts, as a list or a patch |
+| `text_buffer.hpp` | `text_buffer`, `text_range` | A long text that is edited anywhere in a few steps, with its lines |
 | `trace_context.hpp` | `trace_context`, `find_trace_state`, `set_trace_state` | Which request a piece of work belongs to, across services: the `traceparent` and `tracestate` headers |
 | `nmea.hpp` | `nmea::receiver`, `nmea::sentence`, `nmea::fix`, `nmea::motion`, `nmea::writer` | The sentences of GPS receivers and ship instruments (NMEA 0183), without floating point |
 | `cordic.hpp` | `angle32`, `sin_cos`, `to_polar` | Sine, cosine, angle and length of a vector, without floating point |
@@ -5718,6 +5719,24 @@ reloco::jump_hash(reloco::hash_one(name), 16);                                  
 ```
 
 With `pick_node` (rendezvous hashing) any of them may go; `jump_hash` is faster for many, but only the last one can go.
+
+## `text_buffer.hpp`
+
+`include/reloco/text_buffer.hpp`
+
+A text that is edited, however long it is: to insert and erase anywhere, and to find a line, takes a few steps.
+
+```cpp
+RELOCO_ASSIGN_OR_RETURN(auto text, reloco::text_buffer::try_create(file, alloc));   // file is only looked at
+RELOCO_RETURN_IF_ERROR(text.try_insert(5, "new"));
+RELOCO_RETURN_IF_ERROR(text.try_replace(0, 3, "old"));
+RELOCO_ASSIGN_OR_RETURN(auto line, text.line(17));                      // from where to where, without the \n
+text.for_each_part(line.begin, line.end, [&](reloco::string_view s) noexcept { out.write(s); });
+text.line_of(cursor);
+```
+
+- Positions are bytes, lines count from 0. After an error nothing has changed.
+- What is inserted is kept until the end, also when it is erased again: after very much editing, start anew.
 
 ## `snmp.hpp`
 
