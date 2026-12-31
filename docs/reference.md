@@ -332,6 +332,7 @@ where, not a tutorial.
 | `siphash.hpp` | `siphash13_hasher`, `siphash24_hasher`, `basic_siphash_hasher<C, D>`, `siphash_key` | Keyed SipHash hashers for hash tables fed untrusted keys (HashDoS resistance) |
 | `xxhash.hpp` | `xxh64_hasher`, `xxh64(bytes, seed)` | XXH64, bit-identical to the reference xxHash; fast on long inputs |
 | `utf.hpp` | `utf_errors`, `decode_utf8`/`decode_utf16`, `encode_utf8`/`encode_utf16`, `utf16_chars`, `is_valid_utf16`, `utf8_to_utf16`/`utf16_to_utf8` and their `_length` | UTF-8/UTF-16 over plain views and spans (`char16_t`, `uint16_t`, 16-bit `wchar_t`), strict or U+FFFD-replacing |
+| `unicode_graphemes.hpp` | `graphemes`, `next_grapheme`, `previous_grapheme`, `grapheme_count`, `grapheme_breaker`, `text_columns`, `first_columns` | What people see as one character (UAX #29), and the columns that text takes on a terminal |
 | `bit_stream.hpp` | `bit_reader<Order>`, `bit_writer<Order>`, `bit_order` | Bounds-checked bit fields of 1-64 bits over a byte span, MSB-first (network, JPEG) or LSB-first (DEFLATE) |
 | `flag_set.hpp` | `flag_set<E>`, `flag_set_traits<E>`, `RELOCO_FLAG_SET_OPERATORS(E)` | Rust `bitflags`: type-safe flag sets over a scoped enum with a declared valid-bit mask, see [flag-set.md](flag-set.md) |
 | `error_context.hpp` | `error_chain<Depth>`, `chained_result<T, D>`, `with_context(result, note)` | Rust `anyhow::Context`: a heap-free error code plus static-string notes added by each layer, see [error-context.md](error-context.md) |
@@ -4459,6 +4460,23 @@ Neighbours with the same value become one entry, if values can be compared.
 Values for prefixes of IPv4 or IPv6 addresses, integers or byte arrays. `find(address)` gives the longest prefix that
 fits, with its length and value; `for_each_match` all that fit, the shortest first. An address with bits beyond its prefix
 is `invalid_argument`; `prefix_of(address, length)` clears them.
+
+## `unicode_graphemes.hpp`
+
+`include/reloco/unicode_graphemes.hpp`
+
+```cpp
+for (const reloco::string_view g : reloco::graphemes(text)) draw(g);       // a flag, a family, an e with an accent
+cursor = reloco::previous_grapheme(text, cursor);                         // for the left arrow and backspace
+auto label = reloco::first_columns(name, 12);                             // cut off without cutting a character
+```
+
+A character that people see may be many code points. `next_grapheme` and `previous_grapheme` find where one ends and
+begins, `grapheme_count` counts them, and `grapheme_breaker` takes code points one by one. `text_columns`,
+`grapheme_columns` and `code_point_columns` tell how wide they are where all letters have the same width.
+
+UTF-8, of Unicode 17.0, checked with all cases of its `GraphemeBreakTest.txt`. Nothing is allocated, and all of it is
+`constexpr`. The tables are made by `scripts/gen-unicode-tables.py`.
 
 ## `text_map<T>`
 
