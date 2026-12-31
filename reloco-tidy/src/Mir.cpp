@@ -1817,7 +1817,7 @@ private:
         if (j++ >= skip)
           if (const LambdaExpr *le = closureOf(a))
             for (const ClosureBorrow &b : closureBorrows(le))
-              if (b.writes && b.place.root != thisLocal_) // TODO: what is written through `[this]` (Rust: E0499, E0502)
+              if (b.writes)
                 closureWrites.push_back({b.place, le});
     }
     holdEvaluatedArguments(fd, range, skip, at);

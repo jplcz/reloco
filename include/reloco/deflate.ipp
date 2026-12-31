@@ -238,7 +238,7 @@ private:
     const std::size_t lengths = used_symbols(0, deflate_distances, 257);
     const std::size_t distances = used_symbols(deflate_distances, 30, 1);
     array<std::uint16_t, 19> runs{};
-    each_run(lengths, distances, [&runs](std::size_t symbol, unsigned, unsigned) noexcept { ++runs[symbol]; });
+    each_run(t_.length.as_span(), lengths, distances, [&runs](std::size_t symbol, unsigned, unsigned) noexcept { ++runs[symbol]; });
     std::uint64_t dynamic = 3U + 14U + extra;
     for (std::size_t s = 0; s < deflate_tables::symbols; ++s) {
       dynamic += std::uint64_t{t_.frequency[s]} * t_.length[s];
@@ -278,7 +278,7 @@ private:
         }
         array<std::uint16_t, 19> run_code{};
         make_codes(run_length.as_span(), run_code.as_span(), 0);
-        each_run(lengths, distances, [&](std::size_t symbol, unsigned extra_bits, unsigned value) noexcept {
+        each_run(t_.length.as_span(), lengths, distances, [&](std::size_t symbol, unsigned extra_bits, unsigned value) noexcept {
           bits_.put(run_code[symbol], run_length[symbol]);
           bits_.put(value, extra_bits);
         });
@@ -338,11 +338,13 @@ private:
     return count;
   }
 
-  /** @brief Calls @p put(symbol, extra bits, their value) for the code lengths of the block, repetitions packed. */
-  template <typename Put> void each_run(std::size_t lengths, std::size_t distances, Put put) const noexcept {
+  /** @brief Calls @p put(symbol, extra bits, their value) for @p length, the code lengths of the block, repetitions
+   * packed. */
+  template <typename Put>
+  static void each_run(span<const std::uint8_t> length, std::size_t lengths, std::size_t distances, Put put) noexcept {
     const std::size_t all = saturating_sum(lengths, distances);
     const auto at = [&](std::size_t i) noexcept {
-      return t_.length[i < lengths ? i : deflate_distances + i - lengths];
+      return length[i < lengths ? i : deflate_distances + i - lengths];
     };
     for (std::size_t i = 0; i < all;) {
       const std::uint8_t v = at(i);

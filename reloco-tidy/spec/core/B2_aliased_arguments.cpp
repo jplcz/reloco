@@ -343,6 +343,18 @@ struct good_closures_that_write_different_members {
   }
 };
 
+// case: bad closures_that_write_one_member
+struct bad_closures_that_write_one_member {
+  toy::vec<int> a;
+  void run() {
+    b2::run_both([this] { a.push(1); }, // expect: reloco-borrow
+                 [this] {
+                   a.push(2);
+                   return 0;
+                 });
+  }
+};
+
 // case: good closures_that_only_read
 void good_closures_that_only_read() {
   toy::vec<int> v;
