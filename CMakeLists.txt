@@ -766,6 +766,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_suit.cpp
         tests/test_cron.cpp
         tests/test_mdns.cpp
+        tests/test_measured_allocator.cpp
         tests/test_merkle_tree.cpp
         tests/test_database.cpp
         tests/test_flash_log.cpp
@@ -780,6 +781,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_jwt.cpp
         tests/test_one_time_password.cpp
         tests/test_lin_doip.cpp
+        tests/test_linearizable.cpp
         tests/test_quaternion.cpp
         tests/test_cordic.cpp
         tests/test_nmea.cpp

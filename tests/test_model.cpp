@@ -16,6 +16,7 @@
 #include <reloco/guarded_mutex.hpp>
 #include <reloco/id_allocator.hpp>
 #include <reloco/intrusive_ptr.hpp>
+#include <reloco/linearizable.hpp>
 #include <reloco/model.hpp>
 #include <reloco/mpmc_queue.hpp>
 #include <reloco/once.hpp>
@@ -720,6 +721,42 @@ TEST(ModelReloco, Oneshot) {
           const auto got = receiver.recv();
           RELOCO_ASSERT(got.has_value() && got->get() == 7, "sent");
         });
+  });
+}
+
+// --- linearizable.hpp
+// ------------------------------------------------------------------------------------------------------
+
+/** A number that each call reads and makes one more. */
+struct ticket_model {
+  int value = 0;
+  bool step(int, const reloco::optional<int> &got) noexcept { return !got.has_value() || *got == value++; }
+  friend bool operator==(const ticket_model &a, const ticket_model &b) noexcept { return a.value == b.value; }
+};
+template <typename F> void take_tickets(F &&next) {
+  reloco::linearizable::history<int, int, 2, 2> h;
+  atomic<int> n{0};
+  auto threads = h.threads();
+  auto [first, second] = threads.as_span().split_at(1);
+  auto &a = first[0];
+  auto &b = second[0];
+  run_threads(
+      [&] {
+        (void)a.run(0, [&] { return next(n); });
+        (void)a.run(0, [&] { return next(n); });
+      },
+      [&] { (void)b.run(0, [&] { return next(n); }); });
+  const auto r = h.check(ticket_model{}, reloco::default_allocator());
+  RELOCO_ASSERT(r && r->good(), "no order explains it");
+}
+TEST(ModelLinearizable, EveryHistoryOfASmallTest) {
+  holds([] { take_tickets([](atomic<int> &n) { return n.fetch_add(1, order::relaxed); }); });
+  fails(failure::assertion, [] {
+    take_tickets([](atomic<int> &n) {
+      const int v = n.load(order::relaxed);
+      n.store(v + 1, order::relaxed);
+      return v;
+    });
   });
 }
 

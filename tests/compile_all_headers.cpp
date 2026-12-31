@@ -396,6 +396,7 @@
 #include <reloco/number_theory.hpp>
 #include <reloco/curve.hpp>
 #include <reloco/line_fit.hpp>
+#include <reloco/linearizable.hpp>
 #include <reloco/geometry.hpp>
 #include <reloco/box_index.hpp>
 #include <reloco/kd_tree.hpp>
@@ -407,6 +408,7 @@
 #include <reloco/sorting.hpp>
 #include <reloco/assignment.hpp>
 #include <reloco/max_flow.hpp>
+#include <reloco/measured_allocator.hpp>
 #include <reloco/range_query.hpp>
 #include <reloco/text_diff.hpp>
 #include <reloco/suffix_array.hpp>

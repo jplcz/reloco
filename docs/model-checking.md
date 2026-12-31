@@ -72,6 +72,32 @@ threads hand to each other into `model::tracked<T>`.
 A loop that waits has to pause (`hint::spin_loop`, `this_thread::yield`, `model::yield`, or a futex); without that, the
 checker takes it for an endless one.
 
+## Whether a container is linearizable
+
+An assertion checks one thing. `linearizable.hpp` checks all results of a test at once: is there an order of the calls,
+one after the other, that explains what every thread got? You say what the container should do for one thread:
+
+```cpp
+struct counter_model {
+  int value = 0;
+  bool step(int /*op*/, const reloco::optional<int> &got) noexcept { return !got.has_value() || *got == value++; }
+  friend bool operator==(const counter_model &a, const counter_model &b) noexcept { return a.value == b.value; }
+};
+
+reloco::linearizable::history<int, int, 2, 2> h; // two threads, up to two calls each
+auto threads = h.threads();
+auto [first, second] = threads.as_span().split_at(1);
+auto &a = first[0];
+auto &b = second[0];
+model::run_threads([&] { (void)a.run(0, [&] { return counter.next(); }); },
+                   [&] { (void)b.run(0, [&] { return counter.next(); }); });
+const auto r = h.check(counter_model{}, reloco::default_allocator());
+RELOCO_ASSERT(r && r->good(), "no order explains it");
+```
+
+In a body of `model::explore`, this covers every history of the small test. It works on real threads too, without
+`RELOCO_MODEL_CHECK`: use many short histories then, and up to 64 calls in each.
+
 ## Limits
 
 - The number of executions grows quickly. Two or three threads with a few operations each are enough for most bugs.
