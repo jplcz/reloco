@@ -95,6 +95,7 @@ add_library(reloco-tidy MODULE
     src/AtomicContextCheck.cpp
     src/FactsCheck.cpp
     src/IndexCheck.cpp
+    src/SurpriseAllocator.cpp
     src/SurpriseCalls.cpp
     src/SurpriseCheck.cpp
     src/SurpriseHabits.cpp

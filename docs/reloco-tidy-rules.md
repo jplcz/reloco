@@ -116,6 +116,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [F1](#library-f1-third-party) | A third-party library reloco-tidy does not check (a system header) is brought into the safe model by a facts file, without editing it. | borrow, send-sync, static-string, uninit, unsafe | 18 bad, 17 good |
 | [F2](#library-f2-bounded-calls) | A C function a facts entry declares safe over raw pointers is safe to call where each pointer argument shows what its parameter's form promises: a pointer and count from one bounded object (`&[T; n]`), a NUL-terminated string (`&CStr`), an object the code names (`&T`, `Out<T>`), or null (`Option<&T>`), and a handle the code holds (`Owned<T>`), which the call takes. | borrow, send-sync, static-string, uninit, unsafe | 13 bad, 9 good |
 | [P6](#library-p6-predictable-hash) | A table of names from outside hashes them with a key that nobody knows. | surprise | 1 bad, 1 good |
+| [P7](#library-p7-other-allocator) | Who was given an allocator passes it on, and does not take memory from the default one. | surprise | 3 bad, 3 good |
 | [S2](#library-s2-raw-views) |  | unsafe | 4 bad, 2 good |
 | [X1](#library-x1-exemptions) | The one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good |
 | [X2](#library-x2-raw-pointers) | Making a raw pointer is safe; using one is unsafe code. | borrow, send-sync, static-string, uninit, unsafe, annotation | 3 bad, 4 good |
@@ -3465,6 +3466,57 @@ struct good_request {
 ```
 
 All cases: bad: `names_with_a_known_hash`; good: `names_with_a_key_and_other_keys`.
+
+<a id="library-p7-other-allocator"></a>
+
+### P7: Other allocator
+
+Who was given an allocator passes it on, and does not take memory from the default one.
+
+`try_create()`, a default constructor or an argument that is left out take the default allocator without a word. In a function that was given another one, a part of its data then comes from elsewhere: the arena is not all that is freed, the limit of a pool does not hold, and a kernel gets memory of the wrong kind.
+
+- **Rust:** `Vec::new_in(alloc)`; a collection hands its allocator on, and there is no other in reach by accident.
+- **Prevents:** CWE-770.
+- **Derived:** from the parameters of a function, the allocator that its object keeps, and what the called functions do; reported only where the call could be given one.
+- **Checks:** `reloco-surprise`
+- **Spec:** `reloco-tidy/spec/library/P7_other_allocator.cpp`
+
+Reported (`a_parameter_is_forgotten`):
+
+```cpp
+result<numbers> by_factory(allocator_ref alloc) noexcept {
+  (void)alloc;
+  return numbers::try_create(4); // expect: reloco-surprise
+}
+result<numbers> by_argument(allocator_ref alloc) noexcept {
+  (void)alloc;
+  return made(4); // expect: reloco-surprise
+}
+result<text> by_constructor(allocator_ref alloc) noexcept {
+  (void)alloc;
+  text out; // expect: reloco-surprise
+  if (auto r = out.try_append("x"); !r)
+    return reloco::unexpected(r.error());
+  return out;
+}
+result<numbers> by_name(allocator_ref alloc) noexcept {
+  (void)alloc;
+  return made(4, reloco::default_allocator()); // expect: reloco-surprise
+}
+```
+
+Accepted (`it_is_passed_on`):
+
+```cpp
+result<numbers> passed(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
+  numbers out(alloc);
+  if (auto r = out.try_push_back(1); !r)
+    return reloco::unexpected(r.error());
+  return made(4, alloc);
+}
+```
+
+All cases: bad: `a_parameter_is_forgotten`, `the_object_has_one`, `known_in_the_instantiation`; good: `it_is_passed_on`, `nobody_gave_one`, `filled_from_the_allocator`.
 
 <a id="library-s2-raw-views"></a>
 

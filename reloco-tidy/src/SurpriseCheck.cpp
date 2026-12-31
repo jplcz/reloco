@@ -204,6 +204,8 @@ void SurpriseCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(
       functionDecl(hasOverloadedOperatorName("<"), isDefinition(), unless(isExpansionInSystemHeader())).bind("less"),
       this);
+  // Which allocator a template hands on is known in its instantiations.
+  finder->addMatcher(functionDecl(isDefinition(), unless(isExpansionInSystemHeader())).bind("allocates"), this);
 }
 
 void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
@@ -274,6 +276,8 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
     product(p, ctx);
   else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("less"))
     order(f);
+  else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("allocates"))
+    otherAllocator(f);
 }
 
 Changes &SurpriseCheck::changes(ASTContext &ctx) {

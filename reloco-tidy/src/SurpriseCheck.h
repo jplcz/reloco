@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// reloco-surprise (rules P1 to P3): code that compiles, and does something else than it says. Each report names what
+// reloco-surprise (rules P1 to P7): code that compiles, and does something else than it says. Each report names what
 // happens, and what to write instead:
 //
 //  * moves that copy (`std::move` of something const), and a moved-from optional that a destructor takes for a full
@@ -11,7 +11,8 @@
 //  * conversions nobody asked for: `s = 65`, `string{50, '*'}`, `if (o)` with an optional<bool>, a literal as a bool,
 //    a sum in the type of its start value, a slice of a derived object;
 //  * copies that look like references: `const pair<K, V> &` over a map, `auto` of a vector<bool>'s element;
-//  * a std::thread that nobody joins, which ends the program.
+//  * a std::thread that nobody joins, which ends the program;
+//  * the default allocator, where another one was given.
 //
 // Option reloco-surprise.Strict (off): also `map[key]` that is only read, an optional ordered against a value, and
 // tables of names whose hash everyone can compute.
@@ -78,6 +79,9 @@ private:
   void owner(const clang::CXXConstructExpr *c, clang::ASTContext &ctx);
   void order(const clang::FunctionDecl *fn);
   void standardCall(const clang::CallExpr *c, clang::ASTContext &ctx);
+
+  // SurpriseAllocator.cpp
+  void otherAllocator(const clang::FunctionDecl *fn);
 
   // SurpriseHabits.cpp
   void addedUp(const clang::BinaryOperator *b);

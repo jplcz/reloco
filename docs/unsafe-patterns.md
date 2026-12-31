@@ -72,6 +72,7 @@ How to read the tables:
 | A moved optional that a destructor still finds full | The resource is released twice | 415 | | surprise (P1) |
 | `p.release();` | A leak | 401 | | surprise (P3) |
 | `unique_ptr<T>(new T[n])`, `shared_ptr<T>(this)`, two owners of one `p` | The wrong delete, or two of them | 762, 415 | | surprise (P5), also in unsafe code |
+| `string::try_create(s)`, `vector<T> out;` in a function that was given an allocator | Memory from the default one: an arena does not free it, and the limit of a pool does not hold | 770 | | surprise (P7) |
 | `p = realloc(p, n)` | The old block is lost if there is no memory | 401 | | unsafe (C10); in unsafe code, `bugprone-suspicious-realloc-usage` of clang-tidy |
 | An object that is freed, and still in a table | Use after free | 416 | [CVE-2022-2588][] (Linux route4) | borrow (B1) for a table of borrows; unsafe (C10) for one of raw pointers, to be checked by a person |
 | Memory that user space still maps is freed | Use after free across a boundary | 416 | [CVE-2024-0582][] (io_uring) | nothing: no analyzer of one program sees the other side |
