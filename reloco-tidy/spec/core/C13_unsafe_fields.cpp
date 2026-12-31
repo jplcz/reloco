@@ -86,6 +86,17 @@ void good_read_public_pointer_field_and_set_other_fields(c13::holder &h) {
   sink(empty.value + null_link.value);
 }
 
+// case: good copy_in_braces
+struct copy_in_braces {
+  static c13::holder make() { return {}; }
+  c13::holder kept{make()}; // the class's own copy, not its fields one by one
+};
+void good_copy_in_braces(const c13::link &a) {
+  const c13::link same{a};
+  const copy_in_braces c;
+  sink(same.value + c.kept.count);
+}
+
 // case: good members_of_the_class_set_it
 void good_members_of_the_class_set_it(c13::link &a, c13::link &b) { a.attach(b); }
 

@@ -1664,6 +1664,9 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     if (!rd || rd->isUnion() || !il->isSemanticForm() || notRunAsWritten(il, *result.Context) ||
         insideClass(enclosing(result, il), rd))
       return;
+    // T x{t} with a T is a copy, though clang writes it as a list of one.
+    if (sem->getNumInits() == 1 && result.Context->hasSameUnqualifiedType(sem->getInit(0)->getType(), sem->getType()))
+      return;
     unsigned i = 0;
     if (const auto *cxx = llvm::dyn_cast<CXXRecordDecl>(rd))
       i = cxx->getNumBases(); // aggregate bases come first
