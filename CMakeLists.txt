@@ -685,6 +685,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_uds.cpp
         tests/test_can.cpp
         tests/test_sntp.cpp
+        tests/test_raft.cpp
         tests/test_sftp.cpp
         tests/test_dbus.cpp
         tests/test_snmp.cpp

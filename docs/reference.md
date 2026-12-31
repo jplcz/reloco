@@ -133,6 +133,7 @@ where, not a tutorial.
 | `sntp.hpp` | `sntp::request`, `read_answer`, `clock` | The time from a server (SNTP), without I/O |
 | `snmp.hpp` | `snmp::agent`, `snmp::oid`, `snmp::value`, `key_from_password` | An SNMP agent (versions 1, 2c and 3) with notifications, without I/O or allocation, by your crypto library (reloco's own code is not for security) |
 | `ptp.hpp` | `ptp::port`, `ptp::servo`, `read_message`, `write_message` | Keeps the clocks of a network together, to below a microsecond with stamps from the hardware (PTP, IEEE 1588), without I/O and in integers |
+| `raft.hpp` | `raft::node`, `raft::members`, `raft::snapshot`, `raft::settings` | Several machines agree on one sequence of commands, as long as more than half of them run (Raft), without I/O or allocation |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
 | `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size` | Zstandard decompression, at once or in steps with a window of the caller |
 | `zstd_compress.hpp` | `zstd_compress`, `basic_zstd_workspace<WindowBits>`, `zstd_bound`, `zstd_level` | Zstandard compression, in memory of the caller: from 19 KiB on |
@@ -4999,6 +5000,37 @@ those that a program takes itself to some 10 us. Set `proportional` and `integra
 
 Nobody signs the messages, so anybody in the network can lead. Boundary and transparent clocks are not included, nor the
 delay between neighbours that 802.1AS measures.
+
+## `raft.hpp`
+
+`include/reloco/raft.hpp`
+
+Raft: several machines agree on one sequence of commands, and go on as long as more than half of them run. It has no I/O,
+clock or allocation: you carry the messages, which may be lost, doubled or late, and store the log.
+
+```cpp
+raft::node<my_log> node(1, log, seed);
+ok = node.start(now);
+ok = node.tick(now);                          // at node.due()
+ok = node.receive(bytes, now);                // for each message that came
+auto m = node.output(room);                   // what to send, until there is nothing
+auto e = node.next();                         // what to apply, until there is nothing
+auto where = node.propose(command);           // the leader; it counts once next() gives that term and index
+```
+
+| Member | What it does |
+|---|---|
+| `role`, `leader`, `term` | Who leads |
+| `propose` | Adds a command; `invalid_state` on all but the leader |
+| `read`, `can_read` | When the leader's state is safe to read, without a new entry |
+| `applied_snapshot` | What to save with the state, to make the log short; who is far behind gets that |
+| `add_member`, `remove_member`, `progress` | Changes who takes part, one by one; a member may be without a vote |
+| `hand_over` | Lets another lead, before this one is switched off |
+
+- What your log has to do is in the header: append, cut, read, a ballot, a snapshot, and `sync`. Nothing is promised to
+  others before `sync` has returned. If the log fails the node stops for good.
+- With 3 members one may fail, with 5 two. At most `raft::max_members`.
+- Members are trusted: authenticate the messages.
 
 ## `protobuf.hpp`
 
