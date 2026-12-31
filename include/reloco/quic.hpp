@@ -626,6 +626,9 @@ private:
   // ---- Beginning, and the handshake ----
 
   [[nodiscard]] result<void> begin(std::uint64_t t) noexcept {
+    for (packet_space &space : spaces_) {
+      space.last_eliciting = t; // a client's first probe is counted from here
+    }
     if (rooms_.streams.empty() || rooms_.streams.size() > 250 || rooms_.packets.size() < 16 || window_ == 0 ||
         std::size_t{settings_.their_streams} + settings_.their_one_way > rooms_.streams.size()) {
       return reloco::unexpected(error::invalid_argument);

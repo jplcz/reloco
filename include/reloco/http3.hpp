@@ -51,6 +51,7 @@
  *
  * With memory for it, as `http3::storage<16, 8192, 4096>`, headers that were sent before are remembered and sent as a
  * number, in both directions. That needs two more streams; no request waits for that of this side.
+ *
  * - A server may send what was not asked for yet, with `push`, if the client has allowed that: `allow_pushes`. Browsers
  * do not any more; it is of use between programs that know each other.
  */

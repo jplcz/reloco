@@ -5470,7 +5470,7 @@ crypto library of a `RELOCO_CRYPTO_*` macro (`digest.hpp`): without one, `packet
 
 ## `quic.hpp`
 
-`include/reloco/quic.hpp`, `include/reloco/io/quic_openssl.hpp`
+`include/reloco/quic.hpp`, `include/reloco/io/quic.hpp`, `include/reloco/io/quic_openssl.hpp`
 
 A connection of QUIC version 1 (RFC 9000 to 9002), as client or server: streams that do not wait for one another, over
 datagrams. It does no I/O and allocates nothing: give it the datagrams that come and the time, and send what it makes.
@@ -5504,6 +5504,21 @@ your own has `begin` and `advance`, and works on a `quic::handshake_link`. Packe
 A server makes a connection for a first datagram whose `packet_head` is `initial`, and gives it the later ones whose `to`
 is the connection's `id()`. Lost packets come again, the speed follows what the network carries (RFC 9002), and keys
 change by themselves. Not there: 0-RTT, asking a client for a retry, and moving to another address on purpose.
+
+`io/quic.hpp` does all that on a UDP socket. One `io::quic_endpoint` has the socket, for any number of connections as
+client, as server or both, and an `io::quic_peer` runs each of them:
+
+```cpp
+auto socket = io::udp_bind({net::ipv4_address::any(), 4433});
+io::quic_endpoint udp(r, *socket);
+io::quic_peer peer(udp, c, server_address);                // a client's; the connection has not been started
+while (auto e = co_await peer.next()) ...                  // and peer.open, write, read, consume ...
+
+while (auto first = co_await udp.accept()) ...             // a server: a connection and a quic_peer(udp, c, *first)
+```
+
+In C++17 `start_next` and `start_accept` take handlers. The error after `closed` is `connection_reset`. A peer that is
+destroyed says goodbye to the other side. All of it belongs to the thread of the reactor.
 
 ## `http3.hpp` / `qpack.hpp`
 

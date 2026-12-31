@@ -196,6 +196,20 @@ template <typename World> void echo(World &w, std::uint64_t total, std::size_t s
   }
 }
 
+// Clocks do not begin with a connection.
+QUIC_TEST(Quic, FirstProbeAfterASecond) {
+  world<Block> w(11);
+  constexpr int start = 5'000'000;
+  ASSERT_TRUE(w.client.start(at_millis(start)));
+  EXPECT_EQ(w.client.poll(w.room.as_span(), at_millis(start)), 1200U);
+  EXPECT_EQ(w.client.poll(w.room.as_span(), at_millis(start)), 0U); // the hello is sent once
+  const auto at = w.client.wake_at();
+  ASSERT_TRUE(at);
+  EXPECT_GT(*at, at_millis(start + 900));
+  EXPECT_LT(*at, at_millis(start + 1100));
+  EXPECT_EQ(w.client.poll(w.room.as_span(), at_millis(start + 1100)), 1200U);
+}
+
 QUIC_TEST(Quic, CleanNetwork) {
   world<Block> w(1);
   ASSERT_TRUE(w.connect());
