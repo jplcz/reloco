@@ -49,6 +49,7 @@
 - `try_convert_to`, `try_drain`, `try_extract_if`, `into_keys` and `into_values` make their result in memory of the
   container's allocator, no longer of the default one. A result that has to outlive that allocator takes another:
   `try_convert_to<Other>(alloc)`.
+- `model::tracked`: `set` is `const`, as threads share it, and `get` gives a copy.
 
 ### Fixed
 

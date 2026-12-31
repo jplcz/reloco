@@ -137,7 +137,7 @@ inline void yield() noexcept {
 }
 
 /** @brief A value whose every use is checked: two threads may use it at once only to read it. Also reports a use after
- * its end. */
+ * its end. As threads share it to be checked, `set` is `const` (Rust: loom's `UnsafeCell`), and `get` gives a copy. */
 template <typename T> class RELOCO_OWNER tracked : private reloco::detail::requires_explicit_send_sync {
 public:
   tracked() noexcept : tracked(T{}) {}
@@ -156,13 +156,17 @@ public:
     detail::with_engine([&](detail::engine &e) { e.plain_ended(detail::address_of(*this)); }, [] {});
   }
 
-  [[nodiscard]] const T &get() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T get() const noexcept {
     detail::with_engine([&](detail::engine &e) { e.plain_read(detail::address_of(*this)); }, [] {});
-    return value_;
+    RELOCO_UNSAFE("the engine runs one thread at a time, and reports a write that is not ordered with this read") {
+      return value_;
+    }
   }
-  void set(T value) noexcept {
+  void set(T value) const noexcept {
     written();
-    value_ = std::move(value);
+    RELOCO_UNSAFE("the engine runs one thread at a time, and nothing refers to the old value: `get` copies") {
+      value_ = std::move(value);
+    }
   }
   friend bool operator==(const tracked &a, const tracked &b) noexcept { return a.get() == b.get(); }
 
@@ -174,11 +178,12 @@ private:
   void made() noexcept {
     detail::with_engine([&](detail::engine &e) { e.plain_made(detail::address_of(*this)); }, [] {});
   }
-  void written() noexcept {
+  void written() const noexcept {
     detail::with_engine([&](detail::engine &e) { e.plain_write(detail::address_of(*this)); }, [] {});
   }
 
-  T value_;
+  RELOCO_UNSAFE("only used while the engine lets no other thread run; get and set check that the uses are ordered")
+  mutable T value_;
 };
 
 } // namespace reloco::model
