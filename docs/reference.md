@@ -204,6 +204,9 @@ where, not a tutorial.
 | `compact_graph.hpp` | `compact_graph`, `post_order`, `reverse_post_order` | A graph in two arrays, the same the other way round, and the order of a search in depth |
 | `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch`, `min_hash` | About how many different values went by, and how often each, in little fixed memory |
+| `geometry.hpp` | `side_of`, `do_cross`, `is_inside`, `convex_hull`, `point2i`, `box2i` | Points, lines and polygons in the plane, exactly, with integers |
+| `box_index.hpp` | `box_index`, `box_node`, `near_item` | Which of many rectangles overlap one, or are nearest to a point |
+| `kd_tree.hpp` | `kd_tree`, `kd_point` | Which of many points are nearest to one |
 | `consistent_hash.hpp` | `pick_node`, `pick_nodes`, `jump_hash`, `hash_node` | Which server a key belongs to, so that few keys move when one is added or goes |
 | `sorting.hpp` | `radix_sort`, `radix_sort_by_key`, `run_merger`, `top_n` | Sorting without comparisons, merging of sorted runs, and the best few of many |
 | `range_query.hpp` | `fenwick_tree`, `segment_tree`, `range_table`, `range_sum`, `range_min`, `range_max` | The sum, the least or anything else of a part of a sequence, in a few steps |
@@ -5737,6 +5740,45 @@ text.line_of(cursor);
 
 - Positions are bytes, lines count from 0. After an error nothing has changed.
 - What is inserted is kept until the end, also when it is erased again: after very much editing, start anew.
+
+## `geometry.hpp`
+
+`include/reloco/geometry.hpp`
+
+Points in the plane, with integers and always exactly right, for any `int32_t`.
+
+```cpp
+reloco::side_of(a, b, p);                    // 1: left of the way from a to b, -1: right, 0: on it
+reloco::do_cross(a, b, c, d);                // the line from a to b and that from c to d
+reloco::is_inside(corners, p);               // of any polygon, also one with bays
+auto hull = reloco::convex_hull(points.as_span(), room.as_span());
+```
+
+## `box_index.hpp`
+
+`include/reloco/box_index.hpp`
+
+Which of many rectangles overlap one, or are nearest to a point, without looking at all of them (an R-tree). In memory
+of the caller. It is made once for all boxes.
+
+```cpp
+RELOCO_ASSIGN_OR_RETURN(auto index, reloco::box_index::try_create(boxes, memory));     // box_index::memory_for(n) nodes
+index.for_each_in(screen, [&](std::uint32_t i) noexcept { draw(things[i]); });
+auto hit = index.nearest(mouse, 100);        // not farther than 10 away: 10 * 10
+```
+
+## `kd_tree.hpp`
+
+`include/reloco/kd_tree.hpp`
+
+Which of many points are nearest to one, with 1 to 8 numbers each. It only puts the points in another order.
+
+```cpp
+const reloco::kd_tree<3> colors(palette.as_span());               // points: {{r, g, b}, number}
+colors.nearest({{200, 30, 30}})->item;                            // the number of the most similar one
+auto few_near = colors.nearest({{200, 30, 30}}, few.as_span());       // as many as there is room for
+colors.for_each_within({{200, 30, 30}}, 100, visit);              // squares of distances
+```
 
 ## `snmp.hpp`
 

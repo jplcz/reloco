@@ -57,6 +57,7 @@
 - `cuckoo_filter.hpp` and `fuse_filter.hpp`: filters from which values can be removed, and with 9 bits for each value.
 - `consistent_hash.hpp`: rendezvous hashing with weights, and jump hashing. `sketch.hpp`: `min_hash`, for how much two sets have in common.
 - `text_buffer.hpp`: a text that is edited anywhere in a few steps, with its lines (a piece table in a tree).
+- `geometry.hpp`, `box_index.hpp` and `kd_tree.hpp`: exact geometry in the plane with integers, and what is near or inside among many (R-tree, k-d tree).
 
 ### Changed
 

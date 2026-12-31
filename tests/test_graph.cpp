@@ -104,8 +104,8 @@ TEST(Graph, ShortestPaths) {
   EXPECT_EQ(reloco::shortest_paths(5, lengths_of{all}, 5, room(memory)).error(), error::out_of_range);
   EXPECT_EQ(reloco::shortest_paths(6, lengths_of{all}, 0, room(memory)).error(), error::capacity_exceeded);
   EXPECT_EQ(reloco::shortest_paths(2, lengths_of{all}, 0, room(memory)).error(), error::out_of_range);
-  const std::vector<edge> far{{0, 1, ~std::uint64_t{0}}, {1, 2, 1}};
-  EXPECT_EQ(reloco::shortest_paths(3, lengths_of{far}, 0, room(memory)).error(), error::integer_overflow);
+  const std::vector<edge> apart{{0, 1, ~std::uint64_t{0}}, {1, 2, 1}};
+  EXPECT_EQ(reloco::shortest_paths(3, lengths_of{apart}, 0, room(memory)).error(), error::integer_overflow);
 }
 
 // Against the simplest algorithms there are.
@@ -118,8 +118,8 @@ TEST(Graph, Random) {
     for (number i = below(80); i != 0; --i) {
       all.push_back({below(count), below(count), below(20)});
     }
-    constexpr std::uint64_t far = 1'000'000;
-    std::vector<std::uint64_t> best(count, far);
+    constexpr std::uint64_t apart = 1'000'000;
+    std::vector<std::uint64_t> best(count, apart);
     best.at(0) = 0;
     std::vector<number> group(count);
     for (number n = 0; n < count; ++n) {
@@ -142,7 +142,7 @@ TEST(Graph, Random) {
     const auto t = reloco::shortest_paths(count, lengths_of{all}, 0, room(memory));
     ASSERT_TRUE(t);
     for (number n = 0; n < count; ++n) {
-      EXPECT_EQ(t->distance(n).value_or(far), std::min(best.at(n), far));
+      EXPECT_EQ(t->distance(n).value_or(apart), std::min(best.at(n), apart));
     }
 
     std::vector<number> parents(count);
@@ -228,8 +228,8 @@ TEST(Graph, ShortestPathToOne) {
     const auto start = static_cast<number>(random.next() % 400);
     const auto goal = static_cast<number>(random.next() % 400);
     const auto estimate = [goal](number node) noexcept -> std::uint64_t {
-      const auto far = [](number a, number b) noexcept { return a > b ? a - b : b - a; };
-      return std::uint64_t{far(node % 20U, goal % 20U)} + far(node / 20U, goal / 20U);
+      const auto apart = [](number a, number b) noexcept { return a > b ? a - b : b - a; };
+      return std::uint64_t{apart(node % 20U, goal % 20U)} + apart(node / 20U, goal / 20U);
     };
     const auto known = reloco::shortest_paths(400, map, start, room(all));
     const auto one = reloco::shortest_path_to(400, map, start, goal, estimate, room(few));

@@ -688,6 +688,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_can.cpp
         tests/test_sntp.cpp
         tests/test_address_map.cpp
+        tests/test_geometry.cpp
         tests/test_text_buffer.cpp
         tests/test_consistent_hash.cpp
         tests/test_smaller_filters.cpp

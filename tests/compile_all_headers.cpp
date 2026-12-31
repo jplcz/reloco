@@ -390,6 +390,9 @@
 #include <reloco/convert.hpp>
 #include <reloco/cordic.hpp>
 #include <reloco/address_map.hpp>
+#include <reloco/geometry.hpp>
+#include <reloco/box_index.hpp>
+#include <reloco/kd_tree.hpp>
 #include <reloco/text_buffer.hpp>
 #include <reloco/consistent_hash.hpp>
 #include <reloco/fuse_filter.hpp>
