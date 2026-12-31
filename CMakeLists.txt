@@ -682,6 +682,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_uds.cpp
         tests/test_can.cpp
         tests/test_sntp.cpp
+        tests/test_webauthn.cpp
         tests/test_x509_revocation.cpp
         tests/test_pem.cpp
         tests/test_x509_request.cpp
@@ -802,7 +803,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_xts.cpp tests/test_signature.cpp
             tests/test_websocket.cpp tests/test_cose.cpp tests/test_hpke.cpp
             tests/test_suit.cpp tests/test_merkle_tree.cpp tests/test_rsa.cpp tests/test_password.cpp tests/test_x509.cpp
-            tests/test_cms.cpp tests/test_x509_request.cpp tests/test_x509_revocation.cpp
+            tests/test_cms.cpp tests/test_x509_request.cpp tests/test_x509_revocation.cpp tests/test_webauthn.cpp
             tests/test_post_quantum.cpp tests/test_lms.cpp
             tests/test_noise.cpp tests/test_ssh.cpp tests/test_io_ssh.cpp
             tests/test_http_parts.cpp

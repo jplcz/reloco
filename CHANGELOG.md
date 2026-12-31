@@ -11,6 +11,7 @@
 - `pem.hpp`: reads and writes PEM.
 - `x509_revocation.hpp` and `ocsp.hpp`: whether a certificate was revoked, by the list of its issuer (CRL) or by asking
   (OCSP).
+- `webauthn.hpp`: logins with passkeys and security keys (WebAuthn), the server's side.
 
 ### Changed
 

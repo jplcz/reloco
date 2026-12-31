@@ -200,6 +200,7 @@ where, not a tutorial.
 | `one_time_password.hpp` | `totp`, `hotp`, `check_totp`, `check_hotp`, `write_otp_uri` | The codes that an app shows to log in with (RFC 6238 and 4226); needs a crypto library to be secure |
 | `jwt.hpp` | `jwt`, `jwt_claims`, `jwt_sign`, `jwt_verify` | JSON Web Tokens: who somebody is and until when, signed; by a crypto library of your choice, without allocating |
 | `jwk.hpp` | `find_jwk`, `jwk` | The public keys that identity providers publish for their tokens |
+| `webauthn.hpp` | `webauthn_register`, `webauthn_check`, `webauthn_is_copy` | Logins with passkeys and security keys (WebAuthn, FIDO2), the server's side |
 | `http_multipart.hpp` | `http::multipart_reader`, `http::multipart_writer` | Forms with files (`multipart/form-data`), piece by piece, in little memory |
 | `http_cookies.hpp` | `http::find_cookie`, `http::set_cookie`, `http::cookie_jar` | Cookies, for servers and clients |
 | `http_auth.hpp` | `http::write_basic`, `http::parse_basic`, `http::digest_challenge`, `http::digest_answer`, `http::digest_nonce` | Logging in with a name and password: Basic and Digest, for servers and clients |
