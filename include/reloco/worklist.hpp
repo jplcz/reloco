@@ -41,10 +41,11 @@ public:
   explicit worklist(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : ring_(alloc), waiting_(alloc) {}
 
-  /** @brief For the numbers below @p size, none of which waits. */
+  /** @brief For the numbers below @p size, none of which waits. After an error it is as before. */
   [[nodiscard]] result<void> try_resize(std::uint32_t size) noexcept {
-    RELOCO_RETURN_IF_ERROR(ring_.try_resize(size));
+    RELOCO_RETURN_IF_ERROR(ring_.try_reserve(size));
     RELOCO_RETURN_IF_ERROR(waiting_.try_resize(size));
+    RELOCO_RETURN_IF_ERROR(ring_.try_resize(size)); // there is room
     first_ = 0;
     size_ = 0;
     return {};
@@ -93,7 +94,7 @@ public:
   explicit ordered_worklist(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : waiting_(alloc) {}
 
-  /** @brief For the numbers below @p size, none of which waits. */
+  /** @brief For the numbers below @p size, none of which waits. After an error it is as before. */
   [[nodiscard]] result<void> try_resize(std::uint32_t size) noexcept {
     RELOCO_RETURN_IF_ERROR(waiting_.try_resize(size));
     lowest_ = 0;

@@ -696,6 +696,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_compact_graph.cpp
         tests/test_bit_matrix.cpp
         tests/test_worklist.cpp
+        tests/test_no_memory.cpp
         tests/test_undo_log.cpp
         tests/test_scoped_map.cpp
         tests/test_interner.cpp
