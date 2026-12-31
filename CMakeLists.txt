@@ -759,6 +759,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_metrics.cpp
         tests/test_retry.cpp
         tests/test_io_field.cpp
+        tests/test_text_map.cpp
         tests/test_zstd.cpp
         tests/test_zstd_compress.cpp
         tests/test_big_uint.cpp

@@ -311,6 +311,7 @@
 #include <reloco/sync_atomic.hpp>
 #include <reloco/tailq.hpp>
 #include <reloco/tamper.hpp>
+#include <reloco/text_map.hpp>
 #include <reloco/thread.hpp>
 #include <reloco/timer_queue.hpp>
 #include <reloco/tls_provider.hpp>

@@ -372,6 +372,7 @@ where, not a tutorial.
 | `arc_swap.hpp` | `arc_swap<T>` | A `shared_ptr<T>` that threads replace while others load it without a lock (Rust's `arc-swap`) |
 | `epoch_reclaim.hpp` | `epoch_collector`, `epoch_thread`, `epoch_pin`, `epoch_ptr<T>` | Values read by reference without a lock and freed once no reader can see them (Rust's `crossbeam-epoch`); handles are explicit, not thread-local |
 | `address_map.hpp` | `address_map<T>`, `address_range<T>` | What an address belongs to, looked up without a lock while others add and remove ranges |
+| `text_map.hpp` | `text_map<T>` | Ordered map with text keys: all that begin with something, completion, the longest key that a text begins with |
 | `radix_map.hpp` | `radix_map<T>` | Sparse map from integers to values, read without a lock while others write (Linux's XArray) |
 | `concurrent_hash_map.hpp` | `concurrent_hash_map<K, V, Hash, Equal, Shards>` | A hash map for many threads: lookups take no lock, writers lock one part |
 | `work_pool.hpp` | `work_pool` | Loops, sums and sorting on all processors; work may borrow and nest (`rayon`) |
@@ -4458,6 +4459,30 @@ Neighbours with the same value become one entry, if values can be compared.
 Values for prefixes of IPv4 or IPv6 addresses, integers or byte arrays. `find(address)` gives the longest prefix that
 fits, with its length and value; `for_each_match` all that fit, the shortest first. An address with bits beyond its prefix
 is `invalid_argument`; `prefix_of(address, length)` clears them.
+
+## `text_map<T>`
+
+`include/reloco/text_map.hpp`
+
+A radix tree: values for text keys, in the order of their bytes.
+
+```cpp
+reloco::text_map<handler> commands(alloc);
+(void)commands.try_insert("show version", b);                              // already_exists if it is there
+for (const auto e : commands.with_prefix("show ")) print(e.key);           // in order
+commands.completion("sh");                                                // as far as it is clear: "show version"
+if (auto e = commands.longest_prefix(line)) run(e->value);
+```
+
+- **`find`, `find_mut`, `contains`:** a key. The time goes with the length of the key, not with the number of keys, and
+  there is no hash for which somebody could choose slow keys.
+- **`with_prefix`, `from`, `between`, `begin`:** ranges of keys, in order; `first` and `last`.
+- **`longest_prefix`, `for_each_prefix`:** the keys that a text begins with, for routes and rules.
+- **`try_insert`, `try_assign`, `erase`, `take`, `erase_prefix`:** if memory runs out nothing has changed, and removing
+  needs none. Places of removed keys are used again.
+
+It finds a key a little faster than a `btree_map<string, T>` (76 instead of 119 ns with 3000 commands, 279 instead of
+330 ns with 85000 paths) and takes 10 to 20 % more memory.
 
 ## `radix_map<T>`
 
