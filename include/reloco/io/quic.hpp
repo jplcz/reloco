@@ -89,7 +89,7 @@ private:
   [[nodiscard]] virtual bool owns(const quic::connection_id &to) const noexcept = 0;
   virtual void take(span<std::byte> datagram) noexcept = 0;
   /** @brief The socket is free again. */
-  virtual void resume() noexcept = 0;
+  virtual void socket_free() noexcept = 0;
   /** @brief The socket is of no use any more. */
   virtual void fail(error why) noexcept = 0;
 
@@ -169,7 +169,7 @@ public:
     m.by_first_id_.unlink();
     m.waits_.unlink();
   }
-  /** @brief Has `resume` called once the socket is free. */
+  /** @brief Has `socket_free` called once the socket is free. */
   void wait(const detail::quic_member &m) const noexcept { waiting_.push_back(m); }
   /** @brief Sends all that `fill(room)` makes, which gives the size of a datagram, or 0 at the end. False if the socket
    * takes no more now. */
@@ -257,7 +257,7 @@ private:
     out_.borrow_mut()->busy = false;
     for (optional<detail::quic_member &> m = waiting_.front(); m && !out_.borrow()->busy; m = waiting_.front()) {
       m->waits_.unlink();
-      m->resume(); // which may put it back, at the end
+      m->socket_free(); // which may put it back, at the end
     }
   }
 
@@ -476,7 +476,7 @@ protected:
     const quic_endpoint<Reactor> &endpoint = endpoint_;
     const reloco::net::socket_address to = to_;
     if (!endpoint.send(to, [this](span<std::byte> room) noexcept { return quic().poll(room, reactor().now()); })) {
-      endpoint_.wait(*this); // resume() goes on
+      endpoint_.wait(*this); // socket_free() goes on
       return;
     }
     if (const auto at = quic().wake_at()) {
@@ -522,7 +522,7 @@ private:
     (void)quic().handle(datagram, reactor().now()); // only the first one may be wrong
     wake();
   }
-  void resume() noexcept final { pump(); }
+  void socket_free() noexcept final { pump(); }
   void fail(error why) noexcept final {
     failure_ = why;
     (void)timer_.cancel();

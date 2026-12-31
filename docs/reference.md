@@ -153,9 +153,9 @@ where, not a tutorial.
 | `heatshrink.hpp` | `heatshrink_decoder`, `heatshrink_compress`, `heatshrink_format` | Compression for the smallest devices: unpacking needs a window from 16 bytes on, in the format of the heatshrink library |
 | `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier`, `ecdsa_p384_signer`, `ecdsa_p384_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
 | `quic_packet.hpp` | `quic::packet_head`, `quic::packet_keys`, `quic::initial_secrets`, `quic::connection_id` | The packets of QUIC version 1 and their protection, by your crypto library |
-| `http3.hpp`, `qpack.hpp` | `http3::session`, `http3::storage`, `qpack::encode`, `qpack::decode`, `qpack::encoder`, `qpack::decoder` | HTTP/3 for servers and clients on a QUIC connection, without I/O or allocation |
+| `http3.hpp`, `qpack.hpp`, `io/http3.hpp` | `http3::session`, `http3::storage`, `io::http3_connection`, `io::http3_client`, `qpack::encoder`, `qpack::decoder` | HTTP/3 for servers and clients on a QUIC connection |
 | `http_priority.hpp` | `http::priority`, `http::read_priority`, `http::priority_text` | How urgent a request is, as the header `priority` says it |
-| `quic.hpp`, `io/quic_openssl.hpp` | `quic::connection`, `quic::storage`, `quic::handshake_link`, `io::openssl_quic` | Connections of QUIC version 1 with streams, for clients and servers; without I/O or allocation |
+| `quic.hpp`, `io/quic.hpp`, `io/quic_openssl.hpp` | `quic::connection`, `quic::storage`, `quic::handshake_link`, `io::quic_endpoint`, `io::quic_peer`, `io::openssl_quic` | Connections of QUIC version 1 with streams, for clients and servers |
 | `tpm2.hpp` | `tpm2::client`, `tpm2::policy`, `tpm2::session`, `tpm2::key_template` | A TPM 2.0: sealed secrets, keys, quotes, measurements, non-volatile memory; without I/O or allocation |
 | `rsa.hpp` | `rsa_verifier`, `rsa_public_key`, `rsa_padding` | Checks RSA signatures of others, such as those of certificates, by the crypto library of `digest.hpp`; the built-in code is **not meant for security** |
 | `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256`, and the same for P-384 | ASN.1 DER, read value by value |
@@ -5520,9 +5520,9 @@ while (auto first = co_await udp.accept()) ...             // a server: a connec
 In C++17 `start_next` and `start_accept` take handlers. The error after `closed` is `connection_reset`. A peer that is
 destroyed says goodbye to the other side. All of it belongs to the thread of the reactor.
 
-## `http3.hpp` / `qpack.hpp`
+## `http3.hpp` / `qpack.hpp` / `io/http3.hpp`
 
-`include/reloco/http3.hpp`, `include/reloco/qpack.hpp`
+`include/reloco/http3.hpp`, `include/reloco/qpack.hpp`, `include/reloco/io/http3.hpp`
 
 HTTP/3 (RFC 9114) for servers and clients, on a connection of `quic.hpp`: what is lost of one request does not hold up
 the others. Without I/O or allocation, and used as `http2.hpp` is.
@@ -5562,6 +5562,18 @@ A server may answer what was not asked for yet, if the client has allowed that, 
 `for_client(pushes)`: `push(request, head)` gives a stream for `respond` and `write`. The client gets a `promise` on the
 stream of the request, and then the events of the push with its number, `e->push`; `refuse_push` stops one. Browsers do
 not allow it any more, so this is for programs that know each other.
+
+`io::http3_connection` runs a session on an `io::quic_endpoint`, and `io::http3_client` waits for whole responses, as
+those of `io/http2.hpp` do:
+
+```cpp
+io::quic_endpoint udp(r, socket);                               // one for all connections
+io::http3_connection h3(udp, session, server_address);          // or, for a server, what `udp.accept()` gave
+while (auto e = co_await h3.next()) ...                         // the events above, and h3.respond, write ...
+
+io::http3_client client(h3);                                    // of a client
+auto answer = co_await client.fetch({"GET", "/status", "example.org"}, {}, room);
+```
 
 ## `text_search.hpp` / `suffix_array.hpp`
 

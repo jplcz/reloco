@@ -644,6 +644,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_dbus.cpp
         tests/test_io_sftp.cpp
         tests/test_io_http2.cpp
+        tests/test_io_http3.cpp
         tests/test_io_quic.cpp
         tests/test_io_interval.cpp
         tests/test_io_server.cpp
@@ -852,7 +853,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     function(jplcz_reloco_add_digest_tests macro name includes libraries)
         string(TOLOWER "jplcz_reloco_digest_${macro}_tests" target)
         add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_xts.cpp tests/test_quic_packet.cpp tests/test_signature.cpp
-            tests/test_quic.cpp tests/test_http3.cpp tests/test_io_quic.cpp
+            tests/test_quic.cpp tests/test_http3.cpp tests/test_io_quic.cpp tests/test_io_http3.cpp
             tests/test_websocket.cpp tests/test_cose.cpp tests/test_hpke.cpp
             tests/test_suit.cpp tests/test_merkle_tree.cpp tests/test_rsa.cpp tests/test_password.cpp tests/test_x509.cpp
             tests/test_cms.cpp tests/test_x509_request.cpp tests/test_x509_revocation.cpp tests/test_webauthn.cpp tests/test_snmp.cpp
@@ -866,7 +867,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         target_compile_definitions(${target} PRIVATE RELOCO_CRYPTO_${macro}=1 "RELOCO_TEST_CRYPTO_LIBRARY=\"${name}\"")
         jplcz_reloco_enable_warnings(${target})
         gtest_discover_tests(${target} TEST_PREFIX "${macro}.")
-        add_executable(${target}_coroutines tests/test_io_ssh.cpp tests/test_io_quic.cpp) # what needs C++20
+        add_executable(${target}_coroutines tests/test_io_ssh.cpp tests/test_io_quic.cpp
+            tests/test_io_http3.cpp) # what needs C++20
         target_link_libraries(${target}_coroutines PRIVATE jplcz_reloco GTest::gtest_main ${libraries})
         target_include_directories(${target}_coroutines SYSTEM PRIVATE ${includes})
         target_compile_definitions(${target}_coroutines PRIVATE RELOCO_CRYPTO_${macro}=1)
@@ -1047,6 +1049,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_dbus.cpp
         tests/test_io_sftp.cpp
         tests/test_io_http2.cpp
+        tests/test_io_http3.cpp
         tests/test_io_quic.cpp
         tests/test_sse.cpp
         tests/test_smtp.cpp

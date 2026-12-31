@@ -434,6 +434,7 @@
 #include <reloco/list_pool.hpp>
 #include <reloco/typed_index.hpp>
 #include <reloco/io/http2.hpp>
+#include <reloco/io/http3.hpp>
 #include <reloco/io/quic.hpp>
 #include <reloco/http2.hpp>
 #include <reloco/http3.hpp>

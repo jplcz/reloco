@@ -3,15 +3,25 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // quic.hpp with the handshake of OpenSSL (io/quic_openssl.hpp), against the QUIC of OpenSSL itself, as client and as
-// server. The datagrams go through memory.
+// server. The datagrams go through memory. And HTTP/3 with it on UDP sockets, by io/http3.hpp.
 
 #include <gtest/gtest.h>
 
+#include "run_ready.hpp"
+#include "test_cell.hpp"
 #include "tls_test_certificates.hpp"
 
 #include <reloco/array.hpp>
+#include <reloco/duration.hpp>
+#include <reloco/http3.hpp>
 #include <reloco/instant.hpp>
+#include <reloco/io/http3.hpp>
+#include <reloco/io/platform.hpp>
+#include <reloco/io/quic.hpp>
 #include <reloco/io/quic_openssl.hpp>
+#include <reloco/io/reactor.hpp>
+#include <reloco/io/sockets.hpp>
+#include <reloco/optional.hpp>
 #include <reloco/quic.hpp>
 #include <reloco/span.hpp>
 #include <reloco/string_view.hpp>
@@ -354,6 +364,116 @@ TEST(QuicOpenSsl, TrustsNobodyElse) {
   EXPECT_EQ(f.code, e.code);
   EXPECT_TRUE(f.by_them);
   EXPECT_FALSE(c.tls().session().failure().empty());
+}
+
+/** @brief Either side of HTTP/3 on a UDP socket. A server answers every request with its target. */
+class h3_side {
+public:
+  using reactor = io::reactor;
+  using session_type = reloco::http3::session<connection>;
+  using h3_connection = io::http3_connection<session_type, reactor>;
+
+  template <typename Who>
+  h3_side(const io::quic_endpoint<reactor> &udp RELOCO_LIFETIMEBOUND, quic::side side, io::openssl_session tls,
+          std::uint8_t seed, const Who &who)
+      : streams_(), rooms_(), quic_(side, io::openssl_quic(std::move(tls)), streams_->rooms(),
+                                    reloco::http3::for_server(side == quic::side::server ? 4 : 0), seed_of(seed)),
+        session_(*quic_, rooms_->rooms()), h3(udp, *session_, who) {
+    if (side == quic::side::server) {
+      listen();
+    }
+  }
+  h3_side(const h3_side &) = delete;
+  h3_side &operator=(const h3_side &) = delete;
+  ~h3_side() = default;
+
+private:
+  static reloco::array<std::byte, 32> seed_of(std::uint8_t v) {
+    reloco::array<std::byte, 32> seed{};
+    std::uint8_t next = v;
+    for (std::byte &b : seed) {
+      b = static_cast<std::byte>(next++);
+    }
+    return seed;
+  }
+  void listen() const noexcept {
+    h3->start_next([this](const reloco::result<reloco::http3::event> &e) noexcept {
+      if (!e) {
+        return;
+      }
+      if (e->kind == reloco::http3::event_kind::request) {
+        EXPECT_TRUE(h3->respond(e->stream, 200, {}, false));
+        EXPECT_EQ(h3->write(e->stream, e->target.as_bytes(), true).value_or(0), e->target.size());
+      }
+      listen();
+    });
+  }
+  const test_cell<memory> streams_{};
+  const test_cell<reloco::http3::storage<8>> rooms_{};
+  const test_cell<connection> quic_;
+  const test_cell<session_type> session_;
+
+public:
+  const test_cell<h3_connection> h3;
+};
+
+/** @brief Has one client. */
+class h3_server {
+public:
+  h3_server(const io::reactor &r RELOCO_LIFETIMEBOUND, io::openssl_session tls)
+      : udp_(r, socket_), tls_(std::move(tls)) {
+    udp_.start_accept([this](const reloco::result<io::quic_incoming> &first) noexcept {
+      ASSERT_TRUE(first && tls_->has_value());
+      one_->emplace(udp_, quic::side::server, std::move(**tls_), std::uint8_t{100}, *first);
+    });
+  }
+  h3_server(const h3_server &) = delete;
+  h3_server &operator=(const h3_server &) = delete;
+  ~h3_server() = default;
+  [[nodiscard]] reloco::net::socket_address address() const { return socket_.local_address().value(); }
+
+private:
+  reloco::net::udp_socket socket_ = io::udp_bind({reloco::net::ipv4_address::loopback(), 0}).value();
+  const io::quic_endpoint<io::reactor> udp_;
+  const test_cell<reloco::optional<io::openssl_session>> tls_;
+  const test_cell<reloco::optional<h3_side>> one_{};
+};
+
+TEST(QuicOpenSsl, Http3OnUdp) {
+  io::reactor r;
+  ASSERT_TRUE(r.open());
+  auto trust = io::openssl_tls::client(ca_pem);
+  auto own = io::openssl_tls::server(server_pem, server_key);
+  ASSERT_TRUE(trust && own);
+  const reloco::array<string_view, 1> names{string_view("h3")};
+  ASSERT_TRUE(trust->set_protocols(names.as_span()) && own->set_protocols(names.as_span()));
+  auto tls = trust->client_session("localhost");
+  auto server_tls = own->server_session();
+  ASSERT_TRUE(tls && server_tls);
+  const h3_server server(r, std::move(*server_tls));
+  const auto socket = io::udp_bind({reloco::net::ipv4_address::loopback(), 0});
+  ASSERT_TRUE(socket);
+  const io::quic_endpoint<io::reactor> here(r, *socket);
+  const h3_side one(here, quic::side::client, std::move(*tls), std::uint8_t{1}, server.address());
+
+  reloco::array<std::byte, 20> room{};
+  reloco::http3::request_head head;
+  head.target = "/hello";
+  head.authority = "localhost";
+  const test_cell<reloco::optional<reloco::result<io::http3_response>>> got;
+  {
+    io::http3_fetch<h3_side::h3_connection> op(r);
+    io::http3_client client(*one.h3);
+    client.start_fetch(op, head, {}, room.as_span(),
+                       [&got](const reloco::result<io::http3_response> &e) noexcept { *got = e; });
+    for (int i = 0; i < 5000 && !got->has_value(); ++i) {
+      ASSERT_TRUE(run_ready(r, reloco::duration::from_millis(1)));
+    }
+  }
+  ASSERT_TRUE(got->has_value() && **got);
+  EXPECT_EQ((**got)->status, 200U);
+  const auto text = string_view::from_bytes(room.as_span().first((**got)->size));
+  EXPECT_EQ(text, "/hello");
 }
 
 } // namespace
