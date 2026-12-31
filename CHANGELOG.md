@@ -51,6 +51,7 @@
 - `text_diff.hpp`: the changes between two texts, patches in the unified format, and edit distance.
 - `range_query.hpp`: sums, the least and the like of any part of a sequence (Fenwick tree, segment tree, sparse table).
 - `graph.hpp`: `shortest_path_to` (A*), `spanning_forest` and `color_graph`; `max_flow.hpp` with the minimum cut, and `assignment.hpp` (Hungarian algorithm).
+- `sorting.hpp`: radix sort, a merger of sorted runs, and the best few of many.
 
 ### Changed
 

@@ -201,6 +201,7 @@ where, not a tutorial.
 | `compact_graph.hpp` | `compact_graph`, `post_order`, `reverse_post_order` | A graph in two arrays, the same the other way round, and the order of a search in depth |
 | `grouped_list.hpp` | `grouped_list<T>` | Many short lists by a number, in one array |
 | `sketch.hpp` | `hyperloglog`, `count_min_sketch` | About how many different values went by, and how often each, in little fixed memory |
+| `sorting.hpp` | `radix_sort`, `radix_sort_by_key`, `run_merger`, `top_n` | Sorting without comparisons, merging of sorted runs, and the best few of many |
 | `range_query.hpp` | `fenwick_tree`, `segment_tree`, `range_table`, `range_sum`, `range_min`, `range_max` | The sum, the least or anything else of a part of a sequence, in a few steps |
 | `text_search.hpp`, `suffix_array.hpp` | `substring_finder`, `pattern_set`, `pattern_scanner`, `suffix_array` | Search for one text, many texts at once, or often in one text |
 | `text_diff.hpp` | `diff`, `write_unified`, `apply_unified`, `edit_distance`, `closest` | What is different between two texts, as a list or a patch |
@@ -5624,6 +5625,29 @@ auto total = reloco::assign(now.size(), before.size(), cost, known_of.as_span(),
 ```
 
 Costs are `int32_t`, also negative. The time grows with rows * rows * columns.
+
+## `sorting.hpp`
+
+`include/reloco/sorting.hpp`
+
+Numbers sorted without comparing them, many sorted parts made into one, and only the best few of many. In memory of the
+caller.
+
+```cpp
+reloco::radix_sort(ids, scratch, counts);                      // scratch: as long as ids; counts: a radix_counts
+reloco::radix_sort_by_key(events, scratch, counts, [](const event &e) { return e.time; });    // stable
+
+reloco::run_merger<record, by_name> all(runs, memory);         // each of runs is a sorted span
+while (auto r = all.peek()) {
+  write(*r);
+  all.pop();
+  if (all.has_run_dry()) all.refill(read_more(all.last_run())); // an external sort
+}
+
+reloco::top_n<score> best(room);                               // as many as there is room for
+for (const score &s : scores) best.add(s);
+best.sorted();                                                 // the largest first
+```
 
 ## `snmp.hpp`
 
