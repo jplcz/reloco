@@ -184,9 +184,12 @@ protected:
   RELOCO_CONSTEXPR20 void destroy() noexcept {
     if (has_value_) {
       if constexpr (!std::is_trivially_destructible_v<T>) {
+        // Of an optional in a result in an optional, GCC loses sight of the flag that guards the innermost value.
+        RELOCO_BEGIN_SUPPRESS_GCC_UNINITIALIZED_FALSE_POSITIVE
         RELOCO_UNSAFE("has_value_ is checked above: value_ is live, destroyed once here before has_value_ is cleared") {
           value_.~T();
         }
+        RELOCO_END_SUPPRESS_GCC_UNINITIALIZED_FALSE_POSITIVE
       }
       has_value_ = false;
       RELOCO_UNSAFE("has_value_ is now false: the storage holds no live T; only its address is taken, to poison it") {
