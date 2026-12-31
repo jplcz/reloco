@@ -44,6 +44,7 @@ where, not a tutorial.
 | `string_interner.hpp` | `string_interner`, `string_interner::symbol` | Stores each distinct string once in an internal arena and hands out dense 32-bit symbols; views stay valid until `clear()` |
 | `interner.hpp` | `interner<T, Id>` | Stores each distinct value once and numbers them; equal values have the same number |
 | `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
+| `scoped_map.hpp` | `scoped_map<Key, T>` | A map whose newer entries hide older ones until their scope ends |
 | `typed_index.hpp` | `typed_index<Tag>`, `index_vector<Id, T>`, `index_map<Id, T>` | Numbers of things that cannot be mixed up, the vector they index, and further tables about the same things |
 | `list_pool.hpp` | `list_pool<T>`, `pooled_list<T>` | Very many short lists of numbers in one piece of memory; a list is 32 bits |
 | `flash_store.hpp` | `flash_store<Flash>`, `flash_geometry` | Named settings in flash memory that survive a loss of power at any moment, with wear levelling |
@@ -4470,6 +4471,25 @@ all[*sum].left;
 Numbers are given in order from 0 on. `find` looks without storing, `truncate` forgets the newest ones to go back to an
 earlier state. `std::hash` is the same in each run, so values that others choose need a hash with a key
 (`keyed_hash.hpp`), or they may all land in one place.
+
+## `scoped_map<Key, T>`
+
+`include/reloco/scoped_map.hpp`
+
+The names of a program: those of an inner block hide those outside until it ends.
+
+```cpp
+reloco::scoped_map<string_interner::symbol, variable> names(alloc);
+auto ok = names.try_insert(x, global);
+ok = names.push_scope();                                 // a block begins
+ok = names.try_insert(x, local);
+names.find(x);                                       // optional<variable &>: the local one
+names.pop_scope();
+names.find(x);                                       // the global one again
+```
+
+`try_insert` fails with `already_exists` only for a key of the same scope, and `find_here` looks only there. Leaving a
+scope takes time for what was added in it, not for all there is.
 
 ## `slot_map<T>` / `slot_key`
 

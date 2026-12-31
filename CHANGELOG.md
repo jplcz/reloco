@@ -27,6 +27,7 @@
 - `typed_index.hpp`: numbers of things that cannot be mixed up, and vectors and tables that they index.
 - `list_pool.hpp`: very many short lists in one piece of memory, each named by 32 bits.
 - `interner.hpp`: stores each distinct value once, so that comparing numbers compares structures.
+- `scoped_map.hpp`: a map with scopes, for the names of a program.
 
 ### Changed
 
