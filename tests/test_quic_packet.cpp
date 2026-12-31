@@ -73,7 +73,7 @@ TEST(QuicPacket, Numbers) { // RFC 9000, A.3
 
 /** @brief A template, so that nothing needs a cipher where there is none. */
 template <typename Block> void initial_of_the_server() { // RFC 9001, A.3
-  if constexpr (Block::supported) {
+  if constexpr (quic::has_ciphers<Block>) {
     const quic::connection_id id(hex_bytes<8>("8394c8f03e515708").view());
     const auto secrets = quic::initial_secrets(id);
     ASSERT_TRUE(secrets);
@@ -118,13 +118,13 @@ template <typename Block> void initial_of_the_server() { // RFC 9001, A.3
       EXPECT_FALSE(p) << i;
     }
   } else {
-    GTEST_SKIP() << "reloco has no AES of its own";
+    GTEST_SKIP() << "no AES-GCM here";
   }
 }
 TEST(QuicPacket, InitialOfTheServer) { initial_of_the_server<reloco::detail::block_engine>(); }
 
 template <typename Block> void retry_packet() { // RFC 9001, A.4
-  if constexpr (Block::supported) {
+  if constexpr (quic::has_ciphers<Block>) {
     const quic::connection_id id(hex_bytes<8>("8394c8f03e515708").view());
     const hex_bytes<40> retry("ff000000010008f067a5502a4262b5746f6b656e04a265ba2eff4d829058fb3f0f2496ba");
     const auto head = quic::packet_head::parse(retry.view(), 8);
@@ -135,7 +135,7 @@ template <typename Block> void retry_packet() { // RFC 9001, A.4
     ASSERT_TRUE(tag);
     EXPECT_TRUE(same(tag->as_span(), retry.view().last(16)));
   } else {
-    GTEST_SKIP() << "reloco has no AES of its own";
+    GTEST_SKIP() << "no AES-GCM here";
   }
 }
 TEST(QuicPacket, Retry) { retry_packet<reloco::detail::block_engine>(); }

@@ -23,11 +23,11 @@
   template <typename Block> struct suite##name {                                                                       \
     static void run();                                                                                                 \
   };                                                                                                                   \
-  template <typename Block, bool = Block::supported> struct Run##suite##name {                                         \
+  template <typename Block, bool = reloco::quic::has_ciphers<Block>> struct Run##suite##name {                         \
     static void run() { suite##name<Block>::run(); }                                                                   \
   };                                                                                                                   \
   template <typename Block> struct Run##suite##name<Block, false> {                                                    \
-    static void run() { GTEST_SKIP() << "reloco has no AES of its own"; }                                              \
+    static void run() { GTEST_SKIP() << "no AES-GCM here"; }                                                           \
   };                                                                                                                   \
   TEST(suite, name) { Run##suite##name<reloco::detail::block_engine>::run(); }                                         \
   template <typename Block> void suite##name<Block>::run()

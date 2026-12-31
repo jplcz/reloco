@@ -286,10 +286,15 @@ template <typename> struct packet_aead {
 };
 } // namespace detail
 
+/** @brief Whether the crypto library has what QUIC needs: AES-128 and AES-128-GCM. CommonCrypto has only the first. */
+template <typename Block>
+inline constexpr bool has_ciphers =
+    Block::supported && reloco::detail::aead_engine::supports(reloco::detail::aead_kind::aes_128_gcm);
+
 /** @brief Seals the packets of one side, or opens them; as `packet_keys`. */
 template <typename Block> class basic_packet_keys {
-  static_assert(Block::supported,
-                "QUIC needs AES-128 of a crypto library: define one of the RELOCO_CRYPTO_* macros (see digest.hpp)");
+  static_assert(has_ciphers<Block>, "QUIC needs AES-128 and AES-128-GCM of a crypto library: define one of the "
+                                    "RELOCO_CRYPTO_* macros (see digest.hpp), but not CommonCrypto, which has no GCM");
 
 public:
   static constexpr std::size_t tag_size = 16;
