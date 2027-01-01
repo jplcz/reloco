@@ -373,7 +373,7 @@ TEST_F(NetworkSimStream, BreaksWhereItShould) {
     at_b.start(b);
     of_a.start(a, there);
     ASSERT_TRUE(r.run());
-    EXPECT_EQ(at_b.got, there.substr(0, n));
+    EXPECT_EQ(at_b.got, there.substr(0, static_cast<std::size_t>(n)));
     EXPECT_EQ(at_b.end, n <= 300 ? error::connection_reset : error{});
     EXPECT_EQ(at_a.ended, n <= 300) << "the other side is told, too";
   }
