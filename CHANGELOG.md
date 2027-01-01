@@ -30,7 +30,8 @@
 - `ble_security.hpp`, `ble_crypto.hpp`: pairing (LE Secure Connections only), encrypted connections, remembered devices
   and values that need them, with a crypto library of your choice.
 - `wasm.hpp`: runs plugins in WebAssembly that nobody has to trust, with fixed memory and a limited number of steps.
-  Floats work without a processor that has them. `demos/wasm_doom` plays Doom with it.
+  Floats work without a processor that has them. A plugin can be saved at any pause, and go on later or elsewhere.
+  `demos/wasm_doom` plays Doom with it.
 - `regex_options::utf8` and `regex::assign`: patterns over whole characters of UTF-8 instead of bytes.
 
 ### Fixed

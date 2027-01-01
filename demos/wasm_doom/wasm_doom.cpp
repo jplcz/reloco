@@ -21,6 +21,7 @@
 #include <reloco/expected.hpp>
 #include <reloco/optional.hpp>
 #include <reloco/span.hpp>
+#include <reloco/string.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/vector.hpp>
 #include <reloco/wasm.hpp>
@@ -31,6 +32,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 
 namespace {
 namespace wasm = reloco::wasm;
@@ -129,11 +131,11 @@ enum sound_call : std::uint32_t {
 }
 
 /** @brief The whole file @p name. */
-[[nodiscard]] reloco::result<reloco::vector<std::byte>> file(const char *name) {
+[[nodiscard]] reloco::result<reloco::vector<std::byte>> file(const reloco::string &name) {
   reloco::vector<std::byte> out;
   RELOCO_UNSAFE("SDL gives `size` bytes, which are copied before they are freed") {
     std::size_t size = 0;
-    void *const all = SDL_LoadFile(name, &size);
+    void *const all = SDL_LoadFile(name.unsafe_c_str(), &size);
     if (all == nullptr) {
       return reloco::unexpected(reloco::error::not_found);
     }
@@ -144,6 +146,18 @@ enum sound_call : std::uint32_t {
     }
   }
   return out;
+}
+
+/** @brief Replaces a file by @p all: it is the old one or the new one, whatever happens. */
+[[nodiscard]] bool write_file(const reloco::string &name, span<const std::byte> all) {
+  reloco::string fresh;
+  if (!fresh.try_append(name.view()) || !fresh.try_append(".new")) {
+    return false;
+  }
+  RELOCO_UNSAFE("SDL writes `size` bytes, and the names end in NUL") {
+    return SDL_SaveFile(fresh.unsafe_c_str(), all.data(), all.size()) &&
+           SDL_RenamePath(fresh.unsafe_c_str(), name.unsafe_c_str());
+  }
 }
 
 /** @brief What running Doom costs, as an average of each half second. F12 hides it. */
@@ -334,15 +348,19 @@ public:
       }
       return 0;
     case play_song:
-      all_.music.start(demo::bytes(song_), b != 0);
+      plays_ = true;
+      repeats_ = b != 0;
+      all_.music.start(demo::bytes(song_), repeats_);
       return 0;
     case stop_song:
+      plays_ = false;
       all_.music.stop();
       return 0;
     case pause_song:
       all_.music.pause(a != 0);
       return 0;
     case set_music_volume:
+      volume_ = a;
       all_.music.set_volume(a);
       return 0;
     default:
@@ -351,6 +369,35 @@ public:
       }
       return static_cast<std::int32_t>(what & 255U);
     }
+  }
+  /** @brief Appends what plays to @p out, for a saved game: the song, whether it is repeated, and how loud it is. */
+  [[nodiscard]] bool save(reloco::vector<std::byte> &out) const {
+    return demo::put_u32(out, volume_) && demo::put_u32(out, plays_ ? repeats_ ? 2U : 1U : 0U) &&
+           demo::put_u32(out, static_cast<std::uint32_t>(song_.size())) &&
+           out.try_append(demo::bytes(song_)).has_value();
+  }
+  /** @brief Plays what `save` has written, the song from its beginning: gives what follows that in @p all. */
+  [[nodiscard]] reloco::optional<demo::bytes> restore(demo::bytes all RELOCO_LIFETIMEBOUND) {
+    const auto song = demo::part_of(all, 12, demo::u32_at(all, 8));
+    if (!song) {
+      return reloco::nullopt;
+    }
+    for (std::size_t k = 0; k < demo::effects::channels; ++k) {
+      all_.effects.stop(k);
+    }
+    all_.music.stop();
+    song_.clear();
+    if (!song_.try_append(*song)) {
+      return reloco::nullopt;
+    }
+    volume_ = demo::u32_at(all, 0);
+    all_.music.set_volume(volume_);
+    plays_ = demo::u32_at(all, 4) != 0;
+    repeats_ = demo::u32_at(all, 4) == 2;
+    if (plays_) {
+      all_.music.start(demo::bytes(song_), repeats_);
+    }
+    return all.subspan(12U + song->size());
   }
   /** @brief Finds the data of the game in the memory of @p i. */
   void look(wasm::instance &i) {
@@ -386,6 +433,9 @@ private:
   SDL_AudioStream *out_{nullptr};
   demo::sounds all_;
   reloco::vector<std::byte> song_;
+  std::uint32_t volume_{127};
+  bool plays_{false};
+  bool repeats_{false};
   reloco::optional<std::size_t> wad_{};
 };
 
@@ -416,6 +466,28 @@ public:
     return static_cast<std::int64_t>(t);
   }
 
+  /** @brief What the plugin thinks the time is. It must not go back, so it goes on from that of a saved game. */
+  [[nodiscard]] std::int64_t game_time() noexcept { return time() + ahead_; }
+
+  /** @brief Appends what this program knows, and the plugin does not, to @p out. */
+  [[nodiscard]] bool save(reloco::vector<std::byte> &out) {
+    const auto t = static_cast<std::uint64_t>(game_time());
+    return demo::put_u32(out, static_cast<std::uint32_t>(t & 0xFFFFFFFFU)) &&
+           demo::put_u32(out, static_cast<std::uint32_t>(t >> 32U)) && speaker_.save(out);
+  }
+  /** @brief Takes it back: gives what follows that in @p all. */
+  [[nodiscard]] reloco::optional<demo::bytes> restore(demo::bytes all RELOCO_LIFETIMEBOUND) {
+    if (all.size() < 20) {
+      return reloco::nullopt;
+    }
+    const std::uint64_t t = demo::u32_at(all, 0) | std::uint64_t{demo::u32_at(all, 4)} << 32U;
+    const auto rest = speaker_.restore(all.subspan(8));
+    if (rest) {
+      ahead_ = static_cast<std::int64_t>(t & 0xFFFFFFFFFFFFU) - time();
+    }
+    return rest;
+  }
+
   /** @brief Answers one call; false ends the plugin. */
   [[nodiscard]] bool answer(std::uint32_t id, wasm::instance &i) {
     switch (id) {
@@ -427,7 +499,7 @@ public:
       }
       return i.give().has_value();
     case now:
-      return i.give(time()).has_value();
+      return i.give(game_time()).has_value();
     case draw_frame:
       ++frames_;
       metrics_.frame(i.steps_taken(), i.memory().size());
@@ -441,7 +513,7 @@ public:
         return i.give(back).has_value();
       }
       [[fallthrough]];
-    case save_size: // there are no saved games, and none can be saved
+    case save_size: // Doom's own menu finds no saved games: see `game::save`
     case read_save:
       return i.give(std::int32_t{0}).has_value();
     default: // it has its own data: the shareware episode
@@ -504,14 +576,15 @@ private:
   std::uint32_t height_{0};
   std::uint64_t frames_{0};
   std::uint64_t last_{0};
+  std::int64_t ahead_{0};
 };
 
 /** @brief Doom, and what it needs to run. */
 class game {
 public:
-  game(const wasm::program &m RELOCO_LIFETIMEBOUND, wasm::instance i RELOCO_LIFETIMEBOUND,
-       host &h RELOCO_LIFETIMEBOUND) noexcept
-      : program_(m), instance_(i), host_(h) {}
+  game(const wasm::program &m RELOCO_LIFETIMEBOUND, wasm::instance i RELOCO_LIFETIMEBOUND, host &h RELOCO_LIFETIMEBOUND,
+       const reloco::string &saved RELOCO_LIFETIMEBOUND) noexcept
+      : program_(m), instance_(i), host_(h), saved_(saved) {}
   [[nodiscard]] std::uint64_t frames() const noexcept { return host_.frames(); }
   void wait_until(std::uint64_t t) noexcept {
     while (host_.time() < static_cast<std::int64_t>(t)) {
@@ -549,6 +622,36 @@ public:
     }
   }
 
+  /** @brief Saves the game: all that the plugin has, as it has no say in it, and what this program knows. */
+  void save() {
+    const auto all = state();
+    if (all && write_file(saved_, demo::bytes(*all))) {
+      say("saved in ", saved_.view());
+    } else {
+      complain("it could not be saved in ", saved_.view());
+    }
+  }
+  /** @brief Goes on with the saved game. If that is damaged, the one that is played goes on. */
+  [[nodiscard]] bool load() {
+    const auto saved = file(saved_);
+    if (!saved) {
+      complain("there is no saved game: ", saved_.view());
+      return true;
+    }
+    const auto before = state();
+    if (!before || !go_back(demo::bytes(*saved))) {
+      complain("no good: ", saved_.view());
+      return before && go_back(demo::bytes(*before));
+    }
+    for (const key_name &k : keys) { // those that were held when it was saved
+      const auto number = number_of(k.key);
+      if (number && !call("reportKeyUp", *number)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** @brief Tells Doom what the player did. */
   [[nodiscard]] bool play() {
     SDL_Event e{};
@@ -577,6 +680,17 @@ public:
         }
         continue;
       }
+      if (key == SDLK_PAGEDOWN || key == SDLK_PAGEUP) {
+        if (type != SDL_EVENT_KEY_DOWN || again) {
+          continue;
+        }
+        if (key == SDLK_PAGEDOWN) {
+          save();
+        } else if (!load()) {
+          return false;
+        }
+        continue;
+      }
       const auto number = key == 0 || again ? reloco::nullopt : number_of(key);
       if (number && !call(type == SDL_EVENT_KEY_DOWN ? "reportKeyDown" : "reportKeyUp", *number)) {
         return false;
@@ -585,6 +699,20 @@ public:
   }
 
 private:
+  [[nodiscard]] reloco::optional<reloco::vector<std::byte>> state() {
+    reloco::vector<std::byte> out;
+    const bool good = host_.save(out) && instance_
+                                             .save_with([&out](demo::bytes b) noexcept -> reloco::result<void> {
+                                               RELOCO_RETURN_IF_ERROR(out.try_append(b));
+                                               return {};
+                                             })
+                                             .has_value();
+    return good ? reloco::optional<reloco::vector<std::byte>>(std::move(out)) : reloco::nullopt;
+  }
+  [[nodiscard]] bool go_back(demo::bytes all) {
+    const auto rest = host_.restore(all);
+    return rest && instance_.restore(*rest, {}); // no function runs between two calls, so it needs no words
+  }
   /** @brief What Doom calls a key. */
   [[nodiscard]] reloco::optional<std::int32_t> number_of(SDL_Keycode key) const noexcept {
     for (const key_name &k : keys) {
@@ -603,10 +731,17 @@ private:
   const wasm::program &program_;
   wasm::instance instance_;
   host &host_;
+  const reloco::string &saved_;
 };
 
 /** @brief Loads the module, and plays until the window is closed, or for @p frames. */
-[[nodiscard]] bool run(const char *name, std::uint64_t frames) {
+[[nodiscard]] bool run(string_view path, std::uint64_t frames) {
+  reloco::string name;
+  reloco::string saved;
+  if (!name.try_append(path) || !saved.try_append(path) || !saved.try_append(".saved")) {
+    complain("there is not enough memory");
+    return false;
+  }
   const auto code = file(name);
   if (!code) {
     complain("there is no such file; play.py downloads it");
@@ -647,7 +782,7 @@ private:
       RELOCO_UNSAFE("SDL's text ends in NUL") { complain("no window: ", string_view(SDL_GetError())); }
       return false;
     }
-    game doom(*m, *i, h);
+    game doom(*m, *i, h, saved);
     bool good = doom.call("initGame");
     const std::uint64_t start = SDL_GetTicks();
     while (good && (frames == 0 || doom.frames() < frames)) {
@@ -678,7 +813,7 @@ int main(int count, char **arguments) {
   }
   bool good = false;
   RELOCO_UNSAFE("there are `count` arguments, which end in NUL") {
-    good = run(arguments[1], count > 2 ? std::strtoull(arguments[2], nullptr, 10) : 0);
+    good = run(string_view(arguments[1]), count > 2 ? std::strtoull(arguments[2], nullptr, 10) : 0);
   }
   SDL_Quit();
   return good ? 0 : 1;

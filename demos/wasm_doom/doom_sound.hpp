@@ -49,6 +49,14 @@ using mono_block = reloco::array<std::int16_t, block_frames>;
 [[nodiscard]] inline std::uint32_t u32_at(bytes b, std::size_t i) noexcept {
   return u16_at(b, i) | u16_at(b, i + 2U) << 16U;
 }
+/** @brief Appends @p v, the lowest byte first. */
+[[nodiscard]] inline bool put_u32(reloco::vector<std::byte> &out, std::uint32_t v) {
+  bool good = true;
+  for (unsigned shift = 0; good && shift < 32; shift += 8) {
+    good = out.try_push_back(static_cast<std::byte>(v >> shift & 255U)).has_value();
+  }
+  return good;
+}
 /** @brief @p size bytes from @p at on, if there are so many. */
 [[nodiscard]] inline reloco::optional<bytes> part_of(bytes b RELOCO_LIFETIMEBOUND, std::size_t at,
                                                      std::size_t size) noexcept {

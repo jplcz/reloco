@@ -16,7 +16,8 @@ downloaded from [its releases](https://github.com/libsdl-org/SDL) and built, too
 SHA-256, and stay in `demos/wasm_doom/build` (or `--build-dir`).
 
 Keys: arrows, Ctrl fires, Space opens doors, Shift runs, `,` and `.` step aside, `1` to `7` choose weapons, Tab is the
-map, Esc the menu. Games cannot be saved. F12 hides the numbers in the corner, and shows them again.
+map, Esc the menu. F12 hides the numbers in the corner, and shows them again. Page Down saves the game, and Page Up goes
+back to it, also after a restart. Doom's own menu for that has no function here.
 
 ## What it shows
 
@@ -24,6 +25,8 @@ map, Esc the menu. Games cannot be saved. F12 hides the numbers in the corner, a
   goes wrong in there ends Doom, and not the demo.
 - Each call runs in pieces (`wasm::instance::finish` with a number of steps), so that the window can be closed while
   Doom is busy.
+- **Saving needs no help from Doom.** `wasm::instance::save` writes all that the plugin has, in the middle of a fight if
+  need be, and `restore` takes it back. The demo adds what it knows itself: the time, and which song plays.
 - No float is used in the interpreter; it would play in a kernel.
 - A frame takes about 2.5 million steps, which is 4 to 8 ms on a PC. Doom wants 35 frames in a second. The numbers in the
   corner say what it takes now: they are averages of half a second, without the time that the demo itself needs. The

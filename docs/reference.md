@@ -6644,6 +6644,11 @@ if (how == wasm::stop::done) use(run->returned<std::int32_t>());
 - Floats work everywhere, and have the same bits everywhere. Without `RELOCO_ENABLE_FLOAT` they are calculated with
   integers, and no register for floats is touched; pass them as `fixed_point`: `wasm::value::f32(x)` and
   `returned<reloco::fixed_point<std::int32_t, 16>>()`.
+- **Saved and continued**: `run->save(out)` writes down an instance at any pause, even within a function or while it
+  waits for the host; `run->restore(in, work)` goes on from there in another instance of the same module, after a restart
+  or on another processor. Memory that is 0 takes no room. What is read may be forged: before it runs, each call on the
+  stack is checked against the module, which takes about as long as loading it. `save_with` and `restore_with` work
+  piece by piece with functions of yours.
 - [`demos/wasm_doom`](../demos/wasm_doom/README.md) plays Doom with it.
 - Not here: vectors (SIMD), threads, exceptions, garbage collection, 64-bit addresses, tail calls, WASI, and modules
   that use each other's things. Limits: functions of 1 MiB with 16383 locals, and 255 parameters or results.

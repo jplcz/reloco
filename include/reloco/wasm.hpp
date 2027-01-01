@@ -40,6 +40,8 @@
  *   word of 8 bytes for each jump, and two for each function.
  * - Arguments from a plugin are not to be trusted either. Its addresses are good only after `bytes` has found them so.
  * - A module can have several instances, each with its own memory.
+ * - **Saved and continued**: `save` writes down an instance at any pause, even within a function, and `restore` goes on
+ *   from there: after a restart, or on another computer with another processor.
  * - **Floats** work everywhere. Unless `RELOCO_ENABLE_FLOAT` is defined (the same in every translation unit) they are
  *   calculated with integers, and no register for floats is touched; each result has the same bits. This program passes
  *   them on as `fixed_point` then: `value::f32(x)`, and `as<fixed_point<...>>()`.
@@ -57,6 +59,7 @@
 #include "detail/wasm_float.hpp"
 #include "detail/wasm_run.hpp"
 #include "detail/wasm_soft_float.hpp"
+#include "detail/wasm_state.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "fixed_point.hpp"
@@ -64,6 +67,7 @@
 #include "optional.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
+#include "xxhash.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -491,6 +495,77 @@ public:
     return stop::trap;
   }
 
+  // ---- Saving it, and going on later or elsewhere
+  // --------------------------------------------------------------------
+
+  /**
+   * @brief Writes down all that it has and how far it is: its memory without what is 0, tables, values, and the calls
+   * that are running. Possible at any time between two `run`s, and while it waits for the host. Results of a function
+   * that is done are not kept, nor values that never change, which are those of the `host`.
+   *
+   * @p write gets a `span<const std::byte>` several times, and returns `result<void>`; the first error ends it. The
+   * bytes are the same on all processors.
+   */
+  template <typename F> [[nodiscard]] result<void> save_with(F &&write) const noexcept {
+    detail::state_writer<std::remove_reference_t<F>> w(write);
+    write_state(w);
+    return w.finish();
+  }
+  /** @brief The same into @p out: how many bytes it has used, or `no_space`. */
+  [[nodiscard]] result<std::size_t> save(span<std::byte> out) const noexcept {
+    std::size_t used = 0;
+    RELOCO_RETURN_IF_ERROR(save_with([out, &used](span<const std::byte> b) noexcept -> result<void> {
+      if (b.size() > out.size() - used) {
+        return reloco::unexpected(error::no_space);
+      }
+      out.subspan(used, b.size()).copy_from(b);
+      used += b.size();
+      return {};
+    }));
+    return used;
+  }
+  /**
+   * @brief Becomes what was saved, and can go on from there. It has to be an instance of the same module; its words
+   * and its memory may have other sizes, if there is enough room. Functions of the host keep no state here: what they
+   * know, such as open files, is for you to save.
+   *
+   * What is read may come from anybody: a state that the module could not be in is refused, so it is no more dangerous
+   * than the module itself. But it can have any values in it, as if the module had calculated them.
+   *
+   * @p read fills a `span<std::byte>`, and returns `result<void>`. @p work: as many words as `program::load` needed,
+   * and two for each call that is running; none if no function was. They are free again afterwards.
+   *
+   * `invalid_argument`: of another module. `bad_message`: damaged, or not possible. `no_space`: too few words or bytes
+   * of memory. After an error, nothing runs, and its memory and values are partly those that were read.
+   */
+  template <typename F> [[nodiscard]] result<void> restore_with(F &&read, span<std::uint64_t> work) noexcept {
+    detail::state_reader<std::remove_reference_t<F>> r(read);
+    abandon();
+    first_ = nullopt;
+    done_ = false;
+    refused_ = false;
+    return read_state(r, work);
+  }
+  /** @brief The same from @p in, all of which has to be the state. */
+  [[nodiscard]] result<void> restore(span<const std::byte> in, span<std::uint64_t> work) noexcept {
+    span<const std::byte> rest = in;
+    RELOCO_RETURN_IF_ERROR(restore_with(
+        [&rest](span<std::byte> out) noexcept -> result<void> {
+          if (out.size() > rest.size()) {
+            return reloco::unexpected(error::bad_message);
+          }
+          out.copy_from(rest.first(out.size()));
+          rest = rest.subspan(out.size());
+          return {};
+        },
+        work));
+    if (!rest.empty()) {
+      abandon();
+      return reloco::unexpected(error::bad_message);
+    }
+    return {};
+  }
+
   // ---- What the module has
   // -------------------------------------------------------------------------------------------
 
@@ -695,6 +770,270 @@ private:
       return problem{error::no_space, 0, "its first function needs more words for the stack"};
     }
     return nullopt;
+  }
+
+  // Saving and restoring.
+
+  [[nodiscard]] static std::uint64_t sum_of(span<const std::byte> code) noexcept {
+    xxh64_hasher h;
+    h.write(code);
+    return h.finish();
+  }
+  [[nodiscard]] detail::activity doing() const noexcept {
+    using detail::activity;
+    if (!runs_) {
+      return activity::nothing;
+    }
+    if (first_) {
+      return activity::first;
+    }
+    if (waits_) {
+      return activity::waiting;
+    }
+    return machine_.state().function == 0 ? activity::answered : activity::running;
+  }
+  template <typename W> void write_state(W &w) const noexcept {
+    const detail::layout &m = program_.where_;
+    w.number(detail::state_magic);
+    w.fixed(sum_of(program_.code_));
+    w.number(taken_);
+    for (std::uint32_t i = 0; i < m.globals.count; ++i) {
+      if (machine_.global(i).changes) {
+        w.number(machine_.value_of_global(i));
+      }
+    }
+    for (std::uint32_t i = 0; i < m.tables.count; ++i) {
+      const auto all = machine_.references(i);
+      w.number(all.size());
+      for (const std::uint64_t v : all) {
+        w.number(v);
+      }
+    }
+    for (const bool element : {true, false}) {
+      const std::uint32_t count = element ? m.elements.count : m.data.count;
+      for (std::uint32_t i = 0; i < count; ++i) {
+        w.number(machine_.is_gone(element, i) ? 1U : 0U);
+      }
+    }
+    w.number(machine_.pages());
+    write_memory(w);
+    const detail::activity now = doing();
+    w.number(static_cast<std::uint8_t>(now));
+    if (now == detail::activity::nothing) {
+      return;
+    }
+    if (now != detail::activity::running) {
+      w.number(first_.value_or(machine_.called()));
+    }
+    const detail::registers &r = machine_.state();
+    w.number(r.function);
+    w.number(r.pc);
+    w.number(r.locals);
+    w.number(r.top);
+    for (const std::uint64_t v : machine_.stack().first(r.top)) {
+      w.number(v);
+    }
+  }
+  /** @brief How many blocks of the memory from @p from on are all 0, or are not. */
+  [[nodiscard]] static std::size_t blocks_from(span<const std::byte> all, std::size_t from, bool empty) noexcept {
+    std::size_t n = 0;
+    for (auto rest = all.subspan(from); !rest.empty(); ++n) {
+      const auto block = rest.first(std::min(rest.size(), detail::state_block));
+      const bool zeros =
+          std::all_of(block.begin(), block.end(), [](std::byte b) noexcept { return b == std::byte{0}; });
+      if (zeros != empty) {
+        break;
+      }
+      rest = rest.subspan(block.size());
+    }
+    return n;
+  }
+  /** @brief In turns: how many blocks are 0, how many are not, and those. */
+  template <typename W> void write_memory(W &w) const noexcept {
+    const span<const std::byte> all = machine_.memory();
+    for (std::size_t at = 0; at < all.size() && w.is_good();) {
+      const std::size_t zeros = blocks_from(all, at, true);
+      w.number(zeros);
+      at += std::min(all.size() - at, zeros * detail::state_block);
+      const std::size_t others = blocks_from(all, at, false);
+      w.number(others);
+      const std::size_t size = std::min(all.size() - at, others * detail::state_block);
+      w.bytes(all.subspan(at, size));
+      at += size;
+    }
+  }
+  template <typename R> void read_memory(R &r) noexcept {
+    const auto all = machine_.memory();
+    for (std::size_t at = 0; at < all.size() && r.is_good();) {
+      for (const bool empty : {true, false}) {
+        const std::uint64_t left = all.size() - at;
+        const std::uint64_t most = left / detail::state_block + (left % detail::state_block != 0 ? 1U : 0U);
+        const std::uint64_t blocks = r.number(most);
+        const auto part = all.subspan(at, static_cast<std::size_t>(std::min(left, blocks * detail::state_block)));
+        if (empty) {
+          part.fill(std::byte{0});
+        } else {
+          r.bytes(part);
+          if (part.empty() && at != all.size()) {
+            r.refuse(); // it would never end
+          }
+        }
+        at += part.size();
+      }
+    }
+  }
+  template <typename R> [[nodiscard]] static std::uint64_t read_value(R &r, type t, std::uint32_t functions) noexcept {
+    const std::uint64_t v = r.number();
+    const bool right = detail::is_possible(t, v, functions);
+    if (!right) {
+      r.refuse();
+    }
+    return right ? v : 0;
+  }
+  template <typename R> [[nodiscard]] result<void> read_state(R &r, span<std::uint64_t> work) noexcept {
+    const detail::layout m = program_.where_;
+    const std::uint32_t functions = m.functions.count;
+    if (r.number() != detail::state_magic) {
+      r.refuse();
+    }
+    const std::uint64_t sum = r.fixed();
+    if (r.is_good() && sum != sum_of(program_.code_)) {
+      return reloco::unexpected(error::invalid_argument);
+    }
+    const std::uint64_t taken = r.number();
+    for (std::uint32_t i = 0; i < m.globals.count; ++i) {
+      if (const auto g = machine_.global(i); g.changes) {
+        machine_.value_of_global(i) = read_value(r, g.kind, functions);
+      }
+    }
+    for (std::uint32_t i = 0; i < m.tables.count; ++i) {
+      const auto t = machine_.table(i);
+      auto h = detail::table_head::from(machine_.table_word(i));
+      const auto size = static_cast<std::uint32_t>(r.number(t.most));
+      if (size < t.least) {
+        r.refuse();
+      }
+      if (!r.is_good()) {
+        return reloco::unexpected(r.why());
+      }
+      if (size > h.room) {
+        return reloco::unexpected(error::no_space);
+      }
+      h.size = size;
+      machine_.table_word(i) = h.packed();
+      for (std::uint64_t &v : machine_.references(i)) {
+        v = read_value(r, t.kind, functions);
+      }
+    }
+    for (const bool element : {true, false}) {
+      const std::uint32_t count = element ? m.elements.count : m.data.count;
+      for (std::uint32_t i = 0; i < count; ++i) {
+        machine_.set_gone(element, i, r.number(1) != 0);
+      }
+    }
+    const detail::memory_entry limits = m.memory.value_or(detail::memory_entry{});
+    const std::uint64_t pages = r.number(limits.most);
+    if (pages < limits.least) {
+      r.refuse();
+    }
+    if (!r.is_good()) {
+      return reloco::unexpected(r.why());
+    }
+    if (pages > std::uint64_t{room_} >> limits.shift) {
+      return reloco::unexpected(error::no_space);
+    }
+    machine_.set_pages(static_cast<std::uint32_t>(pages));
+    read_memory(r);
+    const auto was = static_cast<detail::activity>(r.number(static_cast<std::uint8_t>(detail::activity::answered)));
+    detail::registers now;
+    optional<std::uint32_t> host;
+    if (was != detail::activity::nothing) {
+      if (was != detail::activity::running) {
+        host = static_cast<std::uint32_t>(r.number(functions));
+      }
+      now.function = static_cast<std::uint32_t>(r.number(functions));
+      now.pc = static_cast<std::uint32_t>(r.number(0xFFFFFFFFU));
+      now.locals = static_cast<std::size_t>(r.number(0xFFFFFFFFU));
+      const std::uint64_t top = r.number(0xFFFFFFFFU);
+      const auto stack = machine_.stack();
+      if (r.is_good() && top > stack.size()) {
+        return reloco::unexpected(error::no_space);
+      }
+      now.top = static_cast<std::size_t>(top);
+      for (std::uint64_t &v : stack.first(now.top)) {
+        v = r.number();
+      }
+    }
+    r.finish();
+    if (!r.is_good()) {
+      return reloco::unexpected(r.why());
+    }
+    machine_.state() = now;
+    RELOCO_RETURN_IF_ERROR(go_back_to(was, host, work));
+    taken_ = taken;
+    return {};
+  }
+  /** @brief Shows that the state of the machine is possible, and then is in it. */
+  [[nodiscard]] result<void> go_back_to(detail::activity was, optional<std::uint32_t> host,
+                                        span<std::uint64_t> work) noexcept {
+    using detail::activity;
+    if (was == activity::nothing) {
+      return {};
+    }
+    if (host && *host >= program_.where_.imported_functions) {
+      return reloco::unexpected(error::bad_message);
+    }
+    std::uint32_t begun = host.value_or(0);
+    if (machine_.state().function != 0) {
+      if (was != activity::running && was != activity::waiting) {
+        return reloco::unexpected(error::bad_message);
+      }
+      RELOCO_ASSIGN_OR_RETURN(begun, prove(host, work));
+      machine_.be_back();
+    } else if (!host || !is_of_host(was, *host)) {
+      return reloco::unexpected(error::bad_message);
+    }
+    if (host) {
+      machine_.call_host(*host);
+    }
+    if (was == activity::first) {
+      first_ = host;
+    }
+    given_ = program_.signature_of(function_id{begun}).results();
+    waits_ = was == activity::waiting;
+    runs_ = true;
+    return {};
+  }
+  /** @brief Whether the stack has just what the function @p f of the host takes, or has given. */
+  [[nodiscard]] bool is_of_host(detail::activity was, std::uint32_t f) const noexcept {
+    const detail::signature s = program_.signature_of(function_id{f});
+    const detail::type_list all = was == detail::activity::answered ? s.results() : s.parameters();
+    const detail::registers &r = machine_.state();
+    bool right = r.top == all.count && r.pc == 0 && r.locals == 0 && machine_.stack().size() >= s.gives;
+    for (std::uint32_t i = 0; right && i < all.count; ++i) {
+      right = detail::is_possible(detail::type_at(program_.code_, all, i), machine_.stack()[i],
+                                  program_.where_.functions.count);
+    }
+    return right;
+  }
+  /** @brief Goes through the module once more, to see that its calls can be as they are: gives the first one. */
+  [[nodiscard]] result<std::uint32_t> prove(optional<std::uint32_t> host, span<std::uint64_t> work) noexcept {
+    detail::proof p(machine_, program_.where_.functions.count, program_.where_.imported_functions, host);
+    RELOCO_RETURN_IF_ERROR(p.find_calls());
+    const std::size_t calls = p.calls();
+    if (work.size() / 2U < calls) {
+      return reloco::unexpected(error::no_space);
+    }
+    const auto [for_checker, for_calls] = work.split_at(work.size() - 2U * calls);
+    p.sort_calls(for_calls);
+    detail::checker c(program_.code_, for_checker);
+    if (!c.run(p)) {
+      return reloco::unexpected(c.why().code);
+    }
+    if (!p.is_done()) {
+      return reloco::unexpected(error::bad_message);
+    }
+    return p.outermost();
   }
 
   program program_;

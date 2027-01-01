@@ -134,6 +134,11 @@ struct access_types {
   return all[op - 0x28U];
 }
 
+/** @brief Nobody looks at what the checker finds on its way. */
+struct no_look {
+  static constexpr bool looks = false;
+};
+
 /** @brief Looks at one module. All functions give false after they have noted what is wrong. */
 class RELOCO_POINTER checker {
 public:
@@ -142,8 +147,73 @@ public:
         low_(std::min<std::size_t>(words.size(), 0xFFFFFFFFU)) {}
 
   [[nodiscard]] bool run() noexcept {
+    no_look nobody;
+    return run(nobody);
+  }
+  /** @brief The same, and `look.look(*this)` is asked before each instruction if it goes on. */
+  template <typename Look> [[nodiscard]] bool run(Look &look) noexcept {
     return survey() && types() && imports() && functions() && tables() && memory() && globals() && exports() &&
-           start() && elements() && bodies() && data();
+           start() && elements() && bodies(look) && data();
+  }
+
+  // ---- For whoever looks
+  // ---------------------------------------------------------------------------------------------
+
+  /** @brief The place in the module of the next instruction, and its function. */
+  [[nodiscard]] std::uint32_t place() const noexcept { return r_.at(); }
+  [[nodiscard]] std::uint32_t function() const noexcept { return index_; }
+  /** @brief The next jump, as a word of the module. */
+  [[nodiscard]] std::size_t next_jump() const noexcept { return top_; }
+  /** @brief The type of the local @p i, which is there: that of the first group that ends after it. */
+  [[nodiscard]] type local_type(std::uint32_t i) const noexcept {
+    std::uint32_t from = 0;
+    std::uint32_t end = groups_;
+    while (end - from > 1U) {
+      const std::uint32_t middle = from + (end - from) / 2U;
+      if (field(words_[local_top_ - middle], 0, 32) > i) {
+        end = middle;
+      } else {
+        from = middle;
+      }
+    }
+    return static_cast<type>(field(words_[local_top_ - 1U - from], 32, 8));
+  }
+  [[nodiscard]] type type_of(const type_list &all, std::uint32_t i) const noexcept { return type_at(code_, all, i); }
+  /** @brief Whether the instruction before this place is ever run, and can have called the function @p i. */
+  [[nodiscard]] bool has_called(std::uint32_t i) const noexcept {
+    return is_run() && called_at_ == r_.at() && i < out_.functions.count &&
+           (called_by_type_ ? same_types(code_, called_type_, signature_of(i)) : called_ == i);
+  }
+  /** @brief Calls @p f(type) for the values that there are here, from the last one on, while it returns true; whether
+   * it always did. False, too, if nothing ever gets here. */
+  template <typename F> [[nodiscard]] bool each_value(F f) const noexcept {
+    if (!is_run()) {
+      // But a jump out of the function goes to its last instruction.
+      const type_list all = whole_.results();
+      bool goes_on = r_.left() == 1;
+      for (std::uint32_t i = all.count; goes_on && i != 0; --i) {
+        goes_on = f(type_at(code_, all, i - 1U));
+      }
+      return goes_on;
+    }
+    std::size_t at = low_;
+    std::uint32_t left = height_;
+    block_frame b = block_;
+    for (bool saved = false;; saved = true) {
+      for (; left != b.height; --left, ++at) {
+        if (!f(static_cast<type>(words_[at]))) {
+          return false;
+        }
+      }
+      if (b.depth == 0) {
+        return true;
+      }
+      // Blocks without values of their own begin at the same height, and are left out, many at once.
+      const bool skips = saved && frame_at(b.further).height == left;
+      const std::uint32_t to = skips ? b.further : b.outer;
+      b = frame_at(to);
+      at = std::size_t{to} + block_frame::words;
+    }
   }
   [[nodiscard]] const layout &found() const noexcept RELOCO_LIFETIMEBOUND { return out_; }
   [[nodiscard]] const problem &why() const noexcept RELOCO_LIFETIMEBOUND { return why_; }
@@ -767,7 +837,7 @@ private:
   // ---- The code
   // ------------------------------------------------------------------------------------------------------
 
-  bool bodies() noexcept {
+  template <typename Look> bool bodies(Look &look) noexcept {
     if (sections_[count_section].there) {
       counted_ = enter(count_section);
       if (!done(count_section)) {
@@ -789,7 +859,7 @@ private:
       }
       const std::uint32_t at = r_.at();
       r_.within(at, at + size);
-      if (!body(out_.imported_functions + i)) {
+      if (!body(out_.imported_functions + i, look)) {
         return false;
       }
       r_.within(at + size, sections_[code_section].end);
@@ -798,7 +868,9 @@ private:
     out_.used = narrow(top_);
     return done(code_section);
   }
-  bool body(std::uint32_t index) noexcept {
+  template <typename Look> bool body(std::uint32_t index, Look &look) noexcept {
+    index_ = index;
+    called_at_ = 0;
     const std::size_t floor = low_;
     const std::size_t words_at = out_.functions.first + function_entry::words * index;
     function_entry f = function_entry::from(words_[words_at], words_[words_at + 1U]);
@@ -838,6 +910,11 @@ private:
     inside_ = low_;
     open_ = true;
     while (open_) {
+      if constexpr (Look::looks) {
+        if (!look.look(*this)) {
+          return fail("the state is not one of this module");
+        }
+      }
       if (!instruction()) {
         return false;
       }
@@ -869,20 +946,6 @@ private:
     }
     words_[low_] = locals_ | std::uint64_t{static_cast<std::uint8_t>(t)} << 32U;
     return true;
-  }
-  /** @brief The type of the local @p i, which is there: that of the first group that ends after it. */
-  [[nodiscard]] type local_type(std::uint32_t i) const noexcept {
-    std::uint32_t from = 0;
-    std::uint32_t end = groups_;
-    while (end - from > 1U) {
-      const std::uint32_t middle = from + (end - from) / 2U;
-      if (field(words_[local_top_ - middle], 0, 32) > i) {
-        end = middle;
-      } else {
-        from = middle;
-      }
-    }
-    return static_cast<type>(field(words_[local_top_ - 1U - from], 32, 8));
   }
 
   // The types of values. 0 is one that is not known, as nothing gets there.
@@ -1299,6 +1362,9 @@ private:
       if (!good()) {
         return false;
       }
+      called_at_ = r_.at();
+      called_ = i;
+      called_by_type_ = false;
       return i < out_.functions.count ? call(signature_of(i)) : fail("no such function");
     }
     case 0x11: {
@@ -1310,7 +1376,11 @@ private:
       if (from.kind != type::function) {
         return fail("there are no functions in this table");
       }
-      return pop(type::i32) && call(type_number(t));
+      called_at_ = r_.at();
+      const signature s = type_number(t);
+      called_type_ = s;
+      called_by_type_ = true;
+      return pop(type::i32) && call(s);
     }
     case 0x1A: {
       type t{};
@@ -1485,6 +1555,11 @@ private:
   std::uint32_t height_{0};
   std::uint32_t highest_{0};
   bool open_{false};
+  std::uint32_t index_{0};     // its number
+  std::uint32_t called_at_{0}; // the place after the last call
+  std::uint32_t called_{0};    // what that calls
+  bool called_by_type_{false}; // or any function of this type
+  signature called_type_{};
 };
 
 } // namespace detail

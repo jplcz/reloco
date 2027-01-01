@@ -167,8 +167,10 @@ public:
   [[nodiscard]] bool is_gone(bool element, std::uint32_t i) const noexcept {
     return (words_[gone_word(element, i)] >> i % 64U & 1U) != 0;
   }
-  void set_gone(bool element, std::uint32_t i) noexcept {
-    words_[gone_word(element, i)] |= std::uint64_t{1} << i % 64U;
+  void set_gone(bool element, std::uint32_t i, bool gone = true) noexcept {
+    std::uint64_t &w = words_[gone_word(element, i)];
+    const std::uint64_t bit = std::uint64_t{1} << i % 64U;
+    w = gone ? w | bit : w & ~bit;
   }
 
   [[nodiscard]] span<std::byte> memory() const noexcept { return memory_.first(bytes_); }
@@ -249,6 +251,19 @@ public:
     r.values = record + frame_words;
     r.top = r.values;
     return true;
+  }
+  /** @brief Is in the function that `state` has the number of, whose locals, place and next jump are right. */
+  void be_back() noexcept {
+    registers r = now_;
+    const std::uint32_t i = r.function - 1U;
+    const function_entry f = function(i);
+    be_in(r, i, f);
+    r.values = r.locals + f.locals + frame_words;
+    now_ = r;
+  }
+  /** @brief How many pages the memory has. */
+  [[nodiscard]] std::uint32_t pages() const noexcept {
+    return static_cast<std::uint32_t>(std::uint64_t{bytes_} >> where_.memory.value_or(memory_entry{}).shift);
   }
   /** @brief A function of the host is called that no function of the module has asked for. */
   void call_host(std::uint32_t i) noexcept { called_ = i; }

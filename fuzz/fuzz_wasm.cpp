@@ -7,11 +7,14 @@
 // Input: [flags] [steps in each piece] [arguments: 8 bytes] then a module, or with flags % 2 the bodies of three
 // functions, each after its size, which get a module around them that has some of everything.
 // Checked: whatever a module is, it is refused or runs within its memory, its words and its steps; results are there
-// only at the end, and have their types; and in pieces it does the same as at once.
+// only at the end, and have their types; and in pieces it does the same as at once. With flags & 2 each piece is done
+// by another instance, which gets the saved state of the one before. With flags & 4 the last state is changed, with a
+// sum that is right again: it is refused, or runs, and all states that follow from it are good.
 
 #include "fuzz_common.hpp"
 
 #include <reloco/wasm.hpp>
+#include <reloco/xxhash.hpp>
 
 #include <string_view>
 #include <vector>
@@ -112,6 +115,48 @@ bool answer(wasm::instance &i) {
   return i.host_id() == 2 ? i.give().has_value() : i.give(static_cast<std::uint32_t>(x * 3U)).has_value();
 }
 
+/** @brief What @p i has and does, in as many bytes as that needs. */
+bytes state_of(const wasm::instance &i) {
+  bytes out;
+  RELOCO_FUZZ_CHECK(i.save_with([&out](span<const std::byte> b) {
+    out.insert(out.end(), b.begin(), b.end());
+    return reloco::result<void>();
+  }));
+  return out;
+}
+
+bool is_restored(wasm::instance &i, const bytes &state, words &work) {
+  return i.restore(span<const std::byte>(state), span<std::uint64_t>(work)).has_value();
+}
+
+/** @brief Changes some bytes of a state, and goes on from it if that is possible. */
+void forge(wasm::instance &i, bytes state, std::uint64_t numbers, std::size_t work_size) {
+  const std::size_t n = state.size() - 8U;
+  for (unsigned k = 0; k <= numbers % 3U; ++k) {
+    const std::uint64_t x = numbers >> (k * 20U + 2U);
+    // Most of them near the end: where it is, and the stack.
+    const std::size_t back =
+        x % 4U == 0 ? static_cast<std::size_t>(x >> 2U) % n : (x >> 2U) % std::min<std::size_t>(n, 64);
+    state[n - 1U - back] = static_cast<std::byte>(x >> 12U & 0xFFU);
+  }
+  const std::uint64_t sum = reloco::xxh64(span<const std::byte>(state).first(n));
+  for (unsigned k = 0; k < 8; ++k) {
+    state[n + k] = static_cast<std::byte>(sum >> (8U * k) & 0xFFU);
+  }
+  words work(work_size);
+  if (!is_restored(i, state, work)) {
+    RELOCO_FUZZ_CHECK(!i.is_running());
+    return;
+  }
+  for (int k = 0; k < 40 && i.is_running(); ++k) {
+    const wasm::stop s = i.run(numbers % 7U + 1U);
+    RELOCO_FUZZ_CHECK(is_restored(i, state_of(i), work));
+    if (s == wasm::stop::host_call) {
+      RELOCO_FUZZ_CHECK(i.run(1) == s && answer(i));
+    }
+  }
+}
+
 /** @brief Runs what was begun, in pieces of @p piece steps, and at most @p most of them. */
 wasm::stop go(wasm::instance &i, std::uint64_t piece, std::uint64_t most) {
   for (std::uint64_t n = 0; n < most; ++n) {
@@ -124,6 +169,40 @@ wasm::stop go(wasm::instance &i, std::uint64_t piece, std::uint64_t most) {
   }
   return wasm::stop::out_of_steps;
 }
+} // namespace
+
+namespace {
+/** @brief Two instances of one module, which take turns. */
+struct pair {
+  wasm::instance &b;
+  wasm::instance &c;
+  std::size_t work_size; // to look at the module again
+  bool in_b{true};
+
+  [[nodiscard]] wasm::instance &now() const { return in_b ? b : c; }
+  /** @brief Goes on in the other one. */
+  void move() {
+    words work(work_size);
+    const bytes state = state_of(now());
+    in_b = !in_b;
+    RELOCO_FUZZ_CHECK(is_restored(now(), state, work) && state_of(now()) == state);
+  }
+  /** @brief Runs what was begun, in pieces, and moves before each of the first ones if @p moves. */
+  wasm::stop go(std::uint64_t piece, std::uint64_t most, bool moves) {
+    for (std::uint64_t n = 0; n < most; ++n) {
+      if (moves && n < 100) { // to look at the module each time takes long
+        move();
+      }
+      const wasm::stop s = now().run(piece);
+      if (s == wasm::stop::host_call) {
+        RELOCO_FUZZ_CHECK(answer(now()));
+      } else if (s != wasm::stop::out_of_steps) {
+        return s;
+      }
+    }
+    return wasm::stop::out_of_steps;
+  }
+};
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
@@ -154,17 +233,20 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   const wasm::host host{functions, {}};
   running a(*m, host, room);
   running b(*m, host, room);
+  running c(*m, host, room);
   RELOCO_FUZZ_CHECK(a.i.has_value() == b.i.has_value());
   if (!a.i) {
     return 0;
   }
   constexpr std::uint64_t most = 20000;
+  const bool moves = flags & 2U;
+  pair both{*b.i, *c.i, notes.size() + 700};
   if (a.i->is_running()) { // what it begins with
     const wasm::stop x = go(*a.i, most, 50);
     if (x == wasm::stop::out_of_steps) {
       return 0;
     }
-    RELOCO_FUZZ_CHECK(x == go(*b.i, piece, most * 60) && a.memory == b.memory);
+    RELOCO_FUZZ_CHECK(x == both.go(piece, most * 60, moves) && a.memory == (both.in_b ? b.memory : c.memory));
   }
   for (std::uint32_t k = 0; k < std::min(m->functions(), 8U); ++k) {
     const wasm::function_id f{k};
@@ -178,13 +260,18 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
       arguments.emplace_back(takes[n], !number ? 0U : small ? x & 0xFFFFFFFFU : x);
     }
     const bool begun = a.i->begin(f, span<const wasm::value>(arguments)).has_value();
-    RELOCO_FUZZ_CHECK(begun == b.i->begin(f, span<const wasm::value>(arguments)).has_value());
+    RELOCO_FUZZ_CHECK(begun == both.now().begin(f, span<const wasm::value>(arguments)).has_value());
     if (!begun) {
       continue;
     }
+    if ((flags & 4U) != 0) {
+      (void)both.now().run(numbers % 97U + 1U);
+      forge(both.now(), state_of(both.now()), numbers, both.work_size);
+      return 0;
+    }
     const wasm::stop x = go(*a.i, most, 50);
-    const wasm::stop y = x == wasm::stop::out_of_steps ? x : go(*b.i, piece, most * 60);
-    RELOCO_FUZZ_CHECK(x == y && a.i->results() == b.i->results());
+    const wasm::stop y = x == wasm::stop::out_of_steps ? x : both.go(piece, most * 60, moves);
+    RELOCO_FUZZ_CHECK(x == y && a.i->results() == both.now().results());
     RELOCO_FUZZ_CHECK(a.i->results() == (x == wasm::stop::done ? gives.size() : 0U));
     if (x == wasm::stop::out_of_steps) {
       return 0;
@@ -192,10 +279,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     RELOCO_FUZZ_CHECK(!a.i->is_running() && a.i->where() <= code.size());
     for (std::size_t n = 0; n < a.i->results(); ++n) {
       const wasm::value v = a.i->returned_value(n);
-      RELOCO_FUZZ_CHECK(v.kind() == gives[n] && v.bits() == b.i->returned_value(n).bits());
+      RELOCO_FUZZ_CHECK(v.kind() == gives[n] && v.bits() == both.now().returned_value(n).bits());
     }
-    RELOCO_FUZZ_CHECK(x != wasm::stop::trap || a.i->why() == b.i->why());
-    RELOCO_FUZZ_CHECK(a.memory == b.memory && a.i->memory().size() <= room);
+    RELOCO_FUZZ_CHECK(x != wasm::stop::trap || a.i->why() == both.now().why());
+    RELOCO_FUZZ_CHECK(a.memory == (both.in_b ? b.memory : c.memory) && a.i->memory().size() <= room);
   }
   return 0;
 }
