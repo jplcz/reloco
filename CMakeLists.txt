@@ -800,6 +800,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_http_parts.cpp
         tests/test_jwt.cpp
         tests/test_one_time_password.cpp
+        tests/test_spake2plus.cpp
         tests/test_lin_doip.cpp
         tests/test_linearizable.cpp
         tests/test_quaternion.cpp
@@ -886,7 +887,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
             tests/test_noise.cpp tests/test_ssh.cpp tests/test_ssh_client.cpp tests/test_io_ssh.cpp
             tests/test_http_parts.cpp
             tests/test_jwt.cpp tests/test_cmac.cpp tests/test_ble_security.cpp
-            tests/test_one_time_password.cpp)
+            tests/test_one_time_password.cpp tests/test_spake2plus.cpp)
         target_link_libraries(${target} PRIVATE jplcz_reloco GTest::gtest_main ${libraries})
         target_include_directories(${target} SYSTEM PRIVATE ${includes})
         target_compile_definitions(${target} PRIVATE RELOCO_CRYPTO_${macro}=1 "RELOCO_TEST_CRYPTO_LIBRARY=\"${name}\"")

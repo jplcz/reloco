@@ -10,6 +10,8 @@
 - `network_sim.hpp`, `io/network_sim.hpp`: a network for tests that delays, loses, doubles, damages and cuts, the same
   for the same seed, with sockets and streams for code on a reactor.
 - `decimal.hpp`: numbers of up to 38 digits for money and measurements, exact or rounded in the way that you say.
+- `spake2plus.hpp`: pairs two devices by a short code (SPAKE2+, RFC 9383, and as Matter has it), by a crypto library of
+  your choice.
 
 ### Fixed
 

@@ -309,6 +309,7 @@
 #include <reloco/slot_map.hpp>
 #include <reloco/smtp.hpp>
 #include <reloco/sntp.hpp>
+#include <reloco/spake2plus.hpp>
 #include <reloco/span.hpp>
 #include <reloco/sparse_set.hpp>
 #include <reloco/spin_lock.hpp>

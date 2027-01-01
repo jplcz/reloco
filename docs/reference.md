@@ -185,6 +185,7 @@ where, not a tutorial.
 | `x509_request.hpp` | `x509_make_request`, `x509_request`, `x509_check_request` | Requests for certificates (PKCS #10): makes, reads and checks them |
 | `x509_revocation.hpp`, `ocsp.hpp` | `x509_revocation_list`, `x509_check_revoked`, `ocsp_make_request`, `ocsp_response`, `ocsp_check` | Whether a certificate was revoked, by a list (CRL) or by asking (OCSP) |
 | `key_exchange.hpp` | `x25519`, `ecdh_p256`, `ecdh_p384` | Two sides get the same secret from each other's public keys, by your crypto library (reloco's own code has X25519 only, and is not for security) |
+| `spake2plus.hpp` | `spake2plus_key`, `spake2plus_prover`, `spake2plus_verifier` | Two devices that know the same short code get a strong common key (SPAKE2+, also as Matter has it); by your crypto library only |
 | `cmac.hpp` | `aes_128_cmac`, `aes_128_cmac_hasher` | AES-CMAC (RFC 4493), for protocols made of AES alone; by your crypto library only |
 | `lms.hpp` | `lms_verifier`, `lms_verify` | Checks LMS and HSS signatures, by hashes only: for secure boot |
 | `ml_dsa.hpp` | `ml_dsa_65_signer`, `ml_dsa_65_verifier` | Signatures that quantum computers do not forge, by a crypto library |
@@ -6581,6 +6582,32 @@ ECDSA.
 
 **The built-in Ed25519 and X25519, used when no library is chosen, are not meant for security.** Choose a library, or a
 device's own engine. There is no built-in code for P-256 and P-384.
+
+## `spake2plus.hpp`
+
+`include/reloco/spake2plus.hpp`
+
+Pairs two devices by a short code, such as the one on a label (SPAKE2+, RFC 9383):
+
+```cpp
+auto key = reloco::spake2plus_key::from_password(code, salt, 10000);  // PBKDF2
+auto record = key->record();                                          // what the device keeps: not the code
+
+reloco::spake2plus_prover p(*key, names, random);                     // who knows the code; 40 random bytes
+reloco::spake2plus_verifier v(*record, names, other_random);          // the device
+auto x = p.begin();                                                   // three messages
+auto r = v.answer(*x);
+auto proof = p.finish(r->share, r->proof);                            // security_violation: another code
+auto ok = v.finish(*proof);
+// p.shared_key() and v.shared_key() are the same 32 bytes
+```
+
+- Whoever listens learns nothing about the code. Whoever plays a side can try one code per connection: count the
+  failures, and stop after a few.
+- `names` holds what both sides must agree on: the context, who they are, and the schedule. `spake2plus_schedule::matter`
+  is the draft that Matter uses, with a key of 16 bytes.
+- It needs OpenSSL, Mbed TLS 2 or 3, Botan 3.12, wolfSSL with `WOLFSSL_PUBLIC_MP`, or libgcrypt
+  (`spake2plus_is_available`). With another library, or with none, it does not compile if it is used.
 
 ## `ml_kem.hpp` / `ml_dsa.hpp` / `lms.hpp`
 
