@@ -136,10 +136,15 @@ TEST(Linearizable, SaysHowFarItCameAndWhenItGaveUp) {
   EXPECT_EQ(soon->what, lin::outcome::unknown);
 }
 
-/** A queue with room for two: 0 is a pop, any other number is pushed. */
+/** A queue with room for two: 0 is a pop, any other number is pushed. A push may say that it is full, and a pop that it
+ * is empty, at any time: `mpmc_queue` does so while another thread is midway in the cell that is next, even if a later
+ * cell was filled already. What goes through has to keep its order, and nothing may be lost or come twice. */
 struct queue_model {
   reloco::inline_vec_deque<int, 2> items;
   bool step(int op, const optional<int> &got) noexcept {
+    if (got.has_value() && *got == (op != 0 ? 0 : -1)) {
+      return true; // refused, and nothing has changed
+    }
     if (op != 0) {
       const bool fits = items.size() < 2;
       if (fits) {
@@ -172,14 +177,18 @@ TEST(Linearizable, MpmcQueue) {
     reloco::inline_mpmc_queue<int, 2> q;
     lin::history<int, int, 3, 6> h;
     auto threads = h.threads();
-    const auto work = [&q](lin::recorder<int, int> &mine, int first) noexcept {
+    reloco::sync_atomic<int> inside{0};
+    const auto work = [&q, &inside](lin::recorder<int, int> &mine, int first) noexcept {
       for (int i = 0; i < 6; ++i) {
         const int op = i % 2 == 0 ? first + i : 0;
         (void)mine.run(op, [&]() noexcept {
           if (op != 0) {
-            return q.try_push(op) ? 1 : 0;
+            const bool in = q.try_push(op).has_value();
+            inside.fetch_add(in ? 1 : 0);
+            return in ? 1 : 0;
           }
           const auto v = q.try_pop();
+          inside.fetch_sub(v ? 1 : 0);
           return v ? *v : -1;
         });
       }
@@ -199,6 +208,10 @@ TEST(Linearizable, MpmcQueue) {
     const auto r = h.check(queue_model{}, default_allocator());
     ASSERT_TRUE(r);
     ASSERT_NE(r->what, lin::outcome::bad) << "round " << round << ", explains " << r->ordered;
+    while (q.try_pop()) { // nobody is midway any more: all that is left comes
+      inside.fetch_sub(1);
+    }
+    ASSERT_EQ(inside.load(), 0) << "round " << round;
   }
 }
 

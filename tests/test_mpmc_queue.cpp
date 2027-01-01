@@ -42,6 +42,13 @@ struct tracked {
 // Constant-initialized: zeroed cells are an empty queue.
 const test_global<reloco::inline_mpmc_queue<int, 4>> static_queue{};
 
+/** @brief Runs something while it is constructed: then its cell is claimed, and not yet filled. */
+struct slow_element {
+  int value;
+  explicit slow_element(int v) noexcept : value(v) {}
+  template <typename F> slow_element(int v, F &&meanwhile) noexcept : value(v) { meanwhile(); }
+};
+
 } // namespace
 
 template <> struct reloco::allocator_traits<exhausted_allocator_tag> {
@@ -249,4 +256,17 @@ TEST_F(MpmcQueueTest, ManyProducersManyConsumers) {
     }
     EXPECT_TRUE(q.empty_approx());
   }
+}
+
+TEST_F(MpmcQueueTest, APopSaysEmptyWhileTheCellThatIsNextIsBeingFilled) {
+  const reloco::inline_mpmc_queue<slow_element, 4> q;
+  ASSERT_TRUE(q.try_emplace(1, [&q]() noexcept {
+    EXPECT_TRUE(q.try_push(slow_element(2)).has_value()); // another thread, which is faster
+    EXPECT_EQ(q.try_pop().error(), reloco::error::container_empty);
+  }));
+  const auto first = q.try_pop();
+  const auto second = q.try_pop();
+  ASSERT_TRUE(first && second);
+  EXPECT_EQ(first->value, 1);
+  EXPECT_EQ(second->value, 2);
 }

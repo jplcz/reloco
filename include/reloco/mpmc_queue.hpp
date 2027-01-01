@@ -15,10 +15,11 @@
  *
  * Neither side ever waits for another thread. If the cell a producer needs still holds an element that a consumer
  * has claimed but not finished taking, `try_push` reports the queue full; if the cell a consumer needs has been
- * claimed but not yet published by a producer, `try_pop` reports it empty. So an interrupt handler that pushes or
- * pops on a CPU whose interrupted thread was midway through an operation on this queue gets an error instead of
- * spinning forever, and a thread preempted mid-operation only delays the elements behind its cell. Retry later, or
- * treat the error as backpressure.
+ * claimed but not yet published by a producer, `try_pop` reports it empty, even if another producer has finished a
+ * later push since. So the queue is linearizable but for these two errors. An interrupt handler that pushes or pops on
+ * a CPU whose interrupted thread was midway through an operation on this queue gets an error instead of spinning
+ * forever, and a thread preempted mid-operation only delays the elements behind its cell. Retry later, or treat the
+ * error as backpressure.
  *
  * Elements may be any type with a non-throwing move constructor and destructor (not only trivially copyable ones,
  * unlike `spsc_ring_buffer`). Capacity is a power of two, at least 2.
