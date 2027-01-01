@@ -265,4 +265,37 @@ TEST(Regex, ComparedWithStd) {
   EXPECT_GT(found, 1000);
 }
 
+TEST(Regex, CharactersOfUtf8) {
+  // What repeats is all of a character, not its last byte.
+  constexpr auto letters = reloco::regex_of<16>("\u00E9{2}\u4F60?");
+  static_assert(letters.matches("\u00E9\u00E9"));
+  EXPECT_TRUE(letters.matches("\u00E9\u00E9\u4F60"));
+  EXPECT_FALSE(letters.matches("\u00E9"));
+  EXPECT_FALSE(letters.matches("\u00E9\u00E9\xE4\xBD"));
+
+  reloco::regex_options utf8;
+  utf8.utf8 = true;
+  const auto three = reloco::regex_of<16>(".{3}", utf8);
+  EXPECT_TRUE(three.matches("a\u00E9\U0001F432"));
+  EXPECT_FALSE(three.matches("\U0001F432"));
+  EXPECT_FALSE(three.matches("a\nb"));
+  const auto others = reloco::regex_of<16>("[^a]\\D\\W\\S", utf8);
+  EXPECT_TRUE(others.matches("\u4F60\u4F60\u4F60\u4F60"));
+  EXPECT_FALSE(others.matches("a\u4F60\u4F60\u4F60"));
+  EXPECT_FALSE(others.matches("\u4F60\u4F60\u4F60"));
+  EXPECT_FALSE(reloco::regex<16>::compile("[\u00E9]", utf8));
+  reloco::regex<16>::memory memory;
+  const auto found = three.find("\n\u4F60\u4F60\u4F60\u4F60", memory);
+  ASSERT_TRUE(found);
+  EXPECT_EQ(found->begin, 1U);
+  EXPECT_EQ(found->size(), 9U);
+
+  auto changed = reloco::regex_of<16>("a");
+  EXPECT_TRUE(changed.assign("b+"));
+  EXPECT_TRUE(changed.matches("bb"));
+  EXPECT_FALSE(changed.assign("("));
+  EXPECT_TRUE(changed.matches(""));
+  EXPECT_FALSE(changed.matches("bb"));
+}
+
 } // namespace

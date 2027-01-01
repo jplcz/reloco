@@ -30,7 +30,8 @@
  *
  * - `find` gives the first match and the longest one there, as POSIX has it: so there are no lazy ones such as `*?`.
  * - There are no references to groups and no looking ahead: these are what makes other engines take forever.
- * - It works with bytes. Letters beyond ASCII are fine in the text and the expression, but not in brackets.
+ * - It works with bytes. Letters beyond ASCII are fine in the text and the expression, but not in brackets. With
+ *   `utf8` in the options `.` and `[^a]` take a whole one, and such a letter in brackets is an error.
  * - `States` is about the length of the expression. What is repeated a number of times counts as often.
  */
 
@@ -57,11 +58,15 @@ struct regex_match {
 };
 struct regex_options {
   bool ignore_case{false}; ///< Of the letters A to Z.
+  bool utf8{false};        ///< `.`, `[^a]`, `\D`, `\W` and `\S` take a whole character of UTF-8.
 };
 
 namespace detail::rx {
 
-enum class op : std::uint8_t { match, byte, any, set, jump, split, begin, end, edge, no_edge };
+enum class op : std::uint8_t { match, byte, any, set, rest, jump, split, begin, end, edge, no_edge };
+// `rest` takes the bytes of a character behind its first one: it stays, and lets through as well.
+
+[[nodiscard]] constexpr bool is_rest(unsigned c) noexcept { return c >= 0x80U && c <= 0xBFU; }
 
 /** @brief A state. Places are given as distances, so that a part can be copied and moved. */
 struct state {
@@ -74,6 +79,7 @@ struct state {
 struct byte_set {
   array<std::uint32_t, 8> bits{};
   constexpr void add(unsigned b) noexcept { bits[b / 32U] |= std::uint32_t{1} << (b % 32U); }
+  constexpr void remove(unsigned b) noexcept { bits[b / 32U] &= ~(std::uint32_t{1} << (b % 32U)); }
   [[nodiscard]] constexpr bool has(unsigned b) const noexcept { return (bits[b / 32U] >> (b % 32U) & 1U) != 0; }
   constexpr void add_range(unsigned low, unsigned high) noexcept {
     for (unsigned b = low; b <= high; ++b) {
@@ -132,8 +138,8 @@ public:
   static constexpr unsigned max_count = 255;
 
   constexpr compiler(string_view text RELOCO_LIFETIMEBOUND, span<state> states RELOCO_LIFETIMEBOUND,
-                     span<byte_set> sets RELOCO_LIFETIMEBOUND, bool ignore_case) noexcept
-      : text_(text), states_(states), sets_(sets), ignore_case_(ignore_case) {}
+                     span<byte_set> sets RELOCO_LIFETIMEBOUND, regex_options options) noexcept
+      : text_(text), states_(states), sets_(sets), options_(options) {}
 
   constexpr void run() noexcept {
     while (at_ < text_.size() && good()) {
@@ -220,7 +226,7 @@ private:
       place(op::end);
       break;
     case '.':
-      atom({op::any, 0, 0});
+      any();
       break;
     case '[':
       brackets();
@@ -230,7 +236,22 @@ private:
       break;
     default:
       literal(static_cast<unsigned char>(c));
+      if (static_cast<unsigned char>(c) >= 0xC0U) { // what comes behind it repeats the whole character
+        for (; at_ < text_.size() && is_rest(static_cast<unsigned char>(text_[at_])); ++at_) {
+          emit({op::byte, static_cast<std::uint8_t>(static_cast<unsigned char>(text_[at_])), 0});
+        }
+      }
     }
+  }
+  constexpr void any() noexcept {
+    if (!options_.utf8) {
+      atom({op::any, 0, 0});
+      return;
+    }
+    byte_set s;
+    s.add('\n');
+    s.invert();
+    set(s);
   }
 
   constexpr void atom(state s) noexcept {
@@ -244,7 +265,7 @@ private:
   }
   constexpr void literal(unsigned c) noexcept {
     const bool is_letter = (c | 0x20U) >= 'a' && (c | 0x20U) <= 'z';
-    if (!ignore_case_ || !is_letter) {
+    if (!options_.ignore_case || !is_letter) {
       atom({op::byte, static_cast<std::uint8_t>(c), 0});
       return;
     }
@@ -253,7 +274,13 @@ private:
     s.add(c & ~0x20U);
     set(s);
   }
-  constexpr void set(const byte_set &s) noexcept {
+  constexpr void set(byte_set s) noexcept {
+    const bool wide = options_.utf8 && s.has(0xFFU); // all but some: then also what is beyond ASCII
+    if (wide) {
+      for (unsigned b = 0x80U; is_rest(b); ++b) {
+        s.remove(b);
+      }
+    }
     std::size_t i = 0;
     for (; i < sets_used_; ++i) {
       bool same = true;
@@ -273,6 +300,9 @@ private:
       ++sets_used_;
     }
     atom({op::set, static_cast<std::uint8_t>(i), 0});
+    if (wide) {
+      emit({op::rest, 0, 0});
+    }
   }
 
   constexpr void next_alternative() noexcept {
@@ -459,7 +489,7 @@ private:
       }
       one_of(s);
     }
-    if (ignore_case_) {
+    if (options_.ignore_case) {
       for (unsigned c = 'a'; c <= 'z'; ++c) {
         if (s.has(c) || s.has(c - 0x20U)) {
           s.add(c);
@@ -495,6 +525,9 @@ private:
   [[nodiscard]] constexpr optional<unsigned> in_brackets() noexcept {
     const char c = text_[at_];
     ++at_;
+    if (options_.utf8 && static_cast<unsigned char>(c) >= 0x80U) {
+      return nullopt; // half a character
+    }
     if (c != '\\') {
       return unsigned{static_cast<unsigned char>(c)};
     }
@@ -517,7 +550,7 @@ private:
   error why_{error::bad_message};
   bool can_repeat_{false};
   bool failed_{false};
-  bool ignore_case_;
+  regex_options options_;
 };
 
 /** @brief Some of the states. */
@@ -586,6 +619,17 @@ public:
     RELOCO_ASSERT(good, "regex: wrong expression, or too long");
   }
 
+  /** @brief Becomes another expression, without a copy on the stack. If @p text is none, it takes only the empty text
+   * afterwards. */
+  [[nodiscard]] RELOCO_CONSTEXPR20 result<void> assign(string_view text, regex_options options = {}) noexcept {
+    if (const auto why = build(text, options); why.has_value()) {
+      states_[0] = {};
+      size_ = 1;
+      return reloco::unexpected(*why);
+    }
+    return {};
+  }
+
   /** @brief Whether all of @p text matches. */
   [[nodiscard]] constexpr bool matches(string_view text) const noexcept { return look(text, true); }
   /** @brief Whether any part of @p text matches. */
@@ -622,7 +666,7 @@ private:
   constexpr regex() noexcept = default;
 
   [[nodiscard]] constexpr optional<error> build(string_view text, regex_options options) noexcept {
-    detail::rx::compiler c(text, states_.as_span(), sets_.as_span(), options.ignore_case);
+    detail::rx::compiler c(text, states_.as_span(), sets_.as_span(), options);
     c.run();
     if (!c.good()) {
       return c.why();
@@ -639,9 +683,15 @@ private:
       return c != '\n';
     case op::set:
       return sets_[s.arg].has(c);
+    case op::rest:
+      return detail::rx::is_rest(c);
     default:
       return false;
     }
+  }
+  /** @brief Where it goes on when @p i has taken a byte. */
+  [[nodiscard]] constexpr std::size_t behind(std::size_t i) const noexcept {
+    return states_[i].what == op::rest ? i : i + 1U;
   }
   /** @brief Whether a state that takes no byte lets through at @p at. */
   [[nodiscard]] static constexpr bool holds(op what, string_view text, std::size_t at) noexcept {
@@ -673,6 +723,10 @@ private:
       case op::set:
       case op::match:
         reached(i);
+        break;
+      case op::rest:
+        reached(i);
+        go(open, seen, i + 1);
         break;
       case op::split:
         go(open, seen, i + 1);
@@ -714,7 +768,7 @@ private:
         if (states_[i].what == op::match) {
           done = done || at_end || !all;
         } else if (!at_end && takes(states_[i], c)) {
-          any = waiting.add(i + 1) || any;
+          any = waiting.add(behind(i)) || any;
         }
       });
       if (done || at_end || (all && !any)) {
@@ -748,7 +802,7 @@ private:
     to.size = 0;
     for (std::size_t i = 0; i < from.size; ++i) {
       if (takes(states_[from.states[i]], c) && (!found.has_value() || from.begins[i] <= found->begin)) {
-        append(to, from.states[i] + std::size_t{1}, from.begins[i]);
+        append(to, behind(from.states[i]), from.begins[i]);
       }
     }
   }

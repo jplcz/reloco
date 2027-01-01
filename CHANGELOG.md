@@ -12,6 +12,11 @@
 - `unicode_lines.hpp`: where lines of text may end, in all scripts, and text cut into lines that fit.
 - `unicode_normalize.hpp`: the normalization forms of Unicode (NFC, NFD, NFKC, NFKD).
 - `unicode_bidi.hpp`: the order in which text is shown that has Hebrew or Arabic in it (UAX #9).
+- `regex_options::utf8` and `regex::assign`: patterns over whole characters of UTF-8 instead of bytes.
+
+### Fixed
+
+- `regex`: a repeated letter beyond ASCII (`é+`) repeats as a whole, not only its last byte.
 
 ## v0.16.0
 
