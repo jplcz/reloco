@@ -111,8 +111,14 @@ bool provenElement(const Expr *ptr, const ASTContext &ctx) {
 // A subscript the language does not bound: through a pointer, or into an array with an index not known to fit.
 bool uncheckedSubscript(const ArraySubscriptExpr *as, const ASTContext &ctx) {
   // In a template, `c[i]` on a dependent class type is an operator[] call in every instantiation.
-  const QualType bt = as->getBase()->IgnoreParenImpCasts()->getType();
-  if (bt->isDependentType() && !bt->isPointerType() && !bt->isArrayType())
+  // Both sides are asked: which one clang takes for the base depends on the other one being an integer, which an index
+  // of a class type (typed_index) is not.
+  const auto isIndexed = [](const Expr *e) {
+    const QualType t = e->IgnoreParenImpCasts()->getType();
+    return t->isPointerType() || t->isArrayType();
+  };
+  const auto isDependent = [](const Expr *e) { return e->IgnoreParenImpCasts()->getType()->isDependentType(); };
+  if ((isDependent(as->getLHS()) || isDependent(as->getRHS())) && !isIndexed(as->getLHS()) && !isIndexed(as->getRHS()))
     return false;
   // An array, decayed to a pointer, or still an array where a template does not spell the decay.
   const Expr *base = as->getBase()->IgnoreParens();

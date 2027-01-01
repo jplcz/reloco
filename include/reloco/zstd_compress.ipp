@@ -278,19 +278,19 @@ RELOCO_NOINLINE inline unsigned assign_codes(const array<std::uint8_t, 256> &len
 
 /** @brief Reads one of the FSE codes of a dictionary, and makes it one to write with: the bytes it took. */
 template <std::size_t States, std::size_t Symbols>
-[[nodiscard]] result<std::size_t> load_table(span<const std::byte> in, dictionary_codes &codes,
+[[nodiscard]] result<std::size_t> load_table(span<const std::byte> in, code_reader &reader, span<std::uint8_t> spread,
                                              known_table<States, Symbols> &to) noexcept {
   unsigned log = 0;
   std::size_t symbols = 0;
-  const auto n = codes.reader.read_counts(in, log2_of(static_cast<std::uint32_t>(States)),
-                                          static_cast<unsigned>(Symbols - 1U), log, symbols);
+  const auto n = reader.read_counts(in, log2_of(static_cast<std::uint32_t>(States)),
+                                    static_cast<unsigned>(Symbols - 1U), log, symbols);
   if (!n) {
     return n;
   }
   to.normal = {};
-  to.normal.as_span().first(symbols).copy_from(codes.reader.counts.as_span().first(symbols));
+  to.normal.as_span().first(symbols).copy_from(reader.counts.as_span().first(symbols));
   to.log = static_cast<std::uint8_t>(log);
-  (void)make_writer(to.normal, log, codes.spread, to.table.next, to.table.steps);
+  (void)make_writer(to.normal, log, spread, to.table.next, to.table.steps);
   return n;
 }
 /** @brief Reads all codes of a dictionary: what comes after them is the content. */
@@ -307,17 +307,17 @@ load_codes(span<const std::byte> in RELOCO_LIFETIMEBOUND, dictionary_codes &code
   }
   (void)assign_codes(codes.huffman_length, codes.huffman_code);
   span<const std::byte> rest = in.subspan(h->used);
-  auto n = load_table(rest, codes, codes.offsets);
+  auto n = load_table(rest, codes.reader, codes.spread, codes.offsets);
   if (!n) {
     return reloco::unexpected(n.error());
   }
   rest = rest.subspan(*n);
-  n = load_table(rest, codes, codes.match_lengths);
+  n = load_table(rest, codes.reader, codes.spread, codes.match_lengths);
   if (!n) {
     return reloco::unexpected(n.error());
   }
   rest = rest.subspan(*n);
-  n = load_table(rest, codes, codes.literal_lengths);
+  n = load_table(rest, codes.reader, codes.spread, codes.literal_lengths);
   if (!n) {
     return reloco::unexpected(n.error());
   }
@@ -330,7 +330,7 @@ load_codes(span<const std::byte> in RELOCO_LIFETIMEBOUND, dictionary_codes &code
   return rest.subspan(12);
 }
 
-RELOCO_API result<dictionary_info> load_dictionary(span<const std::byte> in, const dictionary_space &to) noexcept {
+RELOCO_API result<dictionary_info> load_dictionary(span<const std::byte> in, dictionary_space to) noexcept {
   const dictionary_parts parts = split_dictionary(in);
   span<const std::byte> content = parts.rest;
   if (parts.id) {

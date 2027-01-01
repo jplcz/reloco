@@ -184,7 +184,8 @@ RELOCO_API result<std::size_t> code_reader::read_counts(span<const std::byte> in
   return bits.used();
 }
 
-RELOCO_API result<void> code_reader::make_table(span<fse_entry> entries, unsigned log, std::size_t symbols) noexcept {
+RELOCO_API result<void> code_reader::make_table(counts_type &counts, span<fse_entry> entries, unsigned log,
+                                                std::size_t symbols) noexcept {
   const std::size_t size = std::size_t{1} << log;
   std::size_t high = size;
   for (std::size_t s = 0; s < symbols; ++s) {
@@ -234,7 +235,7 @@ RELOCO_API result<std::size_t> code_reader::read_weights(span<const std::byte> i
   if (!n) {
     return n;
   }
-  RELOCO_RETURN_IF_ERROR(make_table(weight_codes_.entries.as_span(), log, symbols));
+  RELOCO_RETURN_IF_ERROR(make_table(counts, weight_codes_.entries.as_span(), log, symbols));
   auto bits = backward_bits::open(in.subspan(*n));
   if (!bits.has_value()) {
     return reloco::unexpected(error::bad_message);
@@ -470,17 +471,17 @@ RELOCO_API result<void> zstd_decoder::read_dictionary(span<const std::byte> in) 
     return reloco::unexpected(n.error());
   }
   rest = rest.subspan(*n);
-  n = read_table(rest, 2, offsets_, usual_offsets.as_span(), 5, max_offset_code);
+  n = read_table(codes_, rest, 2, offsets_, usual_offsets.as_span(), 5, max_offset_code);
   if (!n) {
     return reloco::unexpected(n.error());
   }
   rest = rest.subspan(*n);
-  n = read_table(rest, 2, match_lengths_, usual_match_lengths.as_span(), 6, max_match_code);
+  n = read_table(codes_, rest, 2, match_lengths_, usual_match_lengths.as_span(), 6, max_match_code);
   if (!n) {
     return reloco::unexpected(n.error());
   }
   rest = rest.subspan(*n);
-  n = read_table(rest, 2, literal_lengths_, usual_literal_lengths.as_span(), 6, max_literal_code);
+  n = read_table(codes_, rest, 2, literal_lengths_, usual_literal_lengths.as_span(), 6, max_literal_code);
   if (!n) {
     return reloco::unexpected(n.error());
   }
@@ -701,7 +702,7 @@ RELOCO_API result<void> zstd_decoder::read_streams(span<const std::byte> in, spa
 // ---- FSE codes ----------------------------------------------------------------------------------------------------
 
 template <unsigned MaxLog>
-result<std::size_t> zstd_decoder::read_table(span<const std::byte> in, unsigned mode,
+result<std::size_t> zstd_decoder::read_table(detail::zstd::code_reader &codes, span<const std::byte> in, unsigned mode,
                                              detail::zstd::fse_table<MaxLog> &table, span<const std::int8_t> usual,
                                              unsigned usual_log, unsigned max_symbol) noexcept {
   if (mode == 3) { // the one of the last block
@@ -721,16 +722,16 @@ result<std::size_t> zstd_decoder::read_table(span<const std::byte> in, unsigned 
     std::size_t symbols = usual.size();
     if (mode == 0) {
       for (std::size_t s = 0; s < symbols; ++s) {
-        codes_.counts[s] = usual[s];
+        codes.counts[s] = usual[s];
       }
     } else {
-      const auto n = codes_.read_counts(in, MaxLog, max_symbol, log, symbols);
+      const auto n = codes.read_counts(in, MaxLog, max_symbol, log, symbols);
       if (!n) {
         return n;
       }
       used = *n;
     }
-    RELOCO_RETURN_IF_ERROR(codes_.make_table(table.entries.as_span(), log, symbols));
+    RELOCO_RETURN_IF_ERROR(detail::zstd::code_reader::make_table(codes.counts, table.entries.as_span(), log, symbols));
     table.log = static_cast<std::uint8_t>(log);
   }
   table.valid = true;
@@ -746,17 +747,18 @@ RELOCO_API result<std::size_t> zstd_decoder::read_tables(span<const std::byte> i
   }
   const auto modes = std::to_integer<unsigned>(in[0]);
   span<const std::byte> rest = in.subspan(1);
-  auto n = read_table(rest, modes >> 6U, literal_lengths_, usual_literal_lengths.as_span(), 6, max_literal_code);
+  auto n =
+      read_table(codes_, rest, modes >> 6U, literal_lengths_, usual_literal_lengths.as_span(), 6, max_literal_code);
   if (!n) {
     return reloco::unexpected(n.error());
   }
   rest = rest.subspan(*n);
-  n = read_table(rest, modes >> 4U & 3U, offsets_, usual_offsets.as_span(), 5, max_offset_code);
+  n = read_table(codes_, rest, modes >> 4U & 3U, offsets_, usual_offsets.as_span(), 5, max_offset_code);
   if (!n) {
     return reloco::unexpected(n.error());
   }
   rest = rest.subspan(*n);
-  n = read_table(rest, modes >> 2U & 3U, match_lengths_, usual_match_lengths.as_span(), 6, max_match_code);
+  n = read_table(codes_, rest, modes >> 2U & 3U, match_lengths_, usual_match_lengths.as_span(), 6, max_match_code);
   if (!n) {
     return reloco::unexpected(n.error());
   }

@@ -136,7 +136,7 @@ class RELOCO_POINTER line_breaker {
   using part = detail::line_part;
 
 public:
-  constexpr explicit line_breaker(string_view text) noexcept : text_(text), next_(read(0)) {}
+  constexpr explicit line_breaker(string_view text RELOCO_LIFETIMEBOUND) noexcept : text_(text), next_(read(0)) {}
 
   /** @brief The next place; the end of the text is the last one, unless there is no text. */
   [[nodiscard]] constexpr optional<line_break> next() noexcept {
@@ -192,7 +192,7 @@ private:
   }
 
   /** @brief Goes on to @p p, and notes what later rules ask about what came before. */
-  constexpr void take(const part &p) noexcept {
+  constexpr void take(part p) noexcept {
     before_ = last_;
     last_ = p;
     if (p.kind != c::space) {
@@ -349,7 +349,8 @@ public:
     using value_type = string_view;
     using difference_type = std::ptrdiff_t;
 
-    constexpr iterator(string_view text, std::size_t columns) noexcept : text_(text), columns_(columns), breaks_(text) {
+    constexpr iterator(string_view text RELOCO_LIFETIMEBOUND, std::size_t columns) noexcept
+        : text_(text), columns_(columns), breaks_(text) {
       look_ahead();
       find();
     }
@@ -436,7 +437,8 @@ public:
     [[nodiscard]] friend constexpr bool operator==(const iterator &i, const sentinel &) noexcept { return i.done(); }
   };
 
-  constexpr wrapped_lines(string_view text, std::size_t columns) noexcept : text_(text), columns_(columns) {}
+  constexpr wrapped_lines(string_view text RELOCO_LIFETIMEBOUND, std::size_t columns) noexcept
+      : text_(text), columns_(columns) {}
   [[nodiscard]] constexpr iterator begin() const noexcept { return {text_, columns_}; }
   [[nodiscard]] constexpr sentinel end() const noexcept { return {}; }
 

@@ -4,6 +4,8 @@
 
 // measured_allocator.hpp: that the numbers are right after each way to get, change and give back memory.
 
+#include "scoped_threads.hpp"
+
 #include <gtest/gtest.h>
 
 #include "given_allocator.hpp"
@@ -15,8 +17,6 @@
 #include <reloco/vector.hpp>
 
 #include <cstring>
-#include <thread>
-#include <vector>
 
 namespace {
 
@@ -107,20 +107,18 @@ TEST(MeasuredAllocator, BelowWithoutReallocate) {
 TEST(MeasuredAllocator, ManyThreads) {
   constexpr std::size_t limit = 20'000;
   measured_allocator a("shared", default_allocator(), limit);
-  std::vector<std::thread> all;
-  for (unsigned t = 0; t < 4; ++t) {
-    all.emplace_back([&a, t] {
-      reloco::xoshiro256ss random(std::uint64_t{t} + 1U);
-      for (int i = 0; i < 2000; ++i) {
-        reloco::vector<std::byte> v(a.ref());
-        (void)v.try_reserve(static_cast<std::size_t>(random() % 9000U));
-        (void)v.try_reserve(static_cast<std::size_t>(random() % 9000U));
-      }
-    });
-  }
-  for (std::thread &t : all) {
-    t.join();
-  }
+  with_threads([&a](scoped_threads &threads) {
+    for (unsigned t = 0; t < 4; ++t) {
+      threads.spawn([&a, t]() noexcept {
+        reloco::xoshiro256ss random(std::uint64_t{t} + 1U);
+        for (int i = 0; i < 2000; ++i) {
+          reloco::vector<std::byte> v(a.ref());
+          (void)v.try_reserve(static_cast<std::size_t>(random() % 9000U));
+          (void)v.try_reserve(static_cast<std::size_t>(random() % 9000U));
+        }
+      });
+    }
+  });
   EXPECT_EQ(a.stats().live, 0U);
   EXPECT_EQ(a.stats().blocks, 0U);
   EXPECT_LE(a.stats().peak, limit);

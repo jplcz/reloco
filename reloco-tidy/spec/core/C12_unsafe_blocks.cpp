@@ -135,6 +135,24 @@ void good_dependent_container_subscript() {
   sink(c12::first_of(v));
 }
 
+// case: good dependent_container_subscript_with_a_class_for_an_index run
+// The index is no integer: from the types of both sides, clang takes it for what is indexed.
+namespace c12 {
+struct place {
+  int at;
+};
+template <class T> struct placed {
+  toy::vec<T> items;
+  T &operator[](place p) { return items[p.at]; }
+};
+template <class T> int at_place(placed<T> &all, place p) { return all[p]; }
+} // namespace c12
+void good_dependent_container_subscript_with_a_class_for_an_index() {
+  c12::placed<int> all;
+  all.items.push(4);
+  sink(c12::at_place(all, c12::place{0}));
+}
+
 // case: bad dependent_pointer_subscript
 namespace c12 {
 template <class T> T second_of(const T *p) {

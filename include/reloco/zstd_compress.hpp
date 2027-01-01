@@ -131,7 +131,7 @@ struct dictionary_info {
   optional<std::uint32_t> id{}; ///< If it has codes.
 };
 [[nodiscard]] RELOCO_API result<dictionary_info> load_dictionary(span<const std::byte> in,
-                                                                 const dictionary_space &to) noexcept;
+                                                                 dictionary_space to) noexcept;
 
 /** @brief A workspace of any size. */
 struct RELOCO_POINTER pack_space {

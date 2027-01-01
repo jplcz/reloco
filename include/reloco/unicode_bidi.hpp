@@ -267,7 +267,7 @@ private:
     std::size_t lost_embeddings = 0;
     std::size_t isolates = 0;
     for (std::size_t i = 0; i < items_.size(); ++i) {
-      item &x = items_[i];
+      item x = items_[i];
       x.link = none;
       if (x.original == c::pop_isolate) {
         if (lost_isolates != 0) {
@@ -287,6 +287,7 @@ private:
       if (!x.is_removed() && x.original != c::paragraph && now.forced != c::neutral) {
         x.kind = now.forced;
       }
+      items_[i] = x;
       if (x.original == c::pop) {
         if (lost_isolates == 0 && lost_embeddings != 0) {
           --lost_embeddings;
@@ -320,19 +321,19 @@ private:
   void connect() noexcept {
     std::uint32_t before = none;
     for (std::size_t i = 0; i < items_.size(); ++i) {
-      item &x = items_[i];
+      const item x = items_[i];
       if (x.is_removed()) {
         continue;
       }
       const std::uint32_t opened = x.link;
       const auto here = static_cast<std::uint32_t>(i);
-      x.link = none;
+      items_[i].link = none;
       if (before != none && items_[before].level == x.level) {
         items_[before].link = here;
       } else if (opened != none) {
         items_[opened].link = here;
       } else {
-        x.starts = true;
+        items_[i].starts = true;
       }
       before = here;
     }
@@ -392,9 +393,9 @@ private:
       }
     }
     for (std::size_t i = 1; i + 1U < sequence_.size(); ++i) { // W4
-      item &x = items_[sequence_[i]];
       const c a = items_[sequence_[i - 1U]].kind;
       const c b = items_[sequence_[i + 1U]].kind;
+      item &x = items_[sequence_[i]];
       if (a == b && ((a == c::number && (x.kind == c::sign || x.kind == c::separator)) ||
                      (a == c::arabic_number && x.kind == c::separator))) {
         x.kind = a;
@@ -484,14 +485,14 @@ private:
     c context = start;
     const std::uint8_t same = embedding == c::left ? found_left : found_right;
     for (std::size_t i = 0; i < sequence_.size(); ++i) {
-      const item &x = items_[sequence_[i]];
+      const item x = items_[sequence_[i]];
       if (x.link != none && x.found != 0) {
         // What is in them goes the other way only: then so do they, if what is before them does.
         const c way = (x.found & same) != 0 ? embedding : context;
         place_bracket(i, way);
         place_bracket(x.link, way);
       }
-      context = strong_of(x.kind).value_or(context);
+      context = strong_of(items_[sequence_[i]].kind).value_or(context);
     }
   }
   /** @brief A bracket, and the marks on it. */
@@ -552,7 +553,7 @@ private:
 }
 
 /** @brief A paragraph whose levels are known. The text has to outlive it. */
-class RELOCO_POINTER bidi_paragraph {
+class RELOCO_OWNER bidi_paragraph {
 public:
   /** @brief Looks at the first paragraph of @p text. Fails with the error of the allocator, or `out_of_range` for a
    * text of 4 GB or more. */
@@ -628,14 +629,15 @@ public:
       }
       for (std::size_t end = part.size(); end != 0;) {
         const std::size_t begin = previous_grapheme(part, end);
-        const utf_decoded d = decode_utf8(part, begin);
+        string_view one = part.substr(begin, end - begin);
+        const utf_decoded d = decode_utf8(one, 0);
         const auto other = d.valid ? bidi_mirrored(d.code_point) : nullopt;
         if (other) {
           const utf8_encoded units = encode_utf8(*other);
           RELOCO_RETURN_IF_ERROR(out.try_append(units.view()));
+          one = one.substr(d.length);
         }
-        const std::size_t rest = begin + (other ? d.length : 0U);
-        RELOCO_RETURN_IF_ERROR(out.try_append(part.substr(rest, end - rest)));
+        RELOCO_RETURN_IF_ERROR(out.try_append(one));
         end = begin;
       }
     }
@@ -643,8 +645,7 @@ public:
   }
 
 private:
-  bidi_paragraph(string_view text RELOCO_LIFETIME_CAPTURE_BY_THIS, std::uint8_t base,
-                 vector<std::uint8_t> &&levels) noexcept
+  bidi_paragraph(string_view text RELOCO_LIFETIMEBOUND, std::uint8_t base, vector<std::uint8_t> &&levels) noexcept
       : text_(text), levels_(std::move(levels)), base_(base) {}
 
   [[nodiscard]] static result<void> add(vector<bidi_run> &runs, bidi_run r) noexcept {

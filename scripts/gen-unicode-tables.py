@@ -286,7 +286,7 @@ def normal_forms(data):
           + table("unicode_compatible_table", second,
                   "Where that for compatibility is, if it is another one; 0: none.")
           + "\n/** @brief Decompositions in UTF-16, each after its size. */\nstruct unicode_texts {\n"
-          + rows("values", texts) + rows("orders", classes)
+          + rows("values", texts) + rows("orders", classes + [0] * (64 - len(classes)))
           + "};\n\n/** @brief Two code points that become one. */\nstruct unicode_pair {\n  char32_t first;\n"
           + "  char32_t second;\n  char32_t both;\n};\n/** @brief All of them, in order. */\n"
           + f"struct unicode_pairs {{\n  static constexpr array<unicode_pair, {len(joined)}> values{{{listed}}};\n}};\n")

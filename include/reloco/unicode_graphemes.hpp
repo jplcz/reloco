@@ -196,7 +196,7 @@ public:
     using value_type = string_view;
     using difference_type = std::ptrdiff_t;
 
-    constexpr iterator(string_view text, std::size_t from) noexcept
+    constexpr iterator(string_view text RELOCO_LIFETIMEBOUND, std::size_t from) noexcept
         : text_(text), from_(from), end_(next_grapheme(text, from)) {}
     [[nodiscard]] constexpr string_view operator*() const noexcept { return text_.substr(from_, end_ - from_); }
     /** @brief Where it begins in the text. */
@@ -215,7 +215,7 @@ public:
     std::size_t end_;
   };
 
-  constexpr explicit graphemes(string_view text) noexcept : text_(text) {}
+  constexpr explicit graphemes(string_view text RELOCO_LIFETIMEBOUND) noexcept : text_(text) {}
   [[nodiscard]] constexpr iterator begin() const noexcept { return {text_, 0}; }
   [[nodiscard]] constexpr iterator end() const noexcept { return {text_, text_.size()}; }
 
@@ -272,7 +272,7 @@ private:
 }
 
 /** @brief The characters at the beginning of @p text that take @p columns at most. */
-[[nodiscard]] constexpr string_view first_columns(string_view text, std::size_t columns) noexcept {
+[[nodiscard]] constexpr string_view first_columns(string_view text RELOCO_LIFETIMEBOUND, std::size_t columns) noexcept {
   std::size_t left = columns;
   std::size_t at = 0;
   for (const string_view g : graphemes(text)) {

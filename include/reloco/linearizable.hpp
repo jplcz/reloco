@@ -69,7 +69,7 @@ template <typename Op, typename Result> struct call {
 };
 
 /** @brief Counts the beginnings and ends of the calls of all threads. */
-class RELOCO_OWNER clock {
+class clock {
 public:
   /** @brief The time before a call: nothing of the call comes before it. */
   [[nodiscard]] std::uint64_t before() const noexcept {

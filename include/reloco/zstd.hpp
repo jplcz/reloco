@@ -128,7 +128,8 @@ public:
                                                            unsigned max_symbol, unsigned &log,
                                                            std::size_t &symbols) noexcept;
   /** @brief Makes the states of an FSE code from `counts`, which are used up. */
-  [[nodiscard]] RELOCO_API result<void> make_table(span<fse_entry> entries, unsigned log, std::size_t symbols) noexcept;
+  [[nodiscard]] static RELOCO_API result<void> make_table(counts_type &counts, span<fse_entry> entries, unsigned log,
+                                                          std::size_t symbols) noexcept;
   /** @brief The weights of a Huffman code. A symbol with weight w > 0 has a code of log + 1 - w bits. */
   [[nodiscard]] RELOCO_API result<huffman_info> read_huffman(span<const std::byte> in) noexcept;
 
@@ -215,9 +216,10 @@ private:
   [[nodiscard]] RELOCO_API result<void> run_sequences(span<const std::byte> in, std::size_t count,
                                                       detail::zstd::sink &out) noexcept;
   template <unsigned MaxLog>
-  [[nodiscard]] result<std::size_t> read_table(span<const std::byte> in, unsigned mode,
-                                               detail::zstd::fse_table<MaxLog> &table, span<const std::int8_t> usual,
-                                               unsigned usual_log, unsigned max_symbol) noexcept;
+  [[nodiscard]] static result<std::size_t> read_table(detail::zstd::code_reader &codes, span<const std::byte> in,
+                                                      unsigned mode, detail::zstd::fse_table<MaxLog> &table,
+                                                      span<const std::int8_t> usual, unsigned usual_log,
+                                                      unsigned max_symbol) noexcept;
 
   detail::zstd::fse_table<9> literal_lengths_{};
   detail::zstd::fse_table<8> offsets_{};

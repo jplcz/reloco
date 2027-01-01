@@ -116,7 +116,8 @@ public:
     using value_type = text_map_entry<T>;
     using difference_type = std::ptrdiff_t;
 
-    iterator(span<const leaf> leaves, detail::text_leaf_id at) noexcept : leaves_(leaves), at_(at) {}
+    iterator(span<const leaf> leaves RELOCO_LIFETIMEBOUND, detail::text_leaf_id at) noexcept
+        : leaves_(leaves), at_(at) {}
     [[nodiscard]] text_map_entry<T> operator*() const noexcept {
       const leaf &l = leaves_[at_.value()];
       return {l.key.view(), *l.value};
@@ -133,7 +134,8 @@ public:
     detail::text_leaf_id at_;
   };
 
-  text_map_range(span<const leaf> leaves, detail::text_leaf_id first, detail::text_leaf_id end) noexcept
+  text_map_range(span<const leaf> leaves RELOCO_LIFETIMEBOUND, detail::text_leaf_id first,
+                 detail::text_leaf_id end) noexcept
       : leaves_(leaves), first_(first), end_(end) {}
   [[nodiscard]] iterator begin() const noexcept { return {leaves_, first_}; }
   [[nodiscard]] iterator end() const noexcept { return {leaves_, end_}; }

@@ -2190,7 +2190,9 @@ public:
   [[nodiscard]] const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(this->len_ > 0, "deque is empty");
 
-    return static_cast<const T *>(this->data_)[this->head_];
+    RELOCO_UNSAFE("the deque is not empty, asserted above: the element at head_ is live") {
+      return static_cast<const T *>(this->data_)[this->head_];
+    }
   }
 
   [[nodiscard]] T &back() & noexcept RELOCO_LIFETIMEBOUND {

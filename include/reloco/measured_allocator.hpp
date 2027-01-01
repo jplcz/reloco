@@ -150,14 +150,16 @@ public:
 private:
   [[nodiscard]] bool take(std::size_t bytes) const noexcept {
     std::size_t live = live_.load(std::memory_order_relaxed);
+    std::size_t now = 0;
     do {
       if (live > limit_ || bytes > limit_ - live) {
         return false;
       }
-    } while (!live_.compare_exchange_weak(live, live + bytes, std::memory_order_relaxed, std::memory_order_relaxed));
+      now = live + bytes;
+    } while (!live_.compare_exchange_weak(live, now, std::memory_order_relaxed, std::memory_order_relaxed));
     std::size_t most = peak_.load(std::memory_order_relaxed);
-    while (most < live + bytes &&
-           !peak_.compare_exchange_weak(most, live + bytes, std::memory_order_relaxed, std::memory_order_relaxed)) {
+    while (most < now &&
+           !peak_.compare_exchange_weak(most, now, std::memory_order_relaxed, std::memory_order_relaxed)) {
     }
     return true;
   }
