@@ -11,6 +11,8 @@
 - `crdt.hpp`, `crdt_text.hpp`: a counter, a map and a text that several devices change, also offline, and that are the
   same on all once they have heard from each other.
 - `text_map::erase_if`.
+- `lsm_store.hpp`, `lsm_file.hpp`: keys and values in flash memory or a file, made for many writes (a log-structured
+  merge tree), that survive a loss of power.
 - `unicode_graphemes.hpp`: characters as people see them (grapheme clusters), and the columns of text on a terminal.
 - `unicode_lines.hpp`: where lines of text may end, in all scripts, and text cut into lines that fit.
 - `unicode_normalize.hpp`: the normalization forms of Unicode (NFC, NFD, NFKC, NFKD).

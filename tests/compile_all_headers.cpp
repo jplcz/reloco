@@ -228,6 +228,8 @@
 #include <reloco/lifetime.hpp>
 #include <reloco/list.hpp>
 #include <reloco/lru_cache.hpp>
+#include <reloco/lsm_file.hpp>
+#include <reloco/lsm_store.hpp>
 #include <reloco/lz4.hpp>
 #include <reloco/mail.hpp>
 #include <reloco/malloc_allocator.hpp>

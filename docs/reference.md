@@ -198,6 +198,7 @@ where, not a tutorial.
 | `flash_settings.hpp` | `save_setting`, `load_setting`, `for_each_setting` | Typed settings in a `flash_store` |
 | `flash_log.hpp` | `flash_log<Flash>`, `flash_log_position` | A log in flash memory: numbered records that survive a loss of power, the newest in place of the oldest when it is full |
 | `flash_files.hpp` | `flash_files<Flash>`, `flash_file` | A small file system in flash memory that survives a loss of power and wears all sectors alike |
+| `lsm_store.hpp` / `lsm_file.hpp` | `lsm_store<Flash>`, `lsm_settings`, `lsm_batch`, `lsm_scan`, `lsm_file` | Keys and values in flash memory or a file, made for many writes: a log-structured merge tree that survives a loss of power |
 | `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |
 | `bpf.hpp` | `bpf_verifier<Most>`, `bpf_machine<Depth>`, `bpf_region`, `bpf_calls` | Checks and runs BPF programs that nobody has to trust |
 | `wasm.hpp` | `wasm::program`, `wasm::instance`, `wasm::host_function`, `wasm::value` | Plugins in WebAssembly that nobody has to trust: an interpreter with fixed memory and a number of steps |
@@ -6330,6 +6331,48 @@ A phone pairs by itself when it meets such a value; `host.secure(link)` begins i
 Not here: pairing by NFC or a scanned code, signed writes, and an address of this device that changes. It agrees with the
 examples of the specification, and has been tried with Google's Bumble in both roles, with no digits, compared digits and
 typed digits.
+
+## `lsm_store.hpp`
+
+`include/reloco/lsm_store.hpp`
+
+Keys and values in order, in flash memory or in a file, made for many writes: a log-structured merge tree. New values go to
+a log and to memory, from there to sorted tables, and these are merged later.
+
+```cpp
+auto store = reloco::lsm_store<my_flash>::open(my_flash(...), reloco::lsm_settings{}, alloc);
+(void)store->put(key, value);
+auto value = store->find(key);                       // result<optional<span<const std::byte>>>, until the next call
+
+reloco::lsm_batch batch(alloc);                      // all of it, or nothing
+(void)batch.put(a, x);
+(void)batch.remove(b);
+(void)store->write(batch);
+
+auto at = store->scan(from);                         // at->next(): result<optional<lsm_entry>>, in order
+```
+
+- **The memory** is a driver as for `flash_store.hpp`, and may have `sync()`. For a file it is `lsm_file` in
+  `lsm_file.hpp`.
+- **Loss of power:** each `write` is there whole or not at all. With `settings.sync` off it does not wait, and the last
+  ones may be gone; `sync` and `flush` make all before them safe.
+- **Merging** is done by the write that needs it, which then takes long. `maintain` does some when there is time, and
+  `compact` all of it.
+- **Space:** `reserve()` sectors stay free for merging, and `no_space` comes before they are needed. Removing still works
+  then. Leave a fifth of the memory free, or merging gets expensive.
+- **Wear:** sectors are written in turn. Those with values that never change stay where they are.
+- **Limits:** keys up to a sixteenth of a sector and 1024 bytes; a key and its value fit into a sector.
+
+| | `flash_store` | `database` | `lsm_store` |
+|---|---|---|---|
+| For | some settings | data that is read often | data that is written often |
+| Memory | none | fixed, given by the caller | allocates: changes, filters, indices |
+| Flash without a controller | yes | no | yes |
+| Transactions | no | yes, they can read | batches |
+
+In a file with 630000 entries of 116 bytes, in random order and without waiting for the disk, a `put` takes 17 us (10 of
+them in the file system), a `find` 6 us, one for a key that is not there 1.2 us, and the next entry of a scan 0.3 us.
+What comes in the order of the keys is written twice, to the log and to a table, and never merged.
 
 ## `raft.hpp`
 

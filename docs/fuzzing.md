@@ -44,6 +44,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_image_files` | `ihex.hpp`, `srecord.hpp`, `uf2.hpp` | A file gives the same however it is cut; what is written is read as the same bytes at the same places |
 | `fuzz_interval_map` | `interval_map.hpp`, `prefix_table.hpp` | Both hold what a table of all keys holds, in as few entries as can be |
 | `fuzz_text_diff` | `text_diff.hpp` | a patch makes one text of the other in both directions, with no more changes than needed |
+| `fuzz_lsm_store` | `lsm_store.hpp` | the same as `std::map`, also after a loss of power at any step; damage is found and breaks nothing |
 | `fuzz_crdt` | `crdt.hpp`, `crdt_text.hpp` | three devices that heard of each other have the same map and text; a damaged message changes nothing if it is refused |
 | `fuzz_text_map` | `text_map.hpp` | the same keys, values and ranges as `std::map`, whatever is added and removed |
 | `fuzz_text_search` | `text_search.hpp`, `suffix_array.hpp` | all find the same as a search that tries every place |
