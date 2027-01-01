@@ -41,6 +41,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_cose` | `cbor_item.hpp`, `cose.hpp`, `cwt.hpp` | What they give lies in the input; an item has the size that `cbor.hpp` finds; claims come back after writing; a message is opened, and a changed one is not |
 | `fuzz_suit` | `suit.hpp` | Any signed manifest comes to an end within a bounded number of commands; nothing is done for a device before it was asked who it is; what an unsigned one gives is refused |
 | `fuzz_time_zone` | `time_zone.hpp` | Any bytes as a rule or a TZif file: offsets hold until the next change, each moment is found again from what clocks show, and schedules of `cron.hpp` go on |
+| `fuzz_decimal` | `decimal.hpp` | Any numbers: texts are read back, sums and products are undone, quotients are off by less than a unit and to the right side, and shares make up the whole |
 | `fuzz_cron` | `cron.hpp` | The next time matches the schedule, and none before it does; timers with a clock that is set at random |
 | `fuzz_image_files` | `ihex.hpp`, `srecord.hpp`, `uf2.hpp` | A file gives the same however it is cut; what is written is read as the same bytes at the same places |
 | `fuzz_interval_map` | `interval_map.hpp`, `prefix_table.hpp` | Both hold what a table of all keys holds, in as few entries as can be |

@@ -302,6 +302,7 @@ where, not a tutorial.
 | `code_buffer.hpp` | `code_buffer`, `code_patch` | Machine code that grows, with labels: distances are filled in, however an instruction set writes them |
 | `executable_memory.hpp` | `writable_code`, `executable_code`, `live_code` | Memory for code that a program makes itself: never writable and executable at one address |
 | `int_ops.hpp` | `checked_add/sub/mul/div/rem/neg/abs`, `wrapping_add/sub/mul`, `saturating_add/sub/mul`, `saturating_sum`, `saturating_product`, `overflowing_add/sub/mul`, `overflowing_result<T>`, `checked_cast<To>` | Free-function Rust-style checked/wrapping/saturating/overflowing integer arithmetic and range-checked numeric casts |
+| `decimal.hpp` | `decimal`, `decimal_rounding` | Numbers of up to 38 digits for money and measurements, exact or rounded as you say |
 | `big_uint.hpp` | `big_uint<Bits>`, `multiply`, `montgomery<Bits>` | Unsigned integers of any size, exact and in place, with text and bytes; arithmetic modulo an odd number (not for secrets) |
 | `sized_int.hpp` | `sized_int<MaxBits>` | Integers of a width that is known only at run time, to compute with the constants of a program |
 | `known_bits.hpp` | `known_bits`, `value_range` | What is certain about a number that is not known yet: single bits, or the lowest and the highest value |
@@ -5357,6 +5358,21 @@ It needs a crypto library (see `digest.hpp`), as reloco has no AES of its own. W
 - **`resolve_url(base, reference)`:** what a link or a redirect's `Location` means.
 
 Parsing is strict (RFC 3986) and normalizes nothing.
+
+## `decimal.hpp`
+
+`include/reloco/decimal.hpp`
+
+`decimal` is a number of up to 38 digits, for money, meters and measurements: 0.10 and 0.20 are 0.30.
+
+- **`parse("19.99")`, `to_text()`:** the digits stay as they were written, also zeros at the end.
+- **`plus`, `minus`, `times`:** exact, or `integer_overflow`.
+- **`divided_by(other, scale, how)`, `times(other, scale, how)`, `rounded(scale, how)`:** with `scale` digits after the
+  point, rounded once in the way that you say, such as `decimal_rounding::half_even`.
+- **`share(i, count)`:** parts of an amount that make up the whole again, to the last cent.
+- **`digits()`, `to_integer()`, `from_parts(1999, 2)`:** from and to integers.
+
+Values are compared whatever their scale is: 2.5 == 2.50. There are no conversions from floats, and nothing allocates.
 
 ## `civil_time.hpp`
 

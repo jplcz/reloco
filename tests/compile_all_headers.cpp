@@ -95,6 +95,7 @@
 #include <reloco/data_event.hpp>
 #include <reloco/database.hpp>
 #include <reloco/database_file.hpp>
+#include <reloco/decimal.hpp>
 #include <reloco/def_function_ref.hpp>
 #include <reloco/default_allocator.hpp>
 #include <reloco/deflate.hpp>

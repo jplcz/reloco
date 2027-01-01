@@ -783,6 +783,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_suit.cpp
         tests/test_cron.cpp
         tests/test_time_zone.cpp
+        tests/test_decimal.cpp
         tests/test_mdns.cpp
         tests/test_measured_allocator.cpp
         tests/test_merkle_tree.cpp
