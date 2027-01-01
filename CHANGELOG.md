@@ -21,7 +21,9 @@
 - `xml.hpp`, `xml_document.hpp`: reads and writes XML with namespaces, piece by piece or as a tree. Nothing recurses, and
   entities are never expanded.
 - `ble_host.hpp`, `ble_gatt.hpp`, `ble.hpp`: a Bluetooth Low Energy host (HCI, L2CAP, ATT, GATT), as peripheral and as
-  central, without encryption.
+  central.
+- `ble_security.hpp`, `ble_crypto.hpp`: pairing (LE Secure Connections only), encrypted connections, remembered devices
+  and values that need them, with a crypto library of your choice.
 - `regex_options::utf8` and `regex::assign`: patterns over whole characters of UTF-8 instead of bytes.
 
 ### Fixed

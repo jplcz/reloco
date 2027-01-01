@@ -5,8 +5,10 @@
 // ble_host.hpp: a controller and another device that say anything at any time, and a program that asks for anything.
 //
 // Checked: the host never gives the controller more packets than it has room for, nor longer ones, nor a command before
-// the last one was answered or given up; the application is asked only for connections that it knows.
+// the last one was answered or given up; the application is asked only for connections that it knows, and for protected
+// values only after the controller said that a connection is encrypted. With security and without.
 
+#include "../tests/ble_toy_crypto.hpp"
 #include "fuzz_common.hpp"
 
 #include <reloco/ble_host.hpp>
@@ -21,48 +23,71 @@ using reloco::span;
 
 namespace {
 
-constexpr array<ble::characteristic, 3> values{{
+constexpr array<ble::characteristic, 4> values{{
     {1, 0x2A37, ble::notify | ble::indicate | ble::read, "text"},
     {2, 0x2A39, ble::write | ble::write_without_response},
     {3, ble::uuid(reloco::uuid::literal("6e400002-b5a3-f393-e0a9-e50e24dcca9e")), ble::read | ble::write},
+    {4, 0x2A38, ble::read | ble::write | ble::notify, {}, ble::protection::authenticated},
 }};
 constexpr array<ble::service, 1> services{{{0x180D, values}}};
 
-struct app_t : ble::application {
+struct app_t : ble::secure_application {
   array<bool, 0x1000> known{};
+  array<bool, 0x1000> trusted{};
+  array<ble::bond, 2> remembered{};
+  std::uint8_t numbers{0};
   array<std::byte, 90> value_of{};
 
   void connected(ble::link_id link, const ble::link_info &) noexcept {
     RELOCO_FUZZ_CHECK(!known[link & 0xFFFU]);
     known[link & 0xFFFU] = true;
+    trusted[link & 0xFFFU] = false;
   }
   void disconnected(ble::link_id link, std::uint8_t) noexcept {
     RELOCO_FUZZ_CHECK(known[link & 0xFFFU]);
     known[link & 0xFFFU] = false;
   }
   ble::read_result read(ble::link_id link, std::uint16_t id, std::size_t offset, span<std::byte> out) noexcept {
-    RELOCO_FUZZ_CHECK(known[link & 0xFFFU] && (id == 1 || id == 3));
+    RELOCO_FUZZ_CHECK(known[link & 0xFFFU] && (id == 1 || id == 3 || (id == 4 && trusted[link & 0xFFFU])));
     return ble::give(span<const std::byte>(value_of), offset, out);
   }
   ble::att_error write(ble::link_id link, std::uint16_t id, span<const std::byte> v) noexcept {
-    RELOCO_FUZZ_CHECK(known[link & 0xFFFU] && (id == 2 || id == 3) && v.size() <= 80U);
+    RELOCO_FUZZ_CHECK(known[link & 0xFFFU] && (id == 2 || id == 3 || (id == 4 && trusted[link & 0xFFFU])) &&
+                      v.size() <= 80U);
     return ble::att_error::none;
   }
   void subscribed(ble::link_id link, std::uint16_t, unsigned) noexcept { RELOCO_FUZZ_CHECK(known[link & 0xFFFU]); }
   void notified(ble::link_id link, std::uint16_t, span<const std::byte>) noexcept {
     RELOCO_FUZZ_CHECK(known[link & 0xFFFU]);
   }
+  bool random(span<std::byte> out) noexcept {
+    for (std::byte &b : out) {
+      b = static_cast<std::byte>(++numbers);
+    }
+    return numbers < 250U;
+  }
+  bool may_pair(ble::link_id link) noexcept {
+    RELOCO_FUZZ_CHECK(known[link & 0xFFFU]);
+    return true;
+  }
+  span<const ble::bond> bonds() noexcept RELOCO_LIFETIMEBOUND { return remembered; }
+  void paired(ble::link_id link, const ble::bond &b) noexcept {
+    RELOCO_FUZZ_CHECK(known[link & 0xFFFU]);
+    remembered[0] = b;
+  }
+  void secured(ble::link_id link, ble::protection now) noexcept {
+    RELOCO_FUZZ_CHECK(known[link & 0xFFFU] && now != ble::protection::none);
+    trusted[link & 0xFFFU] = now == ble::protection::authenticated;
+  }
   void done(ble::link_id link, ble::att_error) noexcept { RELOCO_FUZZ_CHECK(known[link & 0xFFFU]); }
 };
 
-} // namespace
-
-extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
-  reloco_fuzz::input in(data, size);
+template <typename Security> int run(reloco_fuzz::input &in) {
   array<std::byte, 80> long_write{};
   ble::options o;
   o.long_write = long_write.as_span();
-  ble::host<2, 60, 2, 2> host(o, services);
+  o.pairing.io = static_cast<ble::io_capability>(in.take_byte() % 5U);
+  ble::host<2, Security::on ? 70 : 60, 2, 2, Security> host(o, services);
   static app_t app;
   app = app_t{};
   instant now;
@@ -127,7 +152,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         m[i] = static_cast<std::byte>(in.take_byte());
       }
       const auto code = std::to_integer<unsigned>(m[0]);
-      if (code == 0x3EU && m[2] != std::byte{1}) {
+      if ((code == 0x3EU && m[2] != std::byte{1}) || code == 0x08U || code == 0x30U) {
         host.received({ble::hci_type::event, span<const std::byte>(m).first(n)}, app);
       }
       break;
@@ -143,7 +168,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     case 4:
     case 5:
     case 6: { // a message, in up to two packets, mostly for values
-      const std::size_t n = 1U + in.take_byte() % 64U;
+      const std::size_t n = 1U + in.take_byte() % 65U;
       const bool well = (what & 0x10U) != 0;
       m[4] = static_cast<std::byte>(n);
       m[5] = std::byte{0};
@@ -203,6 +228,15 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
                                    : host.disconnect(link));
       break;
     default:
+      if constexpr (Security::on) {
+        if ((what & 0x10U) != 0) {
+          (void)host.secure(link);
+        }
+        if ((what & 0x20U) != 0) {
+          (void)host.same_number(link, true);
+          (void)host.enter_number(link, 1);
+        }
+      }
       now = now + duration::from_millis(std::uint64_t{in.take_byte()} * 20U);
       break;
     }
@@ -211,4 +245,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     }
   }
   return 0;
+}
+
+} // namespace
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
+  reloco_fuzz::input in(data, size);
+  return in.take_byte() % 2U != 0 ? run<ble::security<ble_test::toy_crypto>>(in) : run<ble::no_security>(in);
 }

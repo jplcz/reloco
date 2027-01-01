@@ -33,17 +33,19 @@
  *
  * - The functions of the application are called from within `received` and `poll`, and cannot call the host: they note
  *   what is to be done afterwards.
- * - `host<Links, Mtu, Queue, Subscriptions>`: how many connections at once; the longest message, for which each
- *   connection has room 4 + `Queue` times; how many notifications can wait; and for how many values a connection can
- *   ask to be told. 23 is the least for `Mtu`, and 247 fits into one packet on the air.
+ * - `host<Links, Mtu, Queue, Subscriptions, Security>`: how many connections at once; the longest message, for which
+ *   each connection has room 4 + `Queue` times; how many notifications can wait; for how many values a connection can
+ *   ask to be told; and whether devices can pair (`ble_security.hpp`). 23 is the least for `Mtu`, and 247 fits into one
+ * packet on the air.
  * - It needs a controller of Bluetooth 4.0 or newer, and uses what all of them have.
- * - Nothing is encrypted, and pairing is refused: see `ble_gatt.hpp`.
+ * - Nothing is encrypted, and pairing is refused, unless `Security` says otherwise: see `ble_security.hpp`.
  * - Not here: L2CAP channels, extended and periodic advertising, audio, lists of devices that may connect.
  */
 
 #include "array.hpp"
 #include "ble.hpp"
 #include "ble_gatt.hpp"
+#include "ble_security.hpp"
 #include "duration.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -67,6 +69,7 @@ struct RELOCO_POINTER options {
   optional<address> random_address{};
   span<std::byte> long_write{};   ///< Room for values that others write in parts, for all connections.
   std::uint16_t data_length{251}; ///< So many bytes in a packet on the air, if both controllers can; 27 is the least.
+  security_options pairing{};     ///< For a host with `security`.
 };
 /** @brief How often two devices meet, and when they give up. */
 struct connection_parameters {
@@ -93,11 +96,13 @@ struct scan_parameters {
   bool repeat{false};         ///< Reports the same device each time it is heard.
 };
 
-template <std::size_t Links = 1, std::uint16_t Mtu = 247, std::size_t Queue = 3, std::size_t Subscriptions = 8>
+template <std::size_t Links = 1, std::uint16_t Mtu = 247, std::size_t Queue = 3, std::size_t Subscriptions = 8,
+          typename Security = no_security>
 class RELOCO_OWNER host {
   static_assert(Links >= 1 && Links <= 32, "host: 1 to 32 connections");
   static_assert(Mtu >= detail::least_mtu && Mtu <= 517, "host: an MTU is from 23 to 517 bytes");
   static_assert(Queue >= 1, "host: a notification has to wait somewhere");
+  static_assert(!Security::on || Mtu >= 65, "host: to pair, messages of 65 bytes are needed");
 
   static constexpr std::size_t head = 4; // of L2CAP
   static constexpr std::uint16_t att_channel = 4;
@@ -122,6 +127,9 @@ class RELOCO_OWNER host {
     le_connect_command = 0x200D,
     le_cancel_connect_command = 0x200E,
     le_update_command = 0x2013,
+    le_encrypt_command = 0x2019,
+    le_give_key_command = 0x201A,
+    le_refuse_key_command = 0x201B,
     le_data_length_command = 0x2022,
   };
   /** @brief A message with its L2CAP head, on its way out. */
@@ -159,7 +167,7 @@ class RELOCO_OWNER host {
       return span<const std::byte>(bytes).first(n);
     }
   };
-  enum class source : std::uint8_t { nothing, signal, confirm, reply, question, queue };
+  enum class source : std::uint8_t { nothing, signal, security, confirm, reply, question, queue };
   struct connection {
     bool used{false};
     bool drop{false};    // it is to be disconnected
@@ -188,6 +196,7 @@ class RELOCO_OWNER host {
     bool confirm{false};
     source sending{source::nothing};
     std::size_t sent{0};
+    typename Security::link secure{};
   };
   /** @brief A message that comes in packets. */
   struct inbound {
@@ -250,6 +259,11 @@ public:
           ((l.asked_at && now >= *l.asked_at + patience) || (l.indicated_at && now >= *l.indicated_at + patience))) {
         l.drop = true; // ATT: nothing can be asked any more
       }
+      if constexpr (Security::on) {
+        if (l.used && !l.drop && l.told) {
+          secure_turn(l, app, now);
+        }
+      }
     }
     if (!waiting_ && commands_ != 0) {
       const std::size_t n = next_command();
@@ -282,6 +296,11 @@ public:
       }
       if (l.used && !l.drop && l.indicated_at) {
         sooner(at, *l.indicated_at + patience);
+      }
+      if constexpr (Security::on) {
+        if (const auto until = l.secure.pair.until(); l.used && !l.drop && until) {
+          sooner(at, *until);
+        }
       }
     }
     return at;
@@ -404,6 +423,43 @@ public:
       l.signal.set(signal_channel, 12);
       return {};
     });
+  }
+  /** @brief Wants the connection to be encrypted, with the key that is remembered, or by pairing. Then `secured`, or
+   * `not_secured`. A peripheral can only ask for it, and nothing may come of that. */
+  [[nodiscard]] result<void> secure(link_id id) noexcept {
+    static_assert(Security::on, "host: this one has no security (see ble_security.hpp)");
+    return with(id, [](connection &l) noexcept {
+      l.secure.wanted = true;
+      return result<void>();
+    });
+  }
+  /** @brief After `compare_number`: whether both devices show the same. `invalid_state` if nobody asks any more. */
+  [[nodiscard]] result<void> same_number(link_id id, bool same) noexcept {
+    static_assert(Security::on, "host: this one has no security (see ble_security.hpp)");
+    return with(id, [same](connection &l) noexcept { return l.secure.pair.same_number(same); });
+  }
+  /** @brief After `enter_number`: what the other device shows, or nothing if the user gave up. */
+  [[nodiscard]] result<void> enter_number(link_id id, optional<std::uint32_t> number) noexcept {
+    static_assert(Security::on, "host: this one has no security (see ble_security.hpp)");
+    if (number && *number > 999'999U) {
+      return reloco::unexpected(error::invalid_argument);
+    }
+    return with(id, [number](connection &l) noexcept -> result<void> {
+      if (!l.secure.pair.waits_for_number()) {
+        return reloco::unexpected(error::invalid_state);
+      }
+      l.secure.typed = number;
+      return {};
+    });
+  }
+  /** @brief What the connection is worth now. */
+  [[nodiscard]] protection protection_of(link_id id) const noexcept {
+    for (const connection &l : links_) {
+      if (l.used && l.peer.link == id) {
+        return l.peer.has;
+      }
+    }
+    return protection::none;
   }
   /** @brief How long a message with the other side can be; a notification has room for 3 bytes less. */
   [[nodiscard]] optional<std::uint16_t> mtu(link_id id) const noexcept {
@@ -546,15 +602,15 @@ private:
       (void)packet_.command(read_address_command, 0);
       return 3;
     case setup::mask: {
-      const auto out = packet_.command(event_mask_command, 8); // disconnections, errors, and all for LE
-      out[0] = std::byte{0x10};
+      const auto out = packet_.command(event_mask_command, 8);   // disconnections, errors, and all for LE
+      out[0] = Security::on ? std::byte{0x90} : std::byte{0x10}; // and encryption
       out[1] = std::byte{0x80};
+      out[5] = Security::on ? std::byte{0x80} : std::byte{0};
       out[7] = std::byte{0x20};
       return 11;
     }
-    case setup::le_mask:
-      packet_.command(le_event_mask_command, 8)[0] =
-          std::byte{0x07}; // connections, advertisements, other times to meet
+    case setup::le_mask: // connections, advertisements, other times to meet, and that a key is needed
+      packet_.command(le_event_mask_command, 8)[0] = Security::on ? std::byte{0x17} : std::byte{0x07};
       return 11;
     case setup::random_address:
       options_.random_address.value_or(ble::address{}).put(packet_.command(le_random_address_command, 6), 0);
@@ -572,6 +628,11 @@ private:
       if (l.drop) {
         l.dropped = true;
         return packet_.disconnect(l.peer.link, l.reason);
+      }
+      if constexpr (Security::on) {
+        if (const std::size_t n = key_command(l, packet_); n != 0) {
+          return n;
+        }
       }
       if (l.longer) {
         l.longer = false;
@@ -616,6 +677,104 @@ private:
     }
     return 0;
   }
+  // ---- security ----
+
+  /** @brief What has to be done for an encrypted connection, before anything is sent. */
+  template <typename App> static void secure_turn(connection &l, App &app, instant now) noexcept {
+    using step = typename decltype(l.secure)::step;
+    auto &s = l.secure;
+    const link_id id = l.peer.link;
+    if (const auto typed = std::exchange(s.typed, nullopt)) {
+      s.pair.typed(id, *typed, app);
+    }
+    s.pair.tick(id, now, app);
+    const bool asked = s.pair.take_asked();
+    if ((s.wanted || asked) && !s.pair.is_busy() && s.next == step::nothing) {
+      if (l.info.central && s.find(l.info.peer, app.bonds())) {
+        s.next = step::encrypt;
+      } else if (std::exchange(s.wanted, false)) {
+        s.pair.start();
+      } else {
+        app.asked_to_secure(id);
+      }
+      s.wanted = false;
+    }
+    if (s.pair.take_encrypt()) {
+      s.take_new_key();
+      s.next = step::encrypt;
+    }
+    if (s.size == 0) {
+      const std::size_t n = s.pair.next(s.bytes.as_span().subspan(head));
+      detail::put16(s.bytes, 0, static_cast<std::uint16_t>(n));
+      detail::put16(s.bytes, 2, security_channel);
+      s.size = n == 0 ? 0 : head + n;
+    }
+  }
+  /** @brief What the controller has to know of keys, as a command in @p packet: its size, or 0. */
+  [[nodiscard]] static std::size_t key_command(connection &l, packet_room &packet) noexcept {
+    using step = typename decltype(l.secure)::step;
+    const step what = std::exchange(l.secure.next, step::nothing);
+    switch (what) {
+    case step::nothing:
+      return 0;
+    case step::refuse_key:
+      detail::put16(packet.command(le_refuse_key_command, 2), 0, l.peer.link);
+      return 5;
+    case step::encrypt:
+    case step::give_key:
+      break;
+    }
+    const bool begins = what == step::encrypt; // then there are 10 bytes more, which are for the old keys
+    const auto out = packet.command(begins ? le_encrypt_command : le_give_key_command, begins ? 28 : 18);
+    detail::put16(out, 0, l.peer.link);
+    out.last(16).copy_from(l.secure.key);
+    secure_wipe(l.secure.key);
+    return begins ? 31 : 21;
+  }
+  /** @brief The controller of a peripheral asks for the key. */
+  template <typename App> void key_wanted(span<const std::byte> in, App &app) noexcept {
+    for (connection &l : links_) {
+      if (!l.used || l.info.central || l.peer.link != (detail::get16(in, 0) & 0x0FFFU)) {
+        continue;
+      }
+      using step = typename decltype(l.secure)::step;
+      const auto older = in.subspan(2, 10); // what the older keys are known by
+      const bool good = std::all_of(older.begin(), older.end(), [](std::byte b) noexcept { return b == std::byte{0}; });
+      if (good && l.secure.pair.has_key()) {
+        l.secure.take_new_key();
+        l.secure.next = step::give_key;
+      } else {
+        l.secure.next = good && l.secure.find(l.info.peer, app.bonds()) ? step::give_key : step::refuse_key;
+      }
+      return;
+    }
+  }
+  /** @brief The connection is encrypted, or was to be. */
+  template <typename App> void encryption(link_id id, std::uint8_t status, bool on, App &app) noexcept {
+    for (connection &l : links_) {
+      if (!l.used || !l.told || l.peer.link != id) {
+        continue;
+      }
+      auto &s = l.secure;
+      const bool pairs = s.key_is_new && s.pair.has_key();
+      if (status != 0 || !on) {
+        const auto why = status == 0x06 ? security_error::key_missing : security_error::unspecified;
+        if (!on && status == 0) {
+          l.peer.has = protection::none;
+          l.drop = true; // what comes now is not protected, and nobody may end that
+        }
+        pairs ? s.pair.not_encrypted(id, why, app) : app.not_secured(id, why);
+        return;
+      }
+      l.peer.has = s.key_is_authenticated ? protection::authenticated : protection::encrypted;
+      app.secured(id, l.peer.has);
+      if (pairs) {
+        s.pair.encrypted(id, app);
+      }
+      return;
+    }
+  }
+
   static void put_parameters(span<std::byte> out, std::size_t at, const connection_parameters &how) noexcept {
     detail::put16(out, at, how.least_interval);
     detail::put16(out, at + 2U, how.most_interval);
@@ -683,6 +842,20 @@ private:
         over(detail::get16(in, 1), std::to_integer<std::uint8_t>(in[3]), app);
       }
       return;
+    case 0x08: // encryption has begun
+      if constexpr (Security::on) {
+        if (in.size() >= 4U) {
+          encryption(detail::get16(in, 1) & 0x0FFFU, std::to_integer<std::uint8_t>(in[0]), in[3] != std::byte{0}, app);
+        }
+      }
+      return;
+    case 0x30: // and again, with another key
+      if constexpr (Security::on) {
+        if (in.size() >= 3U) {
+          encryption(detail::get16(in, 1) & 0x0FFFU, std::to_integer<std::uint8_t>(in[0]), true, app);
+        }
+      }
+      return;
     case 0x0E: // a command was done
       if (in.size() >= 3U) {
         commands_ = std::to_integer<std::uint8_t>(in[0]);
@@ -724,6 +897,10 @@ private:
     }
     if (code == 1U && in.size() >= 18U) {
       connection_made(in, app);
+    } else if (code == 5U && in.size() >= 12U) {
+      if constexpr (Security::on) {
+        key_wanted(in, app);
+      }
     } else if (code == 2U) {
       // Several reports in one event are rare, and come one after the other.
       for (auto rest = in.subspan(1); rest.size() >= 10U;) {
@@ -856,6 +1033,7 @@ private:
     }
     (central ? connecting_ : advertising_).over();
     over(id, 0x1F, app); // if there was one of that number, it must have ended
+    [[maybe_unused]] const address me = own_address().value_or(address{});
     for (std::size_t i = 0; i < Links; ++i) {
       connection &l = links_[i];
       if (l.used) {
@@ -869,6 +1047,9 @@ private:
       l.info.peer = address::from(in.subspan(5, 6), (std::to_integer<unsigned>(in[4]) & 1U) != 0);
       l.info.central = central;
       l.longer = options_.data_length > 27U;
+      if constexpr (Security::on) {
+        l.secure.pair.begin(central, me, l.info.peer, options_.pairing);
+      }
       if (central && Mtu > detail::least_mtu) { // first how long messages may be
         const auto n = l.client.exchange_mtu(Mtu, l.question.content());
         l.question.set(att_channel, n.value_or(0U));
@@ -916,6 +1097,10 @@ private:
     if (channel == signal_channel) {
       signal_in(l, in);
     } else if (channel == security_channel) {
+      if constexpr (Security::on) {
+        l.secure.pair.received(l.peer.link, in, app);
+        return;
+      }
       const auto what = std::to_integer<unsigned>(in[0]);
       if ((what == 0x01U || what == 0x0BU) && l.signal.size == 0) { // pairing: not here
         l.signal.content()[0] = std::byte{0x05};
@@ -1023,6 +1208,13 @@ private:
       l.signal.set(signal_channel, 6);
     }
   }
+  [[nodiscard]] static bool has_security_message([[maybe_unused]] const connection &l) noexcept {
+    if constexpr (Security::on) {
+      return l.secure.size != 0;
+    } else {
+      return false;
+    }
+  }
   /** @brief The next packet of a connection, in `packet_`: its size, or 0. */
   template <typename App> [[nodiscard]] std::size_t next_part(std::size_t which, App &app, instant now) noexcept {
     connection &l = links_[which];
@@ -1030,12 +1222,13 @@ private:
       return 0;
     }
     if (l.sending == source::nothing) {
-      l.sending = l.signal.size != 0     ? source::signal
-                  : l.confirm            ? source::confirm
-                  : l.reply.size != 0    ? source::reply
-                  : l.question.size != 0 ? source::question
-                  : l.queue_size != 0    ? source::queue
-                                         : source::nothing;
+      l.sending = l.signal.size != 0        ? source::signal
+                  : has_security_message(l) ? source::security
+                  : l.confirm               ? source::confirm
+                  : l.reply.size != 0       ? source::reply
+                  : l.question.size != 0    ? source::question
+                  : l.queue_size != 0       ? source::queue
+                                            : source::nothing;
       l.sent = 0;
     }
     array<std::byte, head + 1> yes{{std::byte{1}, std::byte{0}, std::byte{4}, std::byte{0}, std::byte{0x1E}}};
@@ -1045,6 +1238,11 @@ private:
       return 0;
     case source::signal:
       all = span<const std::byte>(l.signal.bytes).first(l.signal.size);
+      break;
+    case source::security:
+      if constexpr (Security::on) {
+        all = span<const std::byte>(l.secure.bytes).first(l.secure.size);
+      }
       break;
     case source::confirm:
       all = yes;
@@ -1077,6 +1275,11 @@ private:
       break;
     case source::signal:
       l.signal.size = 0;
+      break;
+    case source::security:
+      if constexpr (Security::on) {
+        l.secure.size = 0;
+      }
       break;
     case source::confirm:
       l.confirm = false;

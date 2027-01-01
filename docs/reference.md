@@ -163,6 +163,8 @@ where, not a tutorial.
 | `ptp.hpp` | `ptp::port`, `ptp::servo`, `read_message`, `write_message` | Keeps the clocks of a network together, to below a microsecond with stamps from the hardware (PTP, IEEE 1588), without I/O and in integers |
 | `ble_host.hpp` | `ble::host`, `ble::options`, `ble::connection_parameters` | A Bluetooth Low Energy host for a controller that speaks HCI: advertises, scans, connects, and talks about values; without I/O or allocation |
 | `ble_gatt.hpp` | `ble::service`, `ble::characteristic`, `ble::application`, `ble::gatt_server`, `ble::gatt_client` | The values of a Bluetooth device, and reading, writing and watching them (GATT) |
+| `ble_security.hpp` | `ble::security`, `ble::secure_application`, `ble::security_options`, `ble::bond`, `ble::is_from` | Pairing, encrypted connections and remembered devices for `ble::host` (LE Secure Connections) |
+| `ble_crypto.hpp` | `ble::library_crypto` | The AES and P-256 for that, by the crypto library that you choose |
 | `ble.hpp` | `ble::uuid`, `ble::address`, `ble::advertisement`, `ble::ad_parts`, `ble::h4_reader` | What Bluetooth devices say when they advertise, and packets on a serial line |
 | `raft.hpp` | `raft::node`, `raft::members`, `raft::snapshot`, `raft::settings` | Several machines agree on one sequence of commands, as long as more than half of them run (Raft), without I/O or allocation |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
@@ -6233,8 +6235,49 @@ while (auto p = reader.take(bytes)) { host.received(*p, app); }             // b
 as they need, and written by others in parts if `options::long_write` has room. The functions of the application cannot
 call the host: they note what is to be done afterwards.
 
-Nothing is encrypted and pairing is refused, so whoever is near can read and write: protect what matters in the values
-themselves. L2CAP channels and extended advertising are not here. It has been tried with Google's Bumble, in both roles.
+Nothing is encrypted and pairing is refused, so whoever is near can read and write, unless the host has
+[`ble_security.hpp`](#ble_securityhpp). L2CAP channels and extended advertising are not here. It has been tried with Google's Bumble, in both roles.
+
+## `ble_security.hpp`
+
+`include/reloco/ble_security.hpp`, `include/reloco/ble_crypto.hpp`
+
+Devices that trust each other: they pair once, are encrypted from then on, and only then get at the values that need it.
+
+```cpp
+{control, 0x2A39, ble::write, {}, ble::protection::authenticated}           // a characteristic that needs it
+mine.pairing.io = ble::io_capability::display;                              // it can show six digits
+ble::host<1, 247, 3, 8, ble::security<ble::library_crypto>> host(mine, services);
+
+struct my_app : ble::secure_application {
+  bool random(reloco::span<std::byte> out) noexcept { return reloco::posix::fill_random(out).has_value(); }
+  bool may_pair(ble::link_id) noexcept { return button_is_held; }           // false unless you say so
+  reloco::span<const ble::bond> bonds() noexcept { return remembered; }
+  void paired(ble::link_id, const ble::bond &b) noexcept { to_store = b; }  // instead of one with the same peer
+  void show_number(ble::link_id, std::uint32_t n) noexcept { display(n); }  // to be typed on the phone
+};
+```
+
+A phone pairs by itself when it meets such a value; `host.secure(link)` begins it from this side. `secured` or
+`not_secured` tells how it ended.
+
+| `protection` | When | Against |
+|---|---|---|
+| `encrypted` | One of the two has neither a display nor keys | Who listens, but not who was between the two while they paired |
+| `authenticated` | A person compared six digits, or typed them | Also who was between them, but for one chance in a million |
+
+- Only LE Secure Connections with keys of 16 bytes. Older devices, whose pairing can be listened to, are refused.
+- Let others pair only for a moment after somebody pressed a button, and store bonds as you store keys.
+- If `paired` comes for a device that was `authenticated` and now is not, ask before you take it: anybody can say that
+  they are that device.
+- Phones change their address every few minutes: the host knows them by their bond, and `is_from` tells you.
+- AES and P-256 come from the crypto library (`RELOCO_CRYPTO_*`: OpenSSL, Mbed TLS, Botan, wolfSSL or libgcrypt); reloco
+  has none of its own, so without one it does not compile. For the hardware of a chip, write a class like
+  `library_crypto`.
+
+Not here: pairing by NFC or a scanned code, signed writes, and an address of this device that changes. It agrees with the
+examples of the specification, and has been tried with Google's Bumble in both roles, with no digits, compared digits and
+typed digits.
 
 ## `raft.hpp`
 

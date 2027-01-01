@@ -750,6 +750,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_cddl.cpp
         tests/test_xml.cpp
         tests/test_ble.cpp
+        tests/test_ble_security.cpp
         tests/test_grouped_list.cpp
         tests/test_bit_set.cpp
         tests/test_unpack.cpp
@@ -876,7 +877,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
             tests/test_post_quantum.cpp tests/test_lms.cpp
             tests/test_noise.cpp tests/test_ssh.cpp tests/test_ssh_client.cpp tests/test_io_ssh.cpp
             tests/test_http_parts.cpp
-            tests/test_jwt.cpp tests/test_cmac.cpp
+            tests/test_jwt.cpp tests/test_cmac.cpp tests/test_ble_security.cpp
             tests/test_one_time_password.cpp)
         target_link_libraries(${target} PRIVATE jplcz_reloco GTest::gtest_main ${libraries})
         target_include_directories(${target} SYSTEM PRIVATE ${includes})

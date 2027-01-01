@@ -28,8 +28,8 @@
  *   its name and appearance, and the rest follows in order.
  * - `gatt_server` answers what the other side asks. Values come from the application, when they are asked for.
  * - `gatt_client` asks: for services, characteristics and values. One question at a time, as ATT has it.
- * - Not here: included services, signed writes, and everything that needs an encrypted connection. Whoever is near can
- *   read and write; protect what matters in the values themselves.
+ * - Whoever is near can read and write, except what has a `protection`: that needs a host with `ble_security.hpp`.
+ * - Not here: included services and signed writes.
  */
 
 #include "array.hpp"
@@ -57,6 +57,7 @@ enum class att_error : std::uint8_t {
   read_not_permitted = 0x02,
   write_not_permitted = 0x03,
   invalid_pdu = 0x04,
+  insufficient_authentication = 0x05, ///< It needs a better `protection`: phones pair then.
   request_not_supported = 0x06,
   invalid_offset = 0x07,
   prepare_queue_full = 0x09,
@@ -81,12 +82,21 @@ enum property : std::uint8_t {
   return static_cast<property>(static_cast<unsigned>(a) | static_cast<unsigned>(b));
 }
 
+/** @brief What a connection is worth; see `ble_security.hpp`. */
+enum class protection : std::uint8_t {
+  none,
+  encrypted,     ///< Nobody can listen who was not there when the two devices paired.
+  authenticated, ///< And a person made sure that nobody was between them.
+};
+
 /** @brief A value of a service. */
 struct RELOCO_POINTER characteristic {
   std::uint16_t id{0}; ///< One's own number for it, which the application is asked with; each only once.
   uuid type{};
   property properties{read};
   string_view description{}; ///< For people, if there is one.
+  /** @brief What a connection has to have to read it, to write it and to be told of it. */
+  protection needs{protection::none};
 };
 /** @brief Values that belong together. */
 struct RELOCO_POINTER service {
@@ -378,6 +388,10 @@ template <std::size_t Subscriptions> struct gatt_peer {
   link_id link{0};
   std::uint16_t mtu{detail::least_mtu};
   array<std::uint8_t, Subscriptions> wants{}; // 1: notifications, 2: indications
+  protection has{protection::none};
+
+  /** @brief Whether it may have the value of @p c. */
+  [[nodiscard]] bool may(const characteristic &c) const noexcept { return has >= c.needs; }
 };
 
 /** @brief Answers what other devices ask about the values of this one. */
@@ -544,6 +558,9 @@ private:
     if ((static_cast<unsigned>(a.of->properties) & ble::read) == 0) {
       return refuse(att_error::read_not_permitted);
     }
+    if (!peer.may(*a.of)) {
+      return refuse(att_error::insufficient_authentication);
+    }
     const read_result n = app.read(peer.link, a.of->id, offset, out);
     return n && *n > out.size() ? refuse(att_error::unlikely) : n;
   }
@@ -563,6 +580,9 @@ private:
       if (((how & 1U) != 0 && (can & notify) == 0) || ((how & 2U) != 0 && (can & indicate) == 0)) {
         return att_error::value_not_allowed;
       }
+      if (!peer.may(*a->of)) {
+        return att_error::insufficient_authentication;
+      }
       if (a->order >= N) {
         return att_error::insufficient_resources;
       }
@@ -575,6 +595,9 @@ private:
     if (a->what != kind::value ||
         (static_cast<unsigned>(a->of->properties) & (request ? ble::write : write_without_response)) == 0) {
       return att_error::write_not_permitted;
+    }
+    if (!peer.may(*a->of)) {
+      return att_error::insufficient_authentication;
     }
     return app.write(peer.link, a->of->id, value);
   }
@@ -733,6 +756,9 @@ private:
     }
     if (a->what != kind::value || (static_cast<unsigned>(a->of->properties) & ble::write) == 0) {
       return error(out, 0x16, handle, att_error::write_not_permitted);
+    }
+    if (!peer.may(*a->of)) {
+      return error(out, 0x16, handle, att_error::insufficient_authentication);
     }
     if (writer_ != peer.link) {
       if (writer_.has_value()) { // another connection has the room
