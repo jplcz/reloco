@@ -44,6 +44,12 @@ Each demo is also its own individually buildable target (`scoped_workers`,
 it is only added as a build target when Boost is found, and is skipped
 (with no error) otherwise.
 
+## `wasm_doom/`
+
+Doom as a plugin in WebAssembly, with sound, in a window of SDL 3: `python3 demos/wasm_doom/play.py` downloads it, builds the demo
+and starts it. A separate project, which the above targets never build. See
+[`wasm_doom/README.md`](wasm_doom/README.md).
+
 ## `malloc_interposer/`
 
 A separate, standalone CMake project (not `add_subdirectory()`-ed from

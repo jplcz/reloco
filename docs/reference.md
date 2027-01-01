@@ -6530,7 +6530,8 @@ enum : std::uint32_t { log_text };
 const reloco::array<wasm::host_function, 1> mine{{{"env", "log", "ii>", log_text}}}; // gets two i32, gives nothing
 auto run = wasm::instance::make(*plugin, {mine}, more_words, memory);
 
-run->begin(*plugin->find_function("draw"), 320, 240);
+const auto draw = plugin->find_function("draw");             // result<function_id>
+if (draw) run->begin(*draw, 320, 240);
 const auto how = run->finish(1'000'000, [&](std::uint32_t, wasm::instance &i) {
   const auto text = i.bytes(i.argument<std::uint32_t>(0), i.argument<std::uint32_t>(1));
   return text && log(*text) && i.give();                    // false: the plugin is over
@@ -6549,6 +6550,7 @@ if (how == wasm::stop::done) use(run->returned<std::int32_t>());
 - Floats work everywhere, and have the same bits everywhere. Without `RELOCO_ENABLE_FLOAT` they are calculated with
   integers, and no register for floats is touched; pass them as `fixed_point`: `wasm::value::f32(x)` and
   `returned<reloco::fixed_point<std::int32_t, 16>>()`.
+- [`demos/wasm_doom`](../demos/wasm_doom/README.md) plays Doom with it.
 - Not here: vectors (SIMD), threads, exceptions, garbage collection, 64-bit addresses, tail calls, WASI, and modules
   that use each other's things. Limits: functions of 1 MiB with 16383 locals, and 255 parameters or results.
 
