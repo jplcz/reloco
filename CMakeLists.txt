@@ -835,6 +835,9 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
 
     target_link_libraries(jplcz_reloco_tests PRIVATE jplcz_reloco GTest::gtest_main ${CMAKE_DL_LIBS})
     jplcz_reloco_enable_warnings(jplcz_reloco_tests)
+    # The tests have text such as "\u4F60" in them. MSVC stores it in the code page of the computer,
+    # where it may become a question mark; GCC and Clang store UTF-8.
+    target_compile_options(jplcz_reloco_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     gtest_discover_tests(jplcz_reloco_tests)
 
     # inflate.hpp/lz4.hpp against the reference libraries, when installed: its own optional

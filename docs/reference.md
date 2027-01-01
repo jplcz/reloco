@@ -4486,6 +4486,9 @@ begins, `grapheme_count` counts them, and `grapheme_breaker` takes code points o
 UTF-8, of Unicode 17.0, checked with all cases of its `GraphemeBreakTest.txt`. Nothing is allocated, and all of it is
 `constexpr`. The tables are made by `scripts/gen-unicode-tables.py`.
 
+With MSVC, compile with `/utf-8` if your program has such text in ordinary string literals: without it, `"\u4F60"` is
+stored in the code page of the computer, and may become a question mark. This applies to all headers that take UTF-8.
+
 ## `unicode_lines.hpp`
 
 `include/reloco/unicode_lines.hpp`
