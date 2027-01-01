@@ -1892,7 +1892,9 @@ public:
       }
 
     this->head_ = (this->head_ == 0) ? this->cap_ - 1 : this->head_ - 1;
-    static_cast<T *>(this->data_)[this->head_] = value;
+    RELOCO_UNSAFE("head is below cap_, and there is room for one more, ensured above") {
+      static_cast<T *>(this->data_)[this->head_] = value;
+    }
     ++this->len_;
 
     return {};

@@ -446,7 +446,7 @@ private:
     // What is on the way is only known to fit after a whole key was compared.
     const std::size_t common = detail::text_common(leaves_[similar(text)].key.view(), text);
     slot_id s = root;
-    while (!slots_[s].is_leaf() && slots_[s].at <= 2 * common) {
+    while (!slots_[s].is_leaf() && (std::size_t{slots_[s].at} + 1U) / 2U <= common) {
       const slot &b = slots_[s];
       if (const optional<slot_id> ended = below_of(b, 0)) {
         f(leaf_id(slots_[*ended].to));
