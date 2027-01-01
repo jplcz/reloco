@@ -12,6 +12,7 @@
 - `unicode_lines.hpp`: where lines of text may end, in all scripts, and text cut into lines that fit.
 - `unicode_normalize.hpp`: the normalization forms of Unicode (NFC, NFD, NFKC, NFKD).
 - `unicode_bidi.hpp`: the order in which text is shown that has Hebrew or Arabic in it (UAX #9).
+- `json_schema.hpp`: whether a JSON or CBOR document is as a JSON Schema has it (draft 2020-12), and what is wrong where.
 - `regex_options::utf8` and `regex::assign`: patterns over whole characters of UTF-8 instead of bytes.
 
 ### Fixed

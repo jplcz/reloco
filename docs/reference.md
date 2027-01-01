@@ -244,6 +244,7 @@ where, not a tutorial.
 | `base32.hpp` | `base32_encode`, `base32_decode` | Base32 (RFC 4648), also as people type it |
 | `cms.hpp`, `cms_verify.hpp`, `cms_sign.hpp` | `cms_signed_data`, `cms_check_signature`, `cms_sign` | Signed messages (CMS, PKCS #7): `.p7s` files, S/MIME, signed firmware |
 | `json_pointer.hpp` | `json_at`, `json_patch`, `json_merge_patch`, `json_equivalent` | Places in a `json` by text, and patches |
+| `json_schema.hpp` | `json_schema`, `json_schema_verdict`, `json_schema_document` | Whether a JSON or CBOR document is as a JSON Schema has it (draft 2020-12), and what is wrong where |
 | `xz.hpp` | `xz_decompress`, `lzma_decompress`, `xz_uncompressed_size` | Decompresses .xz and .lzma |
 | `brotli.hpp` | `brotli_decompress` | Decompresses Brotli |
 | `tar.hpp` | `tar_reader`, `tar_writer`, `read_tar_header` | Tar archives, without allocating |
@@ -4532,6 +4533,24 @@ instead of a bracket that goes from right to left.
 UTF-8, of Unicode 17.0, checked with all of its `BidiTest.txt` and `BidiCharacterTest.txt`. The tables take 14 KB. It
 takes 20 bytes of memory for each code point while it works, and one for each byte afterwards. Text that is made to be
 difficult, with brackets and isolates in each other, does not make it slow.
+
+## `json_schema.hpp`
+
+`include/reloco/json_schema.hpp`
+
+```cpp
+auto schema = reloco::json_schema::compile(*reloco::json::parse(text), {}, alloc);
+auto verdict = schema->check(document, alloc);    // valid; or instance "/port", schema "#/properties/port/maximum"
+```
+
+JSON Schema says how a document has to be: which properties it has, of which types, and with which values. `compile`
+turns a schema of draft 2020-12 into tables, once; `accepts` and `check` can then be used from several threads. Other
+documents that it refers to are given to `compile`: nothing is ever downloaded.
+
+It was checked with the official test suite. What is missing: `\p` and letters beyond ASCII within brackets in
+patterns, which `compile` refuses, and vocabularies of one's own. `format` is not checked. A document cannot make it
+recurse or run for ever; `json_schema_limits` says how much work is too much. Without `RELOCO_ENABLE_FLOAT`, JSON
+numbers with a point cannot be read, but CBOR's can, and are compared exactly.
 
 ## `text_map<T>`
 

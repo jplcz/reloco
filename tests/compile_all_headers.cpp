@@ -502,6 +502,7 @@
 #include <reloco/intrusive_splay_tree.hpp>
 #include <reloco/io/stun.hpp>
 #include <reloco/json_pointer.hpp>
+#include <reloco/json_schema.hpp>
 #include <reloco/jwk.hpp>
 #include <reloco/jwt.hpp>
 #include <reloco/lin.hpp>
