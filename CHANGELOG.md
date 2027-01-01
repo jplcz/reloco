@@ -17,6 +17,7 @@
 ### Fixed
 
 - `regex`: a repeated letter beyond ASCII (`é+`) repeats as a whole, not only its last byte.
+- `json_equivalent`, and with it `test` of `json_patch`, compares numbers by value: 1 is 1.0 (RFC 6902).
 
 ## v0.16.0
 

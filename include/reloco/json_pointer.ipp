@@ -360,6 +360,10 @@ RELOCO_API bool json_equivalent(const json &a, const json &b) noexcept {
   };
   // Objects are compared entry by entry; here, only whether `y` has a key that `x` does not have.
   const auto alike = [](const json &x, const json &y) noexcept {
+    const auto number = detail::json_number::of(x);
+    if (const auto other = detail::json_number::of(y); number && other) {
+      return number->compare(*other) == 0;
+    }
     if (!x.is_object() || !y.is_object()) {
       return impl::shallow_equal(x, y);
     }

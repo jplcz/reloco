@@ -23,6 +23,7 @@
  */
 
 #include "detail/compat.hpp"
+#include "detail/json_number.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "json.hpp"
@@ -53,8 +54,8 @@ namespace reloco {
 /** @brief Sets in @p document what is in @p changes, and removes what is null there. Fails only without memory. */
 [[nodiscard]] RELOCO_API result<void> json_merge_patch(json &document, const json &changes) noexcept;
 
-/** @brief Whether both say the same, whatever the order of keys. (`==` minds the order.) Of entries with the
- * same key, only the last one counts, as for a lookup. */
+/** @brief Whether both say the same, whatever the order of keys and the types of numbers: 1 is 1.0. (`==` minds both.)
+ * Of entries with the same key, only the last one counts, as for a lookup. */
 [[nodiscard]] RELOCO_API bool json_equivalent(const json &a, const json &b) noexcept;
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS

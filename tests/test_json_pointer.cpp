@@ -180,6 +180,14 @@ TEST(JsonPointer, Equivalent) {
   const auto inner = reloco::json_at(a, "/a/1");
   ASSERT_TRUE(inner);
   EXPECT_TRUE(reloco::json_equivalent(*inner, doc(R"({"c":[],"b":2})")));
+  // Numbers by value, whatever their type is; here as the bits of 2.0, -0.0, 2^63 and 0.5.
+  EXPECT_TRUE(reloco::json_equivalent(json(2), json::from_float_bits(0x4000000000000000U)));
+  EXPECT_TRUE(reloco::json_equivalent(json(0), json::from_float_bits(0x8000000000000000U)));
+  EXPECT_TRUE(reloco::json_equivalent(json(std::uint64_t{1} << 63U), json::from_float_bits(0x43E0000000000000U)));
+  EXPECT_FALSE(
+      reloco::json_equivalent(json((std::uint64_t{1} << 63U) + 1U), json::from_float_bits(0x43E0000000000000U)));
+  EXPECT_FALSE(reloco::json_equivalent(json(0), json::from_float_bits(0x3FE0000000000000U)));
+  EXPECT_FALSE(reloco::json_equivalent(json(1), json(true)));
 }
 
 // Of entries with the same key, the last one is what a lookup finds: only that one counts.
