@@ -758,6 +758,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_stun.cpp
         tests/test_qr_code.cpp
         tests/test_bpf.cpp
+        tests/test_wasm.cpp
         tests/test_jpeg.cpp
         tests/test_pictures.cpp
         tests/test_shamir.cpp
@@ -1010,6 +1011,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_quaternion.cpp
         tests/test_random.cpp
         tests/test_type_id.cpp
+        tests/test_wasm.cpp
     )
     target_link_libraries(jplcz_reloco_float_tests PRIVATE jplcz_reloco GTest::gtest_main)
     target_compile_definitions(jplcz_reloco_float_tests PRIVATE RELOCO_ENABLE_FLOAT)

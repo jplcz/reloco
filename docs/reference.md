@@ -200,6 +200,7 @@ where, not a tutorial.
 | `flash_files.hpp` | `flash_files<Flash>`, `flash_file` | A small file system in flash memory that survives a loss of power and wears all sectors alike |
 | `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |
 | `bpf.hpp` | `bpf_verifier<Most>`, `bpf_machine<Depth>`, `bpf_region`, `bpf_calls` | Checks and runs BPF programs that nobody has to trust |
+| `wasm.hpp` | `wasm::program`, `wasm::instance`, `wasm::host_function`, `wasm::value` | Plugins in WebAssembly that nobody has to trust: an interpreter with fixed memory and a number of steps |
 | `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
 | `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for fixed point, and floating point with `RELOCO_ENABLE_FLOAT` |
 | `fft.hpp` | `fft<T, N>`, `real_fft<T, N>`, `hann_window`, `power` | The frequencies in a signal, for fixed point, and floating point with `RELOCO_ENABLE_FLOAT`, with tables made by the compiler |
@@ -6513,6 +6514,43 @@ auto verdict = machine.run(*program, memory, 10000);        // result<std::uint6
 - `verify` refuses what makes no sense, and tells where. Unlike Linux it does not prove that all accesses are good:
   they are looked at when they happen, and end the program with `permission_denied`.
 - All instructions up to version 4 (`-mcpu=v4`), but not the old packet loads and references to maps.
+
+## `wasm.hpp`
+
+`include/reloco/wasm.hpp`
+
+Runs plugins that nobody has to trust, in a program, a firmware or a kernel: WebAssembly 2.0, as clang, Rust, Zig and
+others make it. It is an interpreter; nothing is allocated, and nothing recurses.
+
+```cpp
+namespace wasm = reloco::wasm;
+auto plugin = wasm::program::load(code, words);             // expected<program, problem>: all of it is looked at
+
+enum : std::uint32_t { log_text };
+const reloco::array<wasm::host_function, 1> mine{{{"env", "log", "ii>", log_text}}}; // gets two i32, gives nothing
+auto run = wasm::instance::make(*plugin, {mine}, more_words, memory);
+
+run->begin(*plugin->find_function("draw"), 320, 240);
+const auto how = run->finish(1'000'000, [&](std::uint32_t, wasm::instance &i) {
+  const auto text = i.bytes(i.argument<std::uint32_t>(0), i.argument<std::uint32_t>(1));
+  return text && log(*text) && i.give();                    // false: the plugin is over
+});
+if (how == wasm::stop::done) use(run->returned<std::int32_t>());
+```
+
+- A plugin can calculate, use its own memory, and call the functions that you give it. Each access is checked; what
+  goes wrong is a `trap`, which ends only the plugin. Results are there only after `stop::done`.
+- It costs the memory and the words that you give, and the steps that you allow. `run(steps)` comes back after so many,
+  and goes on when it is called again; so a plugin that never ends stops nothing, and your functions can take their
+  time before they `give` an answer.
+- If a module has a function that runs first (`start`), `make` has begun it: `run` or `finish` it before `begin`.
+- `words_for(stack)` and `memory_size()` tell how much an instance needs. The module itself can stay in flash. A page
+  of memory has 64 KiB; linked with `-Wl,--page-size=1` (LLVM 21 or newer) a plugin has only the bytes that it needs.
+- Floats work everywhere, and have the same bits everywhere. Without `RELOCO_ENABLE_FLOAT` they are calculated with
+  integers, and no register for floats is touched; pass them as `fixed_point`: `wasm::value::f32(x)` and
+  `returned<reloco::fixed_point<std::int32_t, 16>>()`.
+- Not here: vectors (SIMD), threads, exceptions, garbage collection, 64-bit addresses, tail calls, WASI, and modules
+  that use each other's things. Limits: functions of 1 MiB with 16383 locals, and 255 parameters or results.
 
 ## `jpeg.hpp`
 

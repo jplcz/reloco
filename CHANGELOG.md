@@ -24,6 +24,8 @@
   central.
 - `ble_security.hpp`, `ble_crypto.hpp`: pairing (LE Secure Connections only), encrypted connections, remembered devices
   and values that need them, with a crypto library of your choice.
+- `wasm.hpp`: runs plugins in WebAssembly that nobody has to trust, with fixed memory and a limited number of steps.
+  Floats work without a processor that has them.
 - `regex_options::utf8` and `regex::assign`: patterns over whole characters of UTF-8 instead of bytes.
 
 ### Fixed

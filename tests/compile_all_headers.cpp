@@ -354,6 +354,7 @@
 #include <reloco/volatile_cell.hpp>
 #include <reloco/wait_group.hpp>
 #include <reloco/waker.hpp>
+#include <reloco/wasm.hpp>
 #include <reloco/watch.hpp>
 #include <reloco/wav.hpp>
 #include <reloco/windows/dynamic_library.hpp>
