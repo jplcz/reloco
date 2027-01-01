@@ -61,6 +61,7 @@
 #include <reloco/canopen.hpp>
 #include <reloco/cbor.hpp>
 #include <reloco/cbor_item.hpp>
+#include <reloco/cddl.hpp>
 #include <reloco/channel.hpp>
 #include <reloco/checked.hpp>
 #include <reloco/checked_value.hpp>

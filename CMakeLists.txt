@@ -745,6 +745,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_yaml.cpp
         tests/test_json_pointer.cpp
         tests/test_json_schema.cpp
+        tests/test_cddl.cpp
         tests/test_grouped_list.cpp
         tests/test_bit_set.cpp
         tests/test_unpack.cpp

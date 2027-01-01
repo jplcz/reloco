@@ -245,6 +245,7 @@ where, not a tutorial.
 | `cms.hpp`, `cms_verify.hpp`, `cms_sign.hpp` | `cms_signed_data`, `cms_check_signature`, `cms_sign` | Signed messages (CMS, PKCS #7): `.p7s` files, S/MIME, signed firmware |
 | `json_pointer.hpp` | `json_at`, `json_patch`, `json_merge_patch`, `json_equivalent` | Places in a `json` by text, and patches |
 | `json_schema.hpp` | `json_schema`, `json_schema_verdict`, `json_schema_document` | Whether a JSON or CBOR document is as a JSON Schema has it (draft 2020-12), and what is wrong where |
+| `cddl.hpp` | `cddl`, `cddl_verdict`, `cddl_limits` | Whether CBOR is as a CDDL specification has it (RFC 8610), and what is wrong where |
 | `xz.hpp` | `xz_decompress`, `lzma_decompress`, `xz_uncompressed_size` | Decompresses .xz and .lzma |
 | `brotli.hpp` | `brotli_decompress` | Decompresses Brotli |
 | `tar.hpp` | `tar_reader`, `tar_writer`, `read_tar_header` | Tar archives, without allocating |
@@ -4551,6 +4552,23 @@ It was checked with the official test suite. What is missing: `\p` and letters b
 patterns, which `compile` refuses, and vocabularies of one's own. `format` is not checked. A document cannot make it
 recurse or run for ever; `json_schema_limits` says how much work is too much. Without `RELOCO_ENABLE_FLOAT`, JSON
 numbers with a point cannot be read, but CBOR's can, and are compared exactly.
+
+## `cddl.hpp`
+
+`include/reloco/cddl.hpp`
+
+```cpp
+auto spec = reloco::cddl::compile("reading = {name: tstr .size (1..20), celsius: -50..150, ? tags: [+ tstr]}", {}, alloc);
+auto verdict = spec->check(bytes, alloc);    // valid; or the offset in the CBOR, and the line of the specification
+```
+
+CDDL is the notation in which RFCs describe their CBOR: COSE, CWT, SUIT, SenML and others can be taken as they are.
+`compile` turns a specification into tables, once; `accepts` and `check` can then be used from several threads, and read
+CBOR as it came, without making a tree of it first. It knows RFC 8610, the grammar of RFC 9682, and of RFC 9165 `.plus`
+for integers, `.cat`, `.det` and `.feature`. `.abnf` and other control operators are errors of `compile`.
+
+A choice takes the first that fits, and a repetition all that it can get, as the RFC has it: `[* int, int]` fits
+nothing. CBOR cannot make it recurse or run for ever; `cddl_limits` says how much work is too much.
 
 ## `text_map<T>`
 
