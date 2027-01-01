@@ -9,6 +9,12 @@
 - `civil_time::to_rfc3339(offset_minutes)`.
 - `decimal.hpp`: numbers of up to 38 digits for money and measurements, exact or rounded in the way that you say.
 
+### Fixed
+
+- `quic.hpp`: three ways in which a connection could hang until the idle timeout: a damaged or made-up first packet kept
+  the real client out; a server hello was lost while the window was full; the server changed keys while its last word of
+  the handshake was lost.
+
 ## v0.17.0
 
 ### Added

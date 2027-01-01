@@ -329,13 +329,15 @@ public:
     return begin(micros(now));
   }
 
-  /** @brief A datagram that came, which is changed. An error is for a server's first one only: it begins nothing. */
+  /** @brief A datagram that came, which is changed. An error is for a server's first one only: it begins nothing, as
+   * nothing in it is from a client, and another one may. */
   [[nodiscard]] result<void> handle(span<std::byte> datagram, instant now) noexcept {
     const std::uint64_t t = micros(now);
     if (state_ == state::closed) {
       return {};
     }
-    if (!begun_) {
+    const bool is_first = !begun_;
+    if (is_first) {
       const auto head = packet_head::parse(datagram, id_size);
       if (!head || head->kind != packet_kind::initial || head->version != version_1 ||
           datagram.size() < datagram_size || head->to.size() < 8) {
@@ -355,6 +357,14 @@ public:
       const std::size_t size = head->size;
       any = take_packet(*head, datagram.first(size), t) || any;
       datagram = datagram.subspan(size);
+    }
+    if (is_first && !heard_ && state_ == state::open) {
+      // Damaged or made up. What it says must not keep the real client out.
+      begun_ = false;
+      bytes_in_ = 0;
+      spaces_[0].opens.reset();
+      spaces_[0].seals.reset();
+      return reloco::unexpected(error::bad_message);
     }
     if (state_ == state::closing && any) {
       close_due_ = true;
@@ -657,11 +667,11 @@ private:
     link_.own_size_ = w.size();
     begun_ = true;
     ends_at_ = t + idle();
-    RELOCO_RETURN_IF_ERROR(tls_.begin(link_));
     if (link_.side_ == side::client) {
+      RELOCO_RETURN_IF_ERROR(tls_.begin(link_));
       advance(t);
     }
-    return {};
+    return {}; // a server's TLS begins when it has heard the client
   }
   /** @brief A transport parameter. */
   static void put(writer &w, std::uint64_t id, std::uint64_t v) noexcept {
@@ -988,6 +998,10 @@ private:
     if (link_.side_ == side::client && !heard_) {
       their_id_ = head.from; // the server's own choice
     }
+    if (link_.side_ == side::server && !heard_ && !tls_.begin(link_)) { // not before, as this is from a client
+      fail(reason::internal, t);
+      return false;
+    }
     heard_ = true;
     ends_at_ = t + idle();
     eliciting_out_ = false;
@@ -1054,7 +1068,9 @@ private:
     if (seen.number < phase_from_ && old_opens_) {
       return packet_keys::open_with(*old_opens_, packet, number_at, seen);
     }
-    if (!confirmed_ || seen.number < phase_from_) {
+    // Also before a client knows that the server has finished the handshake: what tells it may have been lost, and come
+    // again only with the new keys.
+    if (seen.number < phase_from_) {
       return reloco::unexpected(error::security_violation);
     }
     RELOCO_ASSIGN_OR_RETURN(const sha256_digest next, next_secret(their_secret_));
@@ -1602,6 +1618,13 @@ private:
       ++probe_count_;
       spaces_[where].probes = 2;
       spaces_[where].last_eliciting = t;
+      // What another sequence has to say goes, too (RFC 9002, 6.2.4). A hello that was lost would never be sent again
+      // if the window is full of what cannot be read without it.
+      for (std::size_t s = 0; s < 2; ++s) {
+        if (s != where && !spaces_[s].dropped && spaces_[s].seals && link_.out_[s].wants(never)) {
+          spaces_[s].probes = 1;
+        }
+      }
       // Something useful goes with it: what has waited longest.
       optional<detail::sent_packet &> oldest;
       for (detail::sent_packet &p : rooms_.packets) {
