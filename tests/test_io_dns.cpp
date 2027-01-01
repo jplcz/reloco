@@ -578,11 +578,19 @@ TEST_F(IoDnsTest, SearchesDomains) {
 }
 
 TEST_F(IoDnsTest, LongAnswersOverTcp) {
-  const auto l = io::tcp_listen(loopback());
-  ASSERT_TRUE(l);
-  auto u = io::udp_bind(where(*l));
-  ASSERT_TRUE(u);
-  server s{std::move(*u)};
+  // Another program may have the port for UDP. Those that are of no use stay open, so each is a new one.
+  std::vector<decltype(io::tcp_listen(loopback()))> listeners;
+  std::vector<server> servers;
+  while (servers.empty() && listeners.size() < 50) {
+    listeners.push_back(io::tcp_listen(loopback()));
+    ASSERT_TRUE(listeners.at(listeners.size() - 1));
+    if (auto u = io::udp_bind(where(*listeners.at(listeners.size() - 1)))) {
+      servers.push_back(server{std::move(*u)});
+    }
+  }
+  ASSERT_EQ(servers.size(), 1U);
+  server &s = servers.at(0);
+  auto &l = listeners.at(listeners.size() - 1);
   use(where(s.socket));
   const test_cell<outcome> got{};
   io::dns_lookup<reactor> op(r, config);
