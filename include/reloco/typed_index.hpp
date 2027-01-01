@@ -152,6 +152,7 @@ public:
   [[nodiscard]] auto end() const & noexcept RELOCO_LIFETIMEBOUND { return items_.end(); }
 
   [[nodiscard]] result<void> try_reserve(std::size_t size) noexcept { return items_.try_reserve(size); }
+  [[nodiscard]] std::size_t capacity() const noexcept { return items_.capacity(); }
   /** @brief Keeps the first @p size elements, if there are more. */
   void truncate(std::size_t size) noexcept {
     while (items_.size() > size) {

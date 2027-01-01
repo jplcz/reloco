@@ -248,4 +248,22 @@ TEST(TextMap, WithoutMemoryNothingChanges) {
   EXPECT_GT(failures, 0U);
 }
 
+TEST(TextMap, EraseIf) {
+  reloco::text_map<int> m(reloco::default_allocator());
+  for (int i = 0; i < 1000; ++i) {
+    const std::string key = std::to_string(i);
+    ASSERT_TRUE(m.try_insert(reloco::string_view(key.data(), key.size()), i));
+  }
+  EXPECT_EQ(m.erase_if([](reloco::string_view key, const int &v) noexcept { return key.size() == 2 || v % 3 == 0; }),
+            394U);
+  EXPECT_EQ(m.size(), 606U);
+  for (const auto e : m) {
+    EXPECT_TRUE(e.key.size() != 2 && e.value % 3 != 0);
+  }
+  EXPECT_EQ(m.erase_if([](reloco::string_view, const int &) noexcept { return true; }), 606U);
+  EXPECT_TRUE(m.empty());
+  ASSERT_TRUE(m.try_insert("1", 1));
+  EXPECT_TRUE(m.contains("1"));
+}
+
 } // namespace

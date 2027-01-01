@@ -241,6 +241,8 @@ where, not a tutorial.
 | `range_query.hpp` | `fenwick_tree`, `segment_tree`, `range_table`, `range_sum`, `range_min`, `range_max` | The sum, the least or anything else of a part of a sequence, in a few steps |
 | `text_search.hpp`, `suffix_array.hpp` | `substring_finder`, `pattern_set`, `pattern_scanner`, `suffix_array` | Search for one text, many texts at once, or often in one text |
 | `text_diff.hpp` | `diff`, `write_unified`, `apply_unified`, `edit_distance`, `closest` | What is different between two texts, as a list or a patch |
+| `crdt.hpp` | `crdt_map`, `crdt_counter`, `crdt_version` | Data that several devices change, also offline, and that is the same on all once they have heard from each other |
+| `crdt_text.hpp` | `crdt_text`, `crdt_text_change`, `crdt_text_anchor` | The same for a text that several people edit at once |
 | `text_buffer.hpp` | `text_buffer`, `text_range` | A long text that is edited anywhere in a few steps, with its lines |
 | `trace_context.hpp` | `trace_context`, `find_trace_state`, `set_trace_state` | Which request a piece of work belongs to, across services: the `traceparent` and `tracestate` headers |
 | `nmea.hpp` | `nmea::receiver`, `nmea::sentence`, `nmea::fix`, `nmea::motion`, `nmea::writer` | The sentences of GPS receivers and ship instruments (NMEA 0183), without floating point |
@@ -4631,7 +4633,7 @@ if (auto e = commands.longest_prefix(line)) run(e->value);
   there is no hash for which somebody could choose slow keys.
 - **`with_prefix`, `from`, `between`, `begin`:** ranges of keys, in order; `first` and `last`.
 - **`longest_prefix`, `for_each_prefix`:** the keys that a text begins with, for routes and rules.
-- **`try_insert`, `try_assign`, `erase`, `take`, `erase_prefix`:** if memory runs out nothing has changed, and removing
+- **`try_insert`, `try_assign`, `erase`, `take`, `erase_prefix`, `erase_if`:** if memory runs out nothing has changed, and removing
   needs none. Places of removed keys are used again.
 
 It finds a key a little faster than a `btree_map<string, T>` (76 instead of 119 ns with 3000 commands, 279 instead of
@@ -6004,6 +6006,55 @@ reloco::jump_hash(reloco::hash_one(name), 16);                                  
 ```
 
 With `pick_node` (rendezvous hashing) any of them may go; `jump_hash` is faster for many, but only the last one can go.
+
+## `crdt.hpp`
+
+`include/reloco/crdt.hpp`
+
+Data that several devices change, each for itself and also without a connection, and that is the same on all once they
+have heard from each other, in whatever order and however often.
+
+```cpp
+reloco::crdt_map settings(my_number, alloc);               // each device has a number that no other one has
+(void)settings.try_set("name", value);
+(void)settings.try_encode_since(their_version, message);   // for a device that has sent its settings.version()
+auto changed = settings.try_merge(message);                // there: result<bool>, whether something was new
+```
+
+- **`crdt_map`:** bytes for text keys, of which the last change counts. The last one is that whose device had heard of
+  more changes, so no clock is needed, and what came after another change always wins. With empty values it is a set.
+  Removed keys leave a note until `forget_removed` is told what all devices know.
+- **`crdt_counter`:** the sum of what each device has added.
+- **`crdt_version`:** of which changes something knows, to ask for what is missing. A message that begins later than that
+  is refused with `invalid_state`, so nothing is lost without notice.
+
+Two devices must never have the same number, and one that went back to an old copy needs a new one: draw it from 64
+random bits. Messages must come from devices that you trust to belong to the group; a damaged one is refused or changes
+values, and does nothing worse. After an error nothing has changed.
+
+## `crdt_text.hpp`
+
+`include/reloco/crdt_text.hpp`
+
+A text that several people edit at once, each on a device of their own.
+
+```cpp
+reloco::crdt_text text(my_number, alloc);
+(void)text.try_insert(0, "Hello");
+(void)text.try_encode_since(their_version, message);       // what the device with that try_version() does not know
+auto r = text.try_merge(message, [&](const reloco::crdt_text_change &c) noexcept {
+  (void)shown.try_replace(c.at, c.at + c.erased, c.inserted); // such as a text_buffer
+});
+```
+
+- **Order:** what one types in one go stays together, in either direction, also if others type at the same place (the
+  order of Fugue, by Weidner and Kleppmann).
+- **`anchor`, `position`:** a place that stays at its letter whatever others do, for cursors and comments.
+- **Saving:** `try_encode_since` with an empty version gives all of it; merge that into an empty text.
+- Positions are bytes. Keep to the borders of characters (`utf8.hpp`), and the text stays UTF-8.
+
+Erased text is kept, for those who have not heard of it. An edit takes 0.6 us in a text of 100000 edits, which is saved in
+280 KB and loaded in 20 ms.
 
 ## `text_buffer.hpp`
 

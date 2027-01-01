@@ -45,6 +45,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -300,6 +301,20 @@ public:
   [[nodiscard]] optional<T> take(string_view key) noexcept {
     const leaf_id i = leaf_of(key);
     return i.is_none() ? optional<T>() : remove(i);
+  }
+  /** @brief Removes all for which @p f says so, given the key and the value; how many there were. */
+  template <typename F> std::size_t erase_if(F f) noexcept {
+    static_assert(std::is_nothrow_invocable_r_v<bool, F &, string_view, const T &>, "text_map: f must be noexcept");
+    std::size_t n = 0;
+    for (leaf_id i = state_.first; !i.is_none();) {
+      const leaf_id next = leaves_[i].next;
+      if (f(leaves_[i].key.view(), std::as_const(*leaves_[i].value))) {
+        std::ignore = remove(i);
+        ++n;
+      }
+      i = next;
+    }
+    return n;
   }
   /** @brief Removes all keys that begin with @p prefix; how many there were. */
   std::size_t erase_prefix(string_view prefix) noexcept {
@@ -601,8 +616,7 @@ private:
     leaf &l = leaves_[i];
     const leaf_id next = l.next;
     const leaf_id previous = l.previous;
-    optional<T> value = std::move(l.value);
-    l.value.reset();
+    optional<T> value = l.value.take();
     l.key = string(alloc_);
     l.next = state_.free_leaf;
     l.previous = leaf_id{};

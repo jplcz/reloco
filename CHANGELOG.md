@@ -8,6 +8,9 @@
 - `measured_allocator.hpp`: counts what a part of a program takes from an allocator, and can limit it.
 - `zstd.hpp`, `zstd_compress.hpp`: dictionaries, for many small messages.
 - `text_map.hpp`: an ordered map for text keys, with completion and the longest key that a text begins with.
+- `crdt.hpp`, `crdt_text.hpp`: a counter, a map and a text that several devices change, also offline, and that are the
+  same on all once they have heard from each other.
+- `text_map::erase_if`.
 - `unicode_graphemes.hpp`: characters as people see them (grapheme clusters), and the columns of text on a terminal.
 - `unicode_lines.hpp`: where lines of text may end, in all scripts, and text cut into lines that fit.
 - `unicode_normalize.hpp`: the normalization forms of Unicode (NFC, NFD, NFKC, NFKD).

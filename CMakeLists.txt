@@ -768,6 +768,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_retry.cpp
         tests/test_io_field.cpp
         tests/test_text_map.cpp
+        tests/test_crdt.cpp
+        tests/test_crdt_text.cpp
         tests/test_unicode_bidi.cpp
         tests/test_unicode_graphemes.cpp
         tests/test_unicode_lines.cpp

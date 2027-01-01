@@ -89,6 +89,8 @@
 #include <reloco/container_ref_std.hpp>
 #include <reloco/coroutine.hpp>
 #include <reloco/crc.hpp>
+#include <reloco/crdt.hpp>
+#include <reloco/crdt_text.hpp>
 #include <reloco/cron.hpp>
 #include <reloco/data_event.hpp>
 #include <reloco/database.hpp>
