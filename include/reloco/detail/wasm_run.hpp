@@ -293,50 +293,88 @@ private:
     }
   }
   /** @brief Takes the jump @p at. */
-  RELOCO_ALWAYS_INLINE void take(registers &r, std::size_t at) const noexcept {
+  RELOCO_ALWAYS_INLINE void take(registers &r, std::uint32_t &pc, std::size_t &top, std::size_t at) const noexcept {
     const jump_entry j = jump_entry::from(known_[at]);
     const std::size_t to = r.values + j.height;
-    if (to + j.keep != r.top) {
+    if (to + j.keep != top) {
       if (j.keep == 1) {
-        stack_[to] = stack_[r.top - 1U];
+        stack_[to] = stack_[top - 1U];
       } else if (j.keep != 0) {
-        move_within(stack_, to, r.top - j.keep, j.keep);
+        move_within(stack_, to, top - j.keep, j.keep);
       }
-      r.top = to + j.keep;
+      top = to + j.keep;
     }
-    r.pc = r.start + j.pc;
+    pc = r.start + j.pc;
     r.jump = r.jumps + j.side;
   }
 
-  template <typename T> [[nodiscard]] static T load(span<const std::byte> bytes, std::size_t at) noexcept {
-    const auto some = bytes.subspan(at, sizeof(T));
-    RELOCO_UNSAFE("there are just as many bytes") { return unsafe_load<T, byte_order::little>(some); }
+  // GCC stops putting small functions into one as large as `work` unless it is told to.
+  template <typename T>
+  [[nodiscard]] RELOCO_ALWAYS_INLINE static T load(span<const std::byte> bytes, std::size_t at) noexcept {
+    RELOCO_ASSERT(at <= bytes.size() && bytes.size() - at >= sizeof(T), "wasm: a read beyond the end");
+    RELOCO_UNSAFE("there are as many bytes from at on") {
+      return unsafe_load<T, byte_order::little>(span<const std::byte>(bytes.data() + at, sizeof(T)));
+    }
+  }
+  [[nodiscard]] RELOCO_ALWAYS_INLINE static std::uint32_t low(span<const std::uint64_t> stack,
+                                                              std::size_t at) noexcept {
+    return static_cast<std::uint32_t>(stack[at]);
+  }
+  // What `work` has in variables of its own goes to the others, and comes back. These get values and no lambda that
+  // holds the variables, whose addresses would else be known outside of `work`.
+  RELOCO_ALWAYS_INLINE static void keep(registers &r, std::uint64_t &kept_steps, std::uint32_t pc, std::size_t top,
+                                        std::uint64_t steps) noexcept {
+    r.pc = pc;
+    r.top = top;
+    kept_steps = steps;
+  }
+  RELOCO_ALWAYS_INLINE static void again(const registers &r, std::uint64_t kept_steps, std::uint32_t &pc,
+                                         std::size_t &top, std::uint64_t &steps) noexcept {
+    pc = r.pc;
+    top = r.top;
+    steps = kept_steps;
+  }
+  /**
+   * @brief Whether the next instruction is @p next, and may be done at once, without going round the loop for it: that
+   * costs more than most of them do. It is a step as any other. Which ones follow each other most was counted in Doom.
+   */
+  [[nodiscard]] RELOCO_ALWAYS_INLINE static bool follows(span<const std::byte> code, std::uint32_t &pc,
+                                                         std::uint64_t &steps, unsigned next) noexcept {
+    if (steps == 0 || code[pc] != static_cast<std::byte>(next)) {
+      return false;
+    }
+    --steps;
+    ++pc;
+    return true;
   }
   /** @brief The place of @p size bytes at @p base and the offset in the code, if the memory has them. */
-  RELOCO_ALWAYS_INLINE optional<std::size_t> place(registers &r, std::uint64_t base, std::size_t size) const noexcept {
-    (void)read_u32(code_, r.pc); // how it is aligned says nothing
-    const std::uint64_t at = (base & 0xFFFFFFFFU) + read_u32(code_, r.pc);
+  RELOCO_ALWAYS_INLINE optional<std::size_t> place(std::uint32_t &pc, std::uint64_t base,
+                                                   std::size_t size) const noexcept {
+    (void)read_u32(code_, pc); // how it is aligned says nothing
+    const std::uint64_t at = (base & 0xFFFFFFFFU) + read_u32(code_, pc);
     return at > bytes_ || bytes_ - static_cast<std::size_t>(at) < size
                ? nullopt
                : optional<std::size_t>(static_cast<std::size_t>(at));
   }
   /** @brief Reads a number, and makes it as wide as @p To says. */
-  template <typename T, typename To> RELOCO_ALWAYS_INLINE bool read(registers &r) const noexcept {
-    std::uint64_t &v = stack_[r.top - 1U];
-    const auto at = place(r, v, sizeof(T));
+  template <typename T, typename To> RELOCO_ALWAYS_INLINE bool read(std::uint32_t &pc, std::size_t top) const noexcept {
+    std::uint64_t &v = stack_[top - 1U];
+    const auto at = place(pc, v, sizeof(T));
     if (at) {
       const auto raw = load<std::make_unsigned_t<T>>(memory_, *at);
       v = extend<T, To>(raw);
     }
     return at.has_value();
   }
-  template <typename T> RELOCO_ALWAYS_INLINE bool write(registers &r) const noexcept {
-    const std::uint64_t v = stack_[--r.top];
-    const std::uint64_t base = pop(r);
-    const auto at = place(r, base, sizeof(T));
+  template <typename T> RELOCO_ALWAYS_INLINE bool write(std::uint32_t &pc, std::size_t &top) const noexcept {
+    const std::uint64_t v = stack_[--top];
+    const std::uint64_t base = stack_[--top];
+    const auto at = place(pc, base, sizeof(T));
     if (at) {
-      const auto some = memory_.subspan(*at, sizeof(T));
-      RELOCO_UNSAFE("there are just as many bytes") { unsafe_store<byte_order::little>(some, static_cast<T>(v)); }
+      RELOCO_ASSERT(*at <= memory_.size() && memory_.size() - *at >= sizeof(T), "wasm: a write beyond the end");
+      RELOCO_UNSAFE("there are as many bytes from at on") {
+        unsafe_store<byte_order::little>(span<std::byte>(memory_.data() + *at, sizeof(T)), static_cast<T>(v));
+      }
     }
     return at.has_value();
   }
@@ -459,7 +497,9 @@ private:
   // The instructions for many bytes or references at once: nothing if they went well.
 
   /** @brief The last value, as 32 bits. */
-  [[nodiscard]] std::uint32_t pop(registers &r) const noexcept { return static_cast<std::uint32_t>(stack_[--r.top]); }
+  [[nodiscard]] RELOCO_ALWAYS_INLINE std::uint32_t pop(registers &r) const noexcept {
+    return static_cast<std::uint32_t>(stack_[--r.top]);
+  }
   [[nodiscard]] static bool is_within(std::uint64_t at, std::uint64_t count, std::uint64_t size) noexcept {
     return at <= size && count <= size - at;
   }
@@ -608,134 +648,184 @@ private:
   registers now_{};
 };
 
-inline stop machine::work(registers &r, std::uint64_t &steps) noexcept {
+inline stop machine::work(registers &r, std::uint64_t &kept_steps) noexcept {
+  if (r.function == 0) { // a function of the host was called, and has answered
+    return stop::done;
+  }
+  // What changes with each instruction has variables of its own, which the compiler can keep in registers of the
+  // processor: from memory, each instruction would wait for the one before it. `r` has them while others need them.
+  std::uint32_t pc = r.pc;
+  std::size_t top = r.top;
+  std::uint64_t steps = kept_steps;
   const span<const std::byte> code = code_;
   const span<std::uint64_t> stack = stack_;
-  const auto low = [&](std::size_t at) noexcept { return static_cast<std::uint32_t>(stack[at]); };
-  while (r.function != 0) {
+  for (;;) {
     if (steps == 0) {
+      keep(r, kept_steps, pc, top, steps);
       return stop::out_of_steps;
     }
     --steps;
-    const unsigned op = std::to_integer<unsigned>(code[r.pc++]);
+    const unsigned op = std::to_integer<unsigned>(code[pc++]);
     switch (op) {
     case 0x00:
+      keep(r, kept_steps, pc, top, steps);
       return trapped(trap::unreachable);
     case 0x01:
       break;
     case 0x02:
     case 0x03:
-      (void)read_signed(code, r.pc);
+      (void)read_signed(code, pc);
       break;
     case 0x04:
-      if (low(--r.top) != 0) {
-        (void)read_signed(code, r.pc);
+      if (low(stack, --top) != 0) {
+        (void)read_signed(code, pc);
         ++r.jump;
       } else {
-        take(r, std::size_t{r.jump});
+        take(r, pc, top, std::size_t{r.jump});
       }
       break;
     case 0x05: // the end of what comes before it
     case 0x0C:
-      take(r, std::size_t{r.jump});
+      take(r, pc, top, std::size_t{r.jump});
       break;
     case 0x0B:
-      if (r.pc > r.last) {
-        leave(r);
+      if (pc <= r.last) {
+        break;
+      }
+      [[fallthrough]];
+    case 0x0F:
+      keep(r, kept_steps, pc, top, steps);
+      leave(r);
+      again(r, kept_steps, pc, top, steps);
+      if (r.function == 0) {
+        return stop::done;
       }
       break;
     case 0x0D:
-      if (low(--r.top) != 0) {
-        take(r, std::size_t{r.jump});
+      if (low(stack, --top) != 0) {
+        take(r, pc, top, std::size_t{r.jump});
       } else {
-        (void)read_u32(code, r.pc);
+        (void)read_u32(code, pc);
         ++r.jump;
       }
       break;
     case 0x0E: {
-      const std::uint32_t count = read_u32(code, r.pc);
-      const std::size_t at = r.jump + std::min(pop(r), count);
-      take(r, at);
+      const std::uint32_t count = read_u32(code, pc);
+      const std::size_t at = r.jump + std::min(low(stack, --top), count);
+      take(r, pc, top, at);
       break;
     }
-    case 0x0F:
-      leave(r);
-      break;
     case 0x10: {
-      const std::uint32_t f = read_u32(code, r.pc);
-      if (const auto s = call(r, f, steps)) {
+      const std::uint32_t f = read_u32(code, pc);
+      keep(r, kept_steps, pc, top, steps);
+      if (const auto s = call(r, f, kept_steps)) {
         return *s;
       }
+      again(r, kept_steps, pc, top, steps);
     } break;
     case 0x11: {
-      const std::uint32_t type = read_u32(code, r.pc);
-      const auto all = references(read_u32(code, r.pc));
-      const std::uint32_t i = low(--r.top);
+      const std::uint32_t type = read_u32(code, pc);
+      const auto all = references(read_u32(code, pc));
+      const std::uint32_t i = low(stack, --top);
       if (i >= all.size()) {
+        keep(r, kept_steps, pc, top, steps);
         return trapped(trap::table_bounds);
       }
       if (all[i] == 0) {
+        keep(r, kept_steps, pc, top, steps);
         return trapped(trap::no_function);
       }
       const auto f = static_cast<std::uint32_t>(all[i] - 1U);
       const std::uint32_t is = function(f).type;
       if (is != type && !same_types(code, type_number(is), type_number(type))) {
+        keep(r, kept_steps, pc, top, steps);
         return trapped(trap::other_signature);
       }
-      if (const auto s = call(r, f, steps)) {
+      keep(r, kept_steps, pc, top, steps);
+      if (const auto s = call(r, f, kept_steps)) {
         return *s;
       }
+      again(r, kept_steps, pc, top, steps);
       break;
     }
     case 0x1A:
-      --r.top;
+      --top;
       break;
     case 0x1C:
-      r.pc += 2;
+      pc += 2;
       [[fallthrough]];
     case 0x1B:
-      r.top -= 2;
-      if (low(r.top + 1U) == 0) {
-        stack[r.top - 1U] = stack[r.top];
+      top -= 2;
+      if (low(stack, top + 1U) == 0) {
+        stack[top - 1U] = stack[top];
       }
       break;
-    case 0x20:
-      stack[r.top++] = stack[r.locals + read_u32(code, r.pc)];
+    case 0x6A: // i32.add
+      --top;
+      stack[top - 1U] = static_cast<std::uint32_t>(low(stack, top - 1U) + low(stack, top));
+      if (!follows(code, pc, steps, 0x21)) {
+        break;
+      }
+      [[fallthrough]];
+    case 0x21: // local.set
+      stack[r.locals + read_u32(code, pc)] = stack[--top];
+      if (!follows(code, pc, steps, 0x20)) {
+        break;
+      }
+      [[fallthrough]];
+    case 0x20: // local.get
+      stack[top++] = stack[r.locals + read_u32(code, pc)];
+      if (!follows(code, pc, steps, 0x41)) {
+        break;
+      }
+      [[fallthrough]];
+    case 0x41: { // i32.const
+      const auto v = static_cast<std::uint32_t>(read_signed(code, pc));
+      if (follows(code, pc, steps, 0x6A)) {
+        stack[top - 1U] = static_cast<std::uint32_t>(low(stack, top - 1U) + v);
+        break;
+      }
+      stack[top++] = v;
+      if (follows(code, pc, steps, 0x28) && !read<std::uint32_t, std::uint32_t>(pc, top)) {
+        keep(r, kept_steps, pc, top, steps);
+        return trapped(trap::memory_bounds);
+      }
       break;
-    case 0x21:
-      stack[r.locals + read_u32(code, r.pc)] = stack[--r.top];
-      break;
+    }
     case 0x22:
-      stack[r.locals + read_u32(code, r.pc)] = stack[r.top - 1U];
+      stack[r.locals + read_u32(code, pc)] = stack[top - 1U];
       break;
     case 0x23:
-      stack[r.top++] = value_of_global(read_u32(code, r.pc));
+      stack[top++] = value_of_global(read_u32(code, pc));
       break;
     case 0x24:
-      value_of_global(read_u32(code, r.pc)) = stack[--r.top];
+      value_of_global(read_u32(code, pc)) = stack[--top];
       break;
     case 0x25: {
-      const auto all = references(read_u32(code, r.pc));
-      const std::uint32_t i = low(r.top - 1U);
+      const auto all = references(read_u32(code, pc));
+      const std::uint32_t i = low(stack, top - 1U);
       if (i >= all.size()) {
+        keep(r, kept_steps, pc, top, steps);
         return trapped(trap::table_bounds);
       }
-      stack[r.top - 1U] = all[i];
+      stack[top - 1U] = all[i];
       break;
     }
     case 0x26: {
-      const auto all = references(read_u32(code, r.pc));
-      r.top -= 2;
-      const std::uint32_t i = low(r.top);
+      const auto all = references(read_u32(code, pc));
+      top -= 2;
+      const std::uint32_t i = low(stack, top);
       if (i >= all.size()) {
+        keep(r, kept_steps, pc, top, steps);
         return trapped(trap::table_bounds);
       }
-      all[i] = stack[r.top + 1U];
+      all[i] = stack[top + 1U];
       break;
     }
 #define RELOCO_WASM_ACCESS(number, ...)                                                                                \
   case number:                                                                                                         \
-    if (!__VA_ARGS__(r)) {                                                                                             \
+    if (!__VA_ARGS__(pc, top)) {                                                                                       \
+      keep(r, kept_steps, pc, top, steps);                                                                             \
       return trapped(trap::memory_bounds);                                                                             \
     }                                                                                                                  \
     break;
@@ -764,42 +854,39 @@ inline stop machine::work(registers &r, std::uint64_t &steps) noexcept {
       RELOCO_WASM_ACCESS(0x3E, write<std::uint32_t>)
 #undef RELOCO_WASM_ACCESS
     case 0x3F:
-      ++r.pc;
-      stack[r.top++] = std::uint64_t{bytes_} >> where_.memory.value_or(memory_entry{}).shift;
+      ++pc;
+      stack[top++] = std::uint64_t{bytes_} >> where_.memory.value_or(memory_entry{}).shift;
       break;
     case 0x40:
-      ++r.pc;
+      ++pc;
       {
         const std::size_t had = bytes_;
-        stack[r.top - 1U] = grow(low(r.top - 1U));
+        stack[top - 1U] = grow(low(stack, top - 1U));
         pay(steps, bytes_ - had);
       }
       break;
-    case 0x41:
-      stack[r.top++] = static_cast<std::uint32_t>(read_signed(code, r.pc));
-      break;
     case 0x42:
-      stack[r.top++] = read_signed(code, r.pc);
+      stack[top++] = read_signed(code, pc);
       break;
     case 0x43:
-      stack[r.top++] = load<std::uint32_t>(code, r.pc);
-      r.pc += 4;
+      stack[top++] = load<std::uint32_t>(code, pc);
+      pc += 4;
       break;
     case 0x44:
-      stack[r.top++] = load<std::uint64_t>(code, r.pc);
-      r.pc += 8;
+      stack[top++] = load<std::uint64_t>(code, pc);
+      pc += 8;
       break;
     case 0x45:
-      stack[r.top - 1U] = low(r.top - 1U) == 0 ? 1U : 0U;
+      stack[top - 1U] = low(stack, top - 1U) == 0 ? 1U : 0U;
       break;
     case 0x50:
-      stack[r.top - 1U] = stack[r.top - 1U] == 0 ? 1U : 0U;
+      stack[top - 1U] = stack[top - 1U] == 0 ? 1U : 0U;
       break;
 #define RELOCO_WASM_COMPARE(number, first, I)                                                                          \
   case number:                                                                                                         \
-    --r.top;                                                                                                           \
-    stack[r.top - 1U] =                                                                                                \
-        compare<I>((number) - (first), static_cast<I>(stack[r.top - 1U]), static_cast<I>(stack[r.top])) ? 1U : 0U;     \
+    --top;                                                                                                             \
+    stack[top - 1U] =                                                                                                  \
+        compare<I>((number) - (first), static_cast<I>(stack[top - 1U]), static_cast<I>(stack[top])) ? 1U : 0U;         \
     break;
 #define RELOCO_WASM_COMPARISONS(first, I)                                                                              \
   RELOCO_WASM_COMPARE((first) + 0U, first, I)                                                                          \
@@ -818,18 +905,18 @@ inline stop machine::work(registers &r, std::uint64_t &steps) noexcept {
 #undef RELOCO_WASM_COMPARE
 #define RELOCO_WASM_ONE(number, first, I)                                                                              \
   case number:                                                                                                         \
-    stack[r.top - 1U] = calculate<I>((number) - (first), static_cast<I>(stack[r.top - 1U]), I{0});                     \
+    stack[top - 1U] = calculate<I>((number) - (first), static_cast<I>(stack[top - 1U]), I{0});                         \
     break;
 #define RELOCO_WASM_TWO(number, first, I)                                                                              \
   case number:                                                                                                         \
-    --r.top;                                                                                                           \
-    stack[r.top - 1U] =                                                                                                \
-        calculate<I>((number) - (first), static_cast<I>(stack[r.top - 1U]), static_cast<I>(stack[r.top]));             \
+    --top;                                                                                                             \
+    stack[top - 1U] = calculate<I>((number) - (first), static_cast<I>(stack[top - 1U]), static_cast<I>(stack[top]));   \
     break;
 #define RELOCO_WASM_DIVIDE(number, first, I)                                                                           \
   case number:                                                                                                         \
-    --r.top;                                                                                                           \
-    if (const auto t = divide<I>((number) - (first), stack[r.top - 1U], static_cast<I>(stack[r.top]))) {               \
+    --top;                                                                                                             \
+    if (const auto t = divide<I>((number) - (first), stack[top - 1U], static_cast<I>(stack[top]))) {                   \
+      keep(r, kept_steps, pc, top, steps);                                                                             \
       return trapped(*t);                                                                                              \
     }                                                                                                                  \
     break;
@@ -837,7 +924,6 @@ inline stop machine::work(registers &r, std::uint64_t &steps) noexcept {
   RELOCO_WASM_ONE((first) + 0U, first, I)                                                                              \
   RELOCO_WASM_ONE((first) + 1U, first, I)                                                                              \
   RELOCO_WASM_ONE((first) + 2U, first, I)                                                                              \
-  RELOCO_WASM_TWO((first) + 3U, first, I)                                                                              \
   RELOCO_WASM_TWO((first) + 4U, first, I)                                                                              \
   RELOCO_WASM_TWO((first) + 5U, first, I)                                                                              \
   RELOCO_WASM_DIVIDE((first) + 6U, (first) + 6U, I)                                                                    \
@@ -854,30 +940,31 @@ inline stop machine::work(registers &r, std::uint64_t &steps) noexcept {
   RELOCO_WASM_TWO((first) + 17U, first, I)
       RELOCO_WASM_CALCULATIONS(0x67U, std::uint32_t)
       RELOCO_WASM_CALCULATIONS(0x79U, std::uint64_t)
+      RELOCO_WASM_TWO(0x7CU, 0x79U, std::uint64_t) // the add of 32 bits is above
 #undef RELOCO_WASM_CALCULATIONS
 #undef RELOCO_WASM_DIVIDE
 #undef RELOCO_WASM_TWO
 #undef RELOCO_WASM_ONE
     case 0x8B: // floats without calculating: abs, neg, copysign
-      stack[r.top - 1U] &= 0x7FFFFFFFU;
+      stack[top - 1U] &= 0x7FFFFFFFU;
       break;
     case 0x8C:
-      stack[r.top - 1U] ^= 0x80000000U;
+      stack[top - 1U] ^= 0x80000000U;
       break;
     case 0x98:
-      --r.top;
-      stack[r.top - 1U] = (stack[r.top - 1U] & 0x7FFFFFFFU) | (stack[r.top] & 0x80000000U);
+      --top;
+      stack[top - 1U] = (stack[top - 1U] & 0x7FFFFFFFU) | (stack[top] & 0x80000000U);
       break;
     case 0x99:
-      stack[r.top - 1U] &= ~(std::uint64_t{1} << 63U);
+      stack[top - 1U] &= ~(std::uint64_t{1} << 63U);
       break;
     case 0x9A:
-      stack[r.top - 1U] ^= std::uint64_t{1} << 63U;
+      stack[top - 1U] ^= std::uint64_t{1} << 63U;
       break;
     case 0xA6: {
       constexpr std::uint64_t sign = std::uint64_t{1} << 63U;
-      --r.top;
-      stack[r.top - 1U] = (stack[r.top - 1U] & ~sign) | (stack[r.top] & sign);
+      --top;
+      stack[top - 1U] = (stack[top - 1U] & ~sign) | (stack[top] & sign);
       break;
     }
     case 0xA7:
@@ -886,49 +973,53 @@ inline stop machine::work(registers &r, std::uint64_t &steps) noexcept {
     case 0xBD:
     case 0xBE:
     case 0xBF:
-      stack[r.top - 1U] = op == 0xA7 ? low(r.top - 1U) : stack[r.top - 1U];
+      stack[top - 1U] = op == 0xA7 ? low(stack, top - 1U) : stack[top - 1U];
       break;
     case 0xAC:
     case 0xC4:
-      stack[r.top - 1U] = extend<std::int32_t, std::int64_t>(low(r.top - 1U));
+      stack[top - 1U] = extend<std::int32_t, std::int64_t>(low(stack, top - 1U));
       break;
     case 0xC0:
-      stack[r.top - 1U] = extend<std::int8_t, std::int32_t>(low(r.top - 1U));
+      stack[top - 1U] = extend<std::int8_t, std::int32_t>(low(stack, top - 1U));
       break;
     case 0xC1:
-      stack[r.top - 1U] = extend<std::int16_t, std::int32_t>(low(r.top - 1U));
+      stack[top - 1U] = extend<std::int16_t, std::int32_t>(low(stack, top - 1U));
       break;
     case 0xC2:
-      stack[r.top - 1U] = extend<std::int8_t, std::int64_t>(low(r.top - 1U));
+      stack[top - 1U] = extend<std::int8_t, std::int64_t>(low(stack, top - 1U));
       break;
     case 0xC3:
-      stack[r.top - 1U] = extend<std::int16_t, std::int64_t>(low(r.top - 1U));
+      stack[top - 1U] = extend<std::int16_t, std::int64_t>(low(stack, top - 1U));
       break;
     case 0xD0:
-      ++r.pc;
-      stack[r.top++] = 0;
+      ++pc;
+      stack[top++] = 0;
       break;
     case 0xD1:
-      stack[r.top - 1U] = stack[r.top - 1U] == 0 ? 1U : 0U;
+      stack[top - 1U] = stack[top - 1U] == 0 ? 1U : 0U;
       break;
     case 0xD2:
-      stack[r.top++] = std::uint64_t{read_u32(code, r.pc)} + 1U;
+      stack[top++] = std::uint64_t{read_u32(code, pc)} + 1U;
       break;
     case 0xFC: {
-      const std::uint32_t which = read_u32(code, r.pc);
+      const std::uint32_t which = read_u32(code, pc);
       if (which < 8) {
-        truncate_near_instruction(which, stack[r.top - 1U]);
+        truncate_near_instruction(which, stack[top - 1U]);
         break;
       }
-      if (const auto t = many(r, which, steps)) {
+      keep(r, kept_steps, pc, top, steps);
+      if (const auto t = many(r, which, kept_steps)) {
         return trapped(*t);
       }
+      again(r, kept_steps, pc, top, steps);
       break;
     }
     default:
+      keep(r, kept_steps, pc, top, steps);
       if (const auto t = float_instruction(op, stack, r.top)) {
         return trapped(*t);
       }
+      again(r, kept_steps, pc, top, steps);
       break;
     }
   }

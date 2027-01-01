@@ -1110,7 +1110,7 @@ public:
    * @param idx Zero-based index of the element to access.
    * @return Reference to the element at position @p idx.
    */
-  [[nodiscard]] constexpr T &operator[](std::size_t idx) const & noexcept {
+  [[nodiscard]] RELOCO_ALWAYS_INLINE constexpr T &operator[](std::size_t idx) const & noexcept {
     RELOCO_ASSERT(idx < m_size, "span index out of bounds");
     RELOCO_UNSAFE("idx < m_size (asserted above, never disabled)") { return m_ptr[idx]; }
   }

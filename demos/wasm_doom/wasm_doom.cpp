@@ -146,6 +146,64 @@ enum sound_call : std::uint32_t {
   return out;
 }
 
+/** @brief What running Doom costs, as an average of each half second. F12 hides it. */
+class metrics {
+public:
+  /** @brief The plugin was busy for so long, without the time that this program took to answer. */
+  void ran(std::uint64_t nanoseconds) noexcept { busy_ += nanoseconds; }
+  /** @brief One more picture. @p steps and @p memory are all that the plugin has taken until now. */
+  void frame(std::uint64_t steps, std::size_t memory) noexcept {
+    ++frames_;
+    const std::uint64_t t = SDL_GetTicksNS();
+    const std::uint64_t took = t - since_;
+    if (took < 500'000'000U) {
+      return;
+    }
+    const std::uint64_t done = steps - steps_;
+    for (demo::line &l : lines_) {
+      l.clear();
+    }
+    add(lines_[0], tenths(frames_ * 10'000'000'000U / took), " frames/s");
+    add(lines_[1], tenths(busy_ / frames_ / 100'000U), " ms in WebAssembly per frame, ", busy_ * 100U / took, "%");
+    add(lines_[2], tenths(done / frames_ / 100'000U), " M steps per frame");
+    add(lines_[3], tenths(busy_ * 10U / std::max<std::uint64_t>(done, 1)), " ns per step, ",
+        done * 1000U / std::max<std::uint64_t>(busy_, 1), " M steps/s");
+    add(lines_[4], memory >> 20U, " MiB of memory");
+    since_ = t;
+    steps_ = steps;
+    busy_ = 0;
+    frames_ = 0;
+  }
+  void hide_or_show() noexcept { shown_ = !shown_; }
+  /** @brief What to show: nothing if it is hidden. */
+  [[nodiscard]] span<const demo::line> lines() const noexcept RELOCO_LIFETIMEBOUND {
+    return shown_ && !lines_[0].empty() ? lines_.as_span() : span<const demo::line>();
+  }
+
+private:
+  /** @brief A number with one digit after the point, which is given as ten times as much. */
+  struct tenths {
+    explicit tenths(std::uint64_t all) noexcept : value(all) {}
+    std::uint64_t value;
+  };
+  static void put(demo::line &out, const tenths &t) noexcept {
+    demo::put(out, t.value / 10U);
+    demo::put(out, ".");
+    demo::put(out, t.value % 10U);
+  }
+  template <typename T> static void put(demo::line &out, const T &part) noexcept { demo::put_part(out, part); }
+  template <typename... Parts> static void add(demo::line &out, const Parts &...parts) noexcept {
+    (put(out, parts), ...);
+  }
+
+  reloco::array<demo::line, 5> lines_{};
+  std::uint64_t since_{0};
+  std::uint64_t steps_{0}; // that it had taken then
+  std::uint64_t busy_{0};
+  std::uint64_t frames_{0};
+  bool shown_{true};
+};
+
 /** @brief The window, and the picture in it. */
 class RELOCO_OWNER screen {
 public:
@@ -167,8 +225,9 @@ public:
              SDL_SetRenderLogicalPresentation(renderer_, 640, 480, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     }
   }
-  /** @brief Shows @p pixels: rows of @p width, 4 bytes each: blue, green, red, nothing. */
-  [[nodiscard]] bool show(span<const std::byte> pixels, std::uint32_t width, std::uint32_t height) noexcept {
+  /** @brief Shows @p pixels: rows of @p width, 4 bytes each: blue, green, red, nothing. And @p lines over them. */
+  [[nodiscard]] bool show(span<const std::byte> pixels, std::uint32_t width, std::uint32_t height,
+                          span<const demo::line> lines) noexcept {
     if (width == 0 || width > 4096 || height == 0 || height > 4096 ||
         pixels.size() != std::size_t{width} * height * 4) {
       return false;
@@ -186,12 +245,38 @@ public:
         height_ = height;
       }
       return SDL_UpdateTexture(picture_, nullptr, pixels.data(), static_cast<int>(width * 4U)) &&
-             SDL_RenderClear(renderer_) && SDL_RenderTexture(renderer_, picture_, nullptr, nullptr) &&
+             SDL_RenderClear(renderer_) && SDL_RenderTexture(renderer_, picture_, nullptr, nullptr) && write(lines) &&
              SDL_RenderPresent(renderer_);
     }
   }
 
 private:
+  /** @brief Writes @p lines into the upper left corner, on a darker ground. */
+  [[nodiscard]] bool write(span<const demo::line> lines) noexcept {
+    constexpr std::size_t size = SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE;
+    constexpr std::size_t height = size + 3U;
+    std::size_t widest = 0;
+    for (const demo::line &l : lines) {
+      widest = std::max(widest, l.size());
+    }
+    if (widest == 0) {
+      return true;
+    }
+    const SDL_FRect ground{4.0F, 4.0F, static_cast<float>(widest * size + 8U),
+                           static_cast<float>(lines.size() * height + 5U)};
+    bool good = true;
+    RELOCO_UNSAFE("open was good; a line ends in NUL, and SDL copies what it is given") {
+      good = SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND) &&
+             SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 160) && SDL_RenderFillRect(renderer_, &ground) &&
+             SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 255);
+      for (std::size_t i = 0; good && i < lines.size(); ++i) {
+        good = SDL_RenderDebugText(renderer_, 8.0F, static_cast<float>(8U + i * height), lines[i].data());
+      }
+      good = SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255) && good; // for what is beside the picture
+    }
+    return good;
+  }
+
   SDL_Window *window_{nullptr};
   SDL_Renderer *renderer_{nullptr};
   SDL_Texture *picture_{nullptr};
@@ -305,7 +390,7 @@ private:
 };
 
 /** @brief What this program does for the plugin. */
-class host {
+class RELOCO_OWNER host {
 public:
   explicit host(bool is_known) noexcept : known_(is_known) {}
 
@@ -316,6 +401,7 @@ public:
     return screen_.open();
   }
   [[nodiscard]] std::uint64_t frames() const noexcept { return frames_; }
+  [[nodiscard]] metrics &costs() noexcept RELOCO_LIFETIMEBOUND { return metrics_; }
 
   /** @brief The time. Doom asks again and again until it is time for the next frame; it need not keep a processor busy.
    */
@@ -344,6 +430,7 @@ public:
       return i.give(time()).has_value();
     case draw_frame:
       ++frames_;
+      metrics_.frame(i.steps_taken(), i.memory().size());
       return (known_ ? show_small(i) : show_large(i)) && i.give().has_value();
     case tell:
     case warn:
@@ -384,7 +471,7 @@ private:
     const auto size = std::uint64_t{width_} * height_ * 4U;
     const auto pixels = size <= 1U << 26U ? i.bytes(i.argument<std::uint32_t>(0), static_cast<std::uint32_t>(size))
                                           : reloco::unexpected(reloco::error::out_of_range);
-    return pixels && screen_.show(*pixels, width_, height_);
+    return pixels && screen_.show(*pixels, width_, height_, metrics_.lines());
   }
   /** @brief Shows the picture of 8 bits for each pixel; see `known_module`. */
   [[nodiscard]] bool show_small(wasm::instance &i) noexcept {
@@ -405,11 +492,12 @@ private:
       const auto color = colors.as_span().subspan(std::to_integer<std::size_t>((*pixels)[k]) * 4U, 4);
       std::copy(color.begin(), color.end(), span<std::byte>(small_).subspan(k * 4U, 4).begin());
     }
-    return screen_.show(span<std::byte>(small_), known_module::width, known_module::height);
+    return screen_.show(span<std::byte>(small_), known_module::width, known_module::height, metrics_.lines());
   }
 
   screen screen_;
   speaker speaker_;
+  metrics metrics_;
   reloco::vector<std::byte> small_;
   bool known_;
   std::uint32_t width_{0};
@@ -440,8 +528,14 @@ public:
     }
     for (;;) {
       // So many steps take about a tenth of a second.
-      const wasm::stop s =
-          instance_.finish(50'000'000, [this](std::uint32_t id, wasm::instance &i) { return host_.answer(id, i); });
+      std::uint64_t from = SDL_GetTicksNS();
+      const wasm::stop s = instance_.finish(50'000'000, [this, &from](std::uint32_t id, wasm::instance &i) {
+        host_.costs().ran(SDL_GetTicksNS() - from);
+        const bool answered = host_.answer(id, i);
+        from = SDL_GetTicksNS();
+        return answered;
+      });
+      host_.costs().ran(SDL_GetTicksNS() - from);
       if (s == wasm::stop::done) {
         return true;
       }
@@ -476,6 +570,12 @@ public:
       }
       if (type == SDL_EVENT_QUIT) {
         return false;
+      }
+      if (key == SDLK_F12) { // Doom uses those before it
+        if (type == SDL_EVENT_KEY_DOWN && !again) {
+          host_.costs().hide_or_show();
+        }
+        continue;
       }
       const auto number = key == 0 || again ? reloco::nullopt : number_of(key);
       if (number && !call(type == SDL_EVENT_KEY_DOWN ? "reportKeyDown" : "reportKeyUp", *number)) {

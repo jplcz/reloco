@@ -249,6 +249,27 @@ TEST(Wasm, InPiecesOfAnySize) {
   }
 }
 
+TEST(Wasm, WhatItHasTaken) {
+  runner whole(plugin(), {logs.as_span(), {}});
+  runner pieces(plugin(), {logs.as_span(), {}});
+  ASSERT_TRUE(whole.i && pieces.i);
+  EXPECT_EQ(whole.i->steps_taken(), 0U);
+  ASSERT_EQ(whole.call("day", 6), stop::trap); // a division by zero: what came before it counts, too
+  const std::uint64_t before = whole.i->steps_taken();
+  EXPECT_GT(before, 5U);
+  EXPECT_LT(before, 30U);
+  ASSERT_EQ(whole.call("day", 7), stop::done);
+  const std::uint64_t took = whole.i->steps_taken() - before;
+  // The same call, one step at a time: there are just as many.
+  ASSERT_TRUE(pieces.i->begin(pieces.id("day"), 7));
+  std::uint64_t n = 1;
+  while (n < 1000 && pieces.i->run(1) == stop::out_of_steps) {
+    ++n;
+    EXPECT_EQ(pieces.i->steps_taken(), n - 1U);
+  }
+  EXPECT_EQ(n, took);
+  EXPECT_EQ(pieces.i->steps_taken(), took);
+}
 TEST(Wasm, OneThatNeverEnds) {
   runner r(one(nothing, of({0x03, 0x40, 0x0C, 0, 0x0B})));
   ASSERT_TRUE(r.i);

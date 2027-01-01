@@ -16,7 +16,7 @@ downloaded from [its releases](https://github.com/libsdl-org/SDL) and built, too
 SHA-256, and stay in `demos/wasm_doom/build` (or `--build-dir`).
 
 Keys: arrows, Ctrl fires, Space opens doors, Shift runs, `,` and `.` step aside, `1` to `7` choose weapons, Tab is the
-map, Esc the menu. Games cannot be saved.
+map, Esc the menu. Games cannot be saved. F12 hides the numbers in the corner, and shows them again.
 
 ## What it shows
 
@@ -25,7 +25,9 @@ map, Esc the menu. Games cannot be saved.
 - Each call runs in pieces (`wasm::instance::finish` with a number of steps), so that the window can be closed while
   Doom is busy.
 - No float is used in the interpreter; it would play in a kernel.
-- A frame takes about 2.5 million steps, which is 5 to 10 ms on a PC. Doom wants 35 frames in a second.
+- A frame takes about 2.5 million steps, which is 4 to 8 ms on a PC. Doom wants 35 frames in a second. The numbers in the
+  corner say what it takes now: they are averages of half a second, without the time that the demo itself needs. The
+  steps come from `wasm::instance::steps_taken`.
 
 ## What `play.py` changes in the module
 

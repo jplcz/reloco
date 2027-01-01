@@ -425,6 +425,8 @@ public:
     waits_ = false;
   }
   [[nodiscard]] bool is_running() const noexcept { return runs_; }
+  /** @brief How many steps all calls together have taken so far: what the plugin has cost. */
+  [[nodiscard]] std::uint64_t steps_taken() const noexcept { return taken_; }
   /** @brief Why it was stopped, after `stop::trap`. */
   [[nodiscard]] trap why() const noexcept { return refused_ ? trap::refused : machine_.why(); }
   /** @brief The place in the module right after the last instruction that it began: `llvm-objdump` and others show it.
@@ -579,7 +581,9 @@ private:
       first_ = nullopt;
       s = stop::host_call;
     } else {
+      const std::uint64_t had = steps;
       s = machine_.run(steps);
+      taken_ += had - steps;
     }
     waits_ = s == stop::host_call;
     runs_ = s == stop::host_call || s == stop::out_of_steps;
@@ -701,6 +705,7 @@ private:
   optional<std::uint32_t> first_{};
   bool runs_{false};
   bool done_{false}; // it came to its end, so there are results
+  std::uint64_t taken_{0};
   bool waits_{false};
   bool refused_{false};
 };

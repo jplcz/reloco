@@ -187,7 +187,7 @@ struct jump_entry {
   [[nodiscard]] constexpr std::uint64_t packed() const noexcept {
     return pc | std::uint64_t{side} << 20U | std::uint64_t{keep} << 40U | std::uint64_t{height} << 48U;
   }
-  [[nodiscard]] static constexpr jump_entry from(std::uint64_t w) noexcept {
+  [[nodiscard]] RELOCO_ALWAYS_INLINE static constexpr jump_entry from(std::uint64_t w) noexcept {
     return {field(w, 0, 20), field(w, 20, 20), field(w, 40, 8), field(w, 48, 14)};
   }
 };
