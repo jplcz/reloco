@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.17.0
+
 ### Added
 
 - `linearizable.hpp`: whether what several threads got from a container could come from one call after the other.
