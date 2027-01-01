@@ -938,7 +938,7 @@ private:
   }
   /** @brief The shortest text that is behind the last key and not behind this one. */
   [[nodiscard]] result<void> name_block(lsm_bytes key) noexcept {
-    return names_.try_append(key.first(lsm_common(lsm_bytes(last_), key) + 1U));
+    return names_.try_append(key.first(saturating_add(lsm_common(lsm_bytes(last_), key), std::size_t{1})));
   }
   /** @brief Writes the whole units that there are. */
   template <typename Flash> [[nodiscard]] result<void> write(lsm_device<Flash> &device) noexcept {
