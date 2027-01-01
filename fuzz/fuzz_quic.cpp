@@ -27,7 +27,8 @@ constexpr std::size_t slots = 4;
 constexpr std::size_t window = 512;
 using connection = quic::connection<toy_tls>;
 using memory = quic::storage<slots, window, 16>;
-using network = basic_wire<20>;
+constexpr reloco::network_sim::node at_client = 0;
+constexpr reloco::network_sim::node at_server = 1;
 
 std::byte pattern(quic::stream_id id, std::uint64_t i) {
   return static_cast<std::byte>((i * 31 + i / 251 + id * 17) & 0xFF);
@@ -83,16 +84,17 @@ struct end {
 struct world {
   world(reloco_fuzz::input &in, quic::settings how)
       : client(quic::side::client, 0, 0, how),
-        server(quic::side::server, in.take_byte() * 8U, in.take_byte() * 4U, how) {}
+        server(quic::side::server, in.take_byte() * 8U, in.take_byte() * 4U, how), net(in.take_byte()) {
+    RELOCO_FUZZ_CHECK(net.open(2, reloco::default_allocator(), 40, 1200));
+  }
   end client;
   end server;
-  network to_server;
-  network to_client;
+  reloco::network_sim net;
   std::uint64_t now{0};
   bool honest{true};
 };
 
-void pump(world &w, const network::conditions &c, reloco::xoshiro256ss &random) {
+void pump(world &w) {
   reloco::array<std::byte, 1200> room{};
   for (int i = 0;; ++i) {
     RELOCO_FUZZ_CHECK(i < 500); // it comes to an end
@@ -103,22 +105,22 @@ void pump(world &w, const network::conditions &c, reloco::xoshiro256ss &random) 
     }
     RELOCO_FUZZ_CHECK(n + m <= 1200);
     if (n != 0) {
-      w.to_server.send(room.as_span().first(n), w.now, c, random);
+      RELOCO_FUZZ_CHECK(w.net.send(at_client, at_server, room.as_span().first(n), at_millis(w.now)));
     } else {
       w.server.sent += m;
       RELOCO_FUZZ_CHECK(!w.honest || w.server.c.ready() || w.server.came > 1200 || w.server.sent <= 3 * w.server.came);
-      w.to_client.send(room.as_span().first(m), w.now, c, random);
+      RELOCO_FUZZ_CHECK(w.net.send(at_server, at_client, room.as_span().first(m), at_millis(w.now)));
     }
   }
 }
 void deliver(world &w) {
   reloco::array<std::byte, 1200> room{};
   for (int i = 0; i < 40; ++i) {
-    if (const std::size_t n = w.to_server.receive(w.now, room.as_span())) {
-      w.server.came += n;
-      (void)w.server.c.handle(room.as_span().first(n), at_millis(w.now));
-    } else if (const std::size_t m = w.to_client.receive(w.now, room.as_span())) {
-      (void)w.client.c.handle(room.as_span().first(m), at_millis(w.now));
+    if (const auto n = w.net.receive(at_server, at_millis(w.now), room.as_span())) {
+      w.server.came += n->size;
+      (void)w.server.c.handle(room.as_span().first(n->size), at_millis(w.now));
+    } else if (const auto m = w.net.receive(at_client, at_millis(w.now), room.as_span())) {
+      (void)w.client.c.handle(room.as_span().first(m->size), at_millis(w.now));
     } else {
       return;
     }
@@ -237,13 +239,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   how.their_streams = 1;
   how.their_one_way = 1;
   world w(in, how);
-  reloco::xoshiro256ss random(in.take_byte());
-  network::conditions c;
+  reloco::network_conditions c;
   (void)w.client.c.start(at_millis(0));
   if ((in.take_byte() & 1U) != 0) { // begin after the handshake
     for (int i = 0; i < 12; ++i) {
-      pump(w, c, random);
-      w.now += c.delay;
+      pump(w);
+      w.now += c.delay.as_millis();
       deliver(w);
     }
     RELOCO_FUZZ_CHECK(w.client.c.ready() && w.server.c.ready());
@@ -295,9 +296,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
       (void)e.c.update_keys();
       break;
     case 7:
-      c.lost = in.take_byte() % 60U;
-      c.doubled = in.take_byte() % 50U;
-      c.slowest = in.take_byte();
+      c.lost = in.take_byte() % 60U * 10U;
+      c.doubled = in.take_byte() % 50U * 10U;
+      c.jitter = duration::from_millis(in.take_byte());
+      w.net.set_conditions(c);
       break;
     case 8: {
       const unsigned kind = (what >> 4U) & 3U;
@@ -316,7 +318,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
       }
       break;
     default:
-      pump(w, c, random);
+      pump(w);
       w.now += 1U + in.take_byte();
       deliver(w);
       break;
@@ -328,12 +330,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     return 0;
   }
   // The network is good from now on: what was written arrives.
-  c = {};
+  w.net.set_conditions({});
   for (int i = 0; i < 4000; ++i) {
     if (complete(w)) {
       return 0;
     }
-    pump(w, c, random);
+    pump(w);
     w.now += 25;
     deliver(w);
     look(w.client);

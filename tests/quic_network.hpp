@@ -3,15 +3,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #pragma once
 
-// For the tests and the fuzzer of quic.hpp: a handshake that protects nothing, and a network that loses things.
+// For the tests and the fuzzer of quic.hpp: a handshake that protects nothing, and the time of the simulated network.
 
 #include <reloco/array.hpp>
 #include <reloco/detail/crypto/block_engine.hpp>
 #include <reloco/digest.hpp>
 #include <reloco/duration.hpp>
 #include <reloco/instant.hpp>
+#include <reloco/network_sim.hpp>
+#include <reloco/optional.hpp>
 #include <reloco/quic.hpp>
-#include <reloco/random.hpp>
 #include <reloco/span.hpp>
 #include <reloco/string_view.hpp>
 
@@ -145,75 +146,22 @@ private:
   bool fails_;
 };
 
-/** @brief One direction of a network, for so many datagrams at once; more are lost. */
-template <std::size_t Room> class basic_wire {
-public:
-  struct conditions {
-    std::uint64_t lost{0}; // of 100
-    std::uint64_t doubled{0};
-    std::uint64_t slowest{0}; // milliseconds more than `delay`
-    std::uint64_t delay{10};
-  };
-
-  template <typename Random> void send(bytes datagram, std::uint64_t now, const conditions &c, Random &random) {
-    ++count;
-    if (reloco::uniform_below(random, 100) < c.lost) {
-      return;
-    }
-    const std::uint64_t copies = reloco::uniform_below(random, 100) < c.doubled ? 2 : 1;
-    for (std::uint64_t i = 0; i < copies; ++i) {
-      for (one &o : room_) {
-        if (o.size == 0) {
-          o.at = now + c.delay + (c.slowest == 0 ? 0 : reloco::uniform_below(random, c.slowest));
-          o.order = ++order_;
-          o.size = datagram.size();
-          o.data.as_span().first(o.size).copy_from(datagram);
-          break;
-        }
-      }
-    }
-  }
-  [[nodiscard]] std::uint64_t next() const {
-    std::uint64_t t = ~std::uint64_t{0};
-    for (const one &o : room_) {
-      t = o.size != 0 && o.at < t ? o.at : t;
-    }
-    return t;
-  }
-  /** @brief What has arrived by now, in @p out; 0 if nothing. */
-  std::size_t receive(std::uint64_t now, span<std::byte> out) {
-    std::size_t best = room_.size();
-    for (std::size_t i = 0; i < room_.size(); ++i) {
-      if (room_[i].size != 0 && room_[i].at <= now &&
-          (best == room_.size() || room_[i].at < room_[best].at ||
-           (room_[i].at == room_[best].at && room_[i].order < room_[best].order))) {
-        best = i;
-      }
-    }
-    if (best == room_.size()) {
-      return 0;
-    }
-    const std::size_t size = room_[best].size;
-    out.first(size).copy_from(room_[best].data.as_span().first(size));
-    room_[best].size = 0;
-    return size;
-  }
-  std::uint64_t count{0};
-
-private:
-  struct one {
-    std::uint64_t at{0};
-    std::uint64_t order{0};
-    std::size_t size{0};
-    reloco::array<std::byte, 1200> data{};
-  };
-  reloco::array<one, Room> room_{};
-  std::uint64_t order_{0};
-};
-using wire = basic_wire<256>;
-
 [[nodiscard]] inline instant at_millis(std::uint64_t ms) {
   return instant() + duration::from_secs(1) + duration::from_millis(ms);
+}
+/** @brief The first whole millisecond at which @p t has come; the latest of all if it never does. */
+[[nodiscard]] inline std::uint64_t millis_of(const reloco::optional<instant> &t) {
+  return t.has_value() ? (t->saturating_duration_since(at_millis(0)).as_nanos() + 999'999) / 1'000'000
+                       : ~std::uint64_t{0};
+}
+/** @brief Of 1000. */
+[[nodiscard]] inline reloco::network_conditions conditions(std::uint32_t lost, std::uint32_t doubled,
+                                                           std::uint64_t jitter) {
+  reloco::network_conditions c;
+  c.lost = lost;
+  c.doubled = doubled;
+  c.jitter = duration::from_millis(jitter);
+  return c;
 }
 [[nodiscard]] inline reloco::array<std::byte, 32> seed_of(std::uint8_t v) {
   reloco::array<std::byte, 32> s{};

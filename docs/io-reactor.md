@@ -693,6 +693,8 @@ io::memory_stream_pair<reactor> pair(r);                                // <relo
 
 - `memory_stream_pair` is two connected streams in memory. A small capacity makes everything arrive in pieces, which
   finds code that expects whole messages.
+- `sim_stream_pair` (`<reloco/io/network_sim.hpp>`) is the same with a bad network between them: bytes take time, and
+  the connection hangs or breaks where you say. `sim_network` has UDP sockets on such a network.
 - `socket_stream` makes a socket a stream, for a type that wraps another stream.
 - `async_finish` tells the other side that nothing more will come, as `shutdown` does on a socket.
 - In C++17 the operation objects are named for the stream: `stream_read_line_operation<Stream>`.

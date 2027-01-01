@@ -15,6 +15,7 @@
 #include <reloco/lifetime.hpp>
 #include <reloco/lwm2m.hpp>
 #include <reloco/lwm2m_content.hpp>
+#include <reloco/network_sim.hpp>
 #include <reloco/optional.hpp>
 #include <reloco/span.hpp>
 #include <reloco/string_view.hpp>
@@ -721,6 +722,120 @@ TEST_F(Lwm2mClient, NobodyAnswers) {
   EXPECT_TRUE(got(client.wake_at()) == now + duration::from_secs(120));
   pass(120);
   enter();
+}
+
+/** @brief A server on a bad network: it registers the client, forgets it after its lifetime, and has it reboot now and
+ * then. */
+struct far_server {
+  static constexpr reloco::network_sim::node here = 1;
+  std::uint64_t location{0}; // of the last registration
+  instant until{};           // when that is forgotten
+  std::uint16_t id{0};
+  bool waits{false}; // for the answer to `id`
+  instant again{};
+  int left{0};
+  int asked{0};
+  int done{0};
+  reloco::array<std::byte, 300> room{};
+
+  void send(reloco::network_sim &net, const reloco::result<bytes> &m, instant now) const {
+    ASSERT_TRUE(m);
+    EXPECT_TRUE(net.send(here, 0, *m, now));
+  }
+  void take(reloco::network_sim &net, const coap::message &m, instant now) {
+    if (m.type() == coap::type::acknowledgement) {
+      done += waits && m.id() == id && m.code() == coap::code::changed ? 1 : 0;
+      waits = waits && m.id() != id;
+      return;
+    }
+    coap::message_writer w(room.as_span());
+    if (m.path_is("rd")) {
+      ++location;
+      until = now + duration::from_secs(300);
+      w.begin(coap::type::acknowledgement, coap::code::created, m.id(), m.token());
+      w.add(coap::option::location_path, string_view("rd"));
+      w.add(coap::option::location_path, name().view());
+    } else {
+      reloco::inline_string<32> path;
+      (void)path.try_append("rd/");
+      (void)path.try_append(name().view());
+      const bool is_known = location != 0 && now < until && m.path_is(path);
+      until = is_known ? now + duration::from_secs(300) : until;
+      w.begin(coap::type::acknowledgement, is_known ? coap::code::changed : coap::code::not_found, m.id(), m.token());
+    }
+    send(net, w.finish(), now);
+  }
+  void ask(reloco::network_sim &net, instant now) {
+    if (!waits) {
+      ++id;
+      ++asked;
+      waits = true;
+      left = 5;
+      again = now;
+    }
+    if (now < again) {
+      return;
+    }
+    waits = left-- != 0;
+    again = now + duration::from_secs(4);
+    if (waits) {
+      coap::message_writer w(room.as_span());
+      w.begin(coap::type::confirmable, coap::code::post, id, coap::token::of(0x5000U + id));
+      w.uri_path("3/0/4");
+      send(net, w.finish(), now);
+    }
+  }
+  [[nodiscard]] reloco::inline_string<16> name() const {
+    reloco::inline_string<16> s;
+    for (std::uint64_t n = location; n != 0; n /= 10) {
+      (void)s.try_push_back(static_cast<char>('0' + n % 10));
+    }
+    return s;
+  }
+};
+
+TEST_F(Lwm2mClient, ADayOnABadNetwork) {
+  reloco::network_sim net(5);
+  ASSERT_TRUE(net.open(2, reloco::default_allocator()));
+  reloco::network_conditions c;
+  c.lost = 200;
+  c.doubled = 200;
+  c.jitter = duration::from_secs(3);
+  net.set_conditions(c);
+  far_server server;
+  int good = 0;
+  for (std::uint64_t second = 0; second < 86'400; ++second) {
+    pass(1);
+    if (second % 7200 == 5400) { // for half an hour out of two, there is nothing at all
+      net.cut(0, 1);
+    } else if (second % 7200 == 0) {
+      net.heal();
+    }
+    while (const auto d = net.receive(0, now, in.as_span())) {
+      if (const std::size_t n = client.handle(in.as_span().first(d->size), out.as_span(), device, now)) {
+        ASSERT_TRUE(net.send(0, 1, out.as_span().first(n), now));
+      }
+    }
+    while (const auto d = net.receive(1, now, in.as_span())) {
+      server.take(net, got(coap::message::parse(in.as_span().first(d->size))), now);
+    }
+    while (const std::size_t n = client.poll(out.as_span(), device, now)) {
+      ASSERT_TRUE(net.send(0, 1, out.as_span().first(n), now));
+    }
+    if (server.waits || second % 60 == 0) {
+      server.ask(net, now);
+    }
+    ASSERT_LE(device.reboots, server.asked);
+    ASSERT_GE(device.reboots, server.done);
+    const bool is_known = server.location != 0 && now < server.until;
+    good += is_known && client.state() == lwm2m::state::registered ? 1 : 0;
+    if (second % 7200 == 5399) { // after an hour and a half of weather that is only bad
+      EXPECT_TRUE(is_known) << second;
+      EXPECT_EQ(client.state(), lwm2m::state::registered) << second;
+    }
+  }
+  EXPECT_GT(good, 86'400 * 6 / 10);
+  EXPECT_GT(server.done, 800);
 }
 
 TEST_F(Lwm2mClient, AnAnswerThatComesLater) {

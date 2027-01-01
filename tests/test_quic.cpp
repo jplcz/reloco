@@ -31,17 +31,20 @@ template <typename Block> struct world {
 
   reloco::unique_ptr<memory> client_memory = reloco::unique_ptr<memory>::try_create().value();
   reloco::unique_ptr<memory> server_memory = reloco::unique_ptr<memory>::try_create().value();
-  reloco::unique_ptr<wire> to_server = reloco::unique_ptr<wire>::try_create().value();
-  reloco::unique_ptr<wire> to_client = reloco::unique_ptr<wire>::try_create().value();
-  wire::conditions how;
+  static constexpr reloco::network_sim::node at_client = 0;
+  static constexpr reloco::network_sim::node at_server = 1;
+  reloco::network_sim net;
   reloco::xoshiro256ss random;
   std::uint64_t now{0};
   reloco::array<std::byte, 1200> room{};
 
-  explicit world(std::uint64_t seed, wire::conditions c = {}, toy_tls server_tls = toy_tls(),
+  explicit world(std::uint64_t seed, const reloco::network_conditions &c = {}, toy_tls server_tls = toy_tls(),
                  toy_tls client_tls = toy_tls())
-      : how(c), random(seed), client(quic::side::client, client_tls, client_memory->rooms(), few(), seed_of(1)),
-        server(quic::side::server, server_tls, server_memory->rooms(), few(), seed_of(100)) {}
+      : net(seed), random(seed + 1), client(quic::side::client, client_tls, client_memory->rooms(), few(), seed_of(1)),
+        server(quic::side::server, server_tls, server_memory->rooms(), few(), seed_of(100)) {
+    EXPECT_TRUE(net.open(2, reloco::default_allocator()));
+    net.set_conditions(c);
+  }
 
   static quic::settings few() {
     quic::settings s;
@@ -52,7 +55,7 @@ template <typename Block> struct world {
   /** @brief Sends what is to be sent, and goes to the next moment when something happens. */
   void step() {
     pump();
-    std::uint64_t t = std::min(to_server->next(), to_client->next());
+    std::uint64_t t = millis_of(net.due());
     for (const auto &w : {client.wake_at(), server.wake_at()}) {
       if (w) {
         const std::uint64_t ms = w->saturating_duration_since(at_millis(0)).as_micros() / 1000 + 1;
@@ -62,13 +65,13 @@ template <typename Block> struct world {
     if (t != ~std::uint64_t{0}) {
       now = std::max(now, t);
     }
-    while (const std::size_t n = to_server->receive(now, room.as_span())) {
-      const auto r = server.handle(room.as_span().first(n), at_millis(now));
-      EXPECT_TRUE(r);
+    while (const auto got = net.receive(at_server, at_millis(now), room.as_span())) {
+      const auto r = server.handle(room.as_span().first(got->size), at_millis(now));
+      EXPECT_TRUE(r || net.counts().damaged != 0);
       pump();
     }
-    while (const std::size_t n = to_client->receive(now, room.as_span())) {
-      const auto r = client.handle(room.as_span().first(n), at_millis(now));
+    while (const auto got = net.receive(at_client, at_millis(now), room.as_span())) {
+      const auto r = client.handle(room.as_span().first(got->size), at_millis(now));
       EXPECT_TRUE(r);
       pump();
     }
@@ -78,7 +81,7 @@ template <typename Block> struct world {
   void step_until(std::uint64_t t) {
     pump();
     while (now < t) {
-      if (std::min(to_server->next(), to_client->next()) > t) {
+      if (millis_of(net.due()) > t) {
         now = t;
         pump();
         return;
@@ -89,11 +92,11 @@ template <typename Block> struct world {
   void pump() {
     while (const std::size_t n = client.poll(room.as_span(), at_millis(now))) {
       ASSERT_LE(n, 1200U);
-      to_server->send(room.as_span().first(n), now, how, random);
+      EXPECT_TRUE(net.send(at_client, at_server, room.as_span().first(n), at_millis(now)));
     }
     while (const std::size_t n = server.poll(room.as_span(), at_millis(now))) {
       ASSERT_LE(n, 1200U);
-      to_client->send(room.as_span().first(n), now, how, random);
+      EXPECT_TRUE(net.send(at_server, at_client, room.as_span().first(n), at_millis(now)));
     }
   }
   /** @brief Until both have finished the handshake. */
@@ -234,13 +237,85 @@ QUIC_TEST(Quic, CleanNetwork) {
 QUIC_TEST(Quic, BadNetworks) {
   for (std::uint64_t seed = 0; seed < 24; ++seed) {
     SCOPED_TRACE(seed);
-    wire::conditions c;
-    c.lost = seed % 4 * 8;
-    c.doubled = seed % 3 * 10;
-    c.slowest = seed % 5 * 10;
-    world<Block> w(seed, c, toy_tls(seed % 2 == 0 ? 200 : 4500));
+    const auto part = static_cast<std::uint32_t>(seed);
+    world<Block> w(100 + seed, conditions(part % 4 * 80, part % 3 * 100, seed % 5 * 10),
+                   toy_tls(seed % 2 == 0 ? 200 : 4500));
     ASSERT_TRUE(w.connect());
     echo(w, 20'000, 1 + seed % 4, seed % 6 == 5);
+    if (testing::Test::HasFatalFailure()) {
+      return;
+    }
+  }
+}
+
+// Whoever sends first must not keep the real client out.
+QUIC_TEST(Quic, DamagedFirstPacketBeginsNothing) {
+  for (std::size_t i = 0; i < 1200; i += i < 64 ? 1 : 71) {
+    SCOPED_TRACE(i);
+    world<Block> w(20);
+    ASSERT_TRUE(w.client.start(at_millis(0)));
+    const std::size_t n = w.client.poll(w.room.as_span(), at_millis(0));
+    ASSERT_EQ(n, 1200U);
+    auto bad = w.room;
+    bad[i] ^= std::byte{4};
+    EXPECT_EQ(w.server.handle(bad.as_span(), at_millis(0)).error(), error::bad_message);
+    EXPECT_FALSE(w.server.wake_at());
+    EXPECT_EQ(w.server.poll(bad.as_span(), at_millis(0)), 0U);
+    EXPECT_TRUE(w.server.handle(w.room.as_span(), at_millis(1)));
+    for (int k = 0; k < 50 && !(w.client.ready() && w.server.ready()); ++k) {
+      w.step();
+    }
+    ASSERT_TRUE(w.client.ready() && w.server.ready());
+  }
+}
+
+// Everything at once, and for a while nothing at all gets through.
+QUIC_TEST(Quic, Storms) {
+  std::uint64_t damaged = 0;
+  // With the last three, the server's hello is lost while what follows it fills the window.
+  constexpr reloco::array<std::uint64_t, 27> seeds{0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10,     11,      12,     13,
+                                                   14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 80'289, 110'266, 150'401};
+  for (const std::uint64_t seed : seeds) {
+    SCOPED_TRACE(seed);
+    reloco::network_conditions c = conditions(50, 100, 60);
+    c.damaged = 100;
+    c.bytes_per_second = seed % 2 == 0 ? 50'000 : 0;
+    world<Block> w(1000 + seed, c, toy_tls(3000));
+    ASSERT_TRUE(w.connect());
+    echo(w, 8'000, 1 + seed % 4);
+    auto id = w.client.open(quic::direction::both);
+    for (int i = 0; i < 500 && !id; ++i) { // the other side has to hear that the ones before have ended
+      w.step();
+      id = w.client.open(quic::direction::both);
+    }
+    ASSERT_TRUE(id);
+    w.net.cut_one_way(seed % 4 < 2 ? w.at_client : w.at_server, seed % 4 < 2 ? w.at_server : w.at_client);
+    ASSERT_TRUE(w.client.write(*id, string_view("is anybody there").as_bytes(), true));
+    w.step_until(w.now + 4000);
+    EXPECT_FALSE(w.client.finished() || w.server.finished());
+    w.net.heal();
+    bool came = false;
+    for (int i = 0; i < 2000 && !came; ++i) {
+      w.step();
+      came = w.server.read(*id).end;
+    }
+    EXPECT_TRUE(came);
+    damaged += w.net.counts().damaged;
+    if (testing::Test::HasFailure()) {
+      return;
+    }
+  }
+  EXPECT_GT(damaged, 100U);
+}
+
+// The server changes its keys, and the last thing that it said of the handshake was lost: a client has to take the new
+// ones before it knows that.
+QUIC_TEST(Quic, KeysChangeBeforeTheClientKnows) {
+  for (const std::uint32_t seed : {8177U, 10'547U, 11'051U}) { // networks on which it happens
+    SCOPED_TRACE(seed);
+    world<Block> w(seed, conditions(seed % 4 * 80, seed % 3 * 100, seed % 5 * 10), toy_tls(4500));
+    ASSERT_TRUE(w.connect());
+    echo(w, 20'000, 1 + seed % 4, true);
     if (testing::Test::HasFatalFailure()) {
       return;
     }
@@ -372,10 +447,7 @@ QUIC_TEST(Quic, StoppedStreamsLeaveNothing) { // although the other side had sen
 
 // The other side gives up what it had not sent, or what was lost: that comes never.
 QUIC_TEST(Quic, StoppedStreamsLeaveNothingOnABadNetwork) {
-  wire::conditions c;
-  c.lost = 20;
-  c.slowest = 20;
-  world<Block> w(14, c);
+  world<Block> w(14, conditions(200, 0, 20));
   ASSERT_TRUE(w.connect());
   const reloco::array<std::byte, 4000> some{};
   int streams = 0;
@@ -405,7 +477,7 @@ QUIC_TEST(Quic, MoreSmallPacketsThanRecords) { // 64 of them, and all may be los
     const auto id = w.client.open(quic::direction::both);
     ASSERT_TRUE(id);
     std::size_t sent = 0;
-    w.how.lost = lost ? 100 : 0;
+    w.net.set_conditions(conditions(lost ? 1000 : 0, 0, 0));
     for (int i = 0; i < 300; ++i) {
       const auto n = w.client.write(*id, string_view("x").as_bytes(), false);
       ASSERT_TRUE(n);
@@ -413,10 +485,10 @@ QUIC_TEST(Quic, MoreSmallPacketsThanRecords) { // 64 of them, and all may be los
       int packets = 0;
       while (const std::size_t size = w.client.poll(w.room.as_span(), at_millis(w.now))) {
         ASSERT_LT(++packets, 10) << i;
-        w.to_server->send(w.room.as_span().first(size), w.now, w.how, w.random);
+        ASSERT_TRUE(w.net.send(w.at_client, w.at_server, w.room.as_span().first(size), at_millis(w.now)));
       }
     }
-    w.how.lost = 0;
+    w.net.set_conditions({});
     std::size_t got = 0;
     for (int i = 0; i < 100 && got < sent; ++i) {
       w.step();
@@ -436,8 +508,8 @@ QUIC_TEST(Quic, HandshakeFails) {
 QUIC_TEST(Quic, SilenceEndsIt) {
   world<Block> w(7);
   ASSERT_TRUE(w.connect());
-  w.how.lost = 100;
-  for (int i = 0; i < 200 && !w.client.finished(); ++i) {
+  w.net.isolate(w.at_client);
+  for (int i = 0; i < 200 && !(w.client.finished() && w.server.finished()); ++i) {
     w.step();
   }
   EXPECT_TRUE(w.client.finished() && w.server.finished());

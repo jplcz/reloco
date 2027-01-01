@@ -35,31 +35,31 @@ template <typename Block> struct link {
 
   reloco::unique_ptr<memory> client_memory = reloco::unique_ptr<memory>::try_create().value();
   reloco::unique_ptr<memory> server_memory = reloco::unique_ptr<memory>::try_create().value();
-  reloco::unique_ptr<wire> to_server = reloco::unique_ptr<wire>::try_create().value();
-  reloco::unique_ptr<wire> to_client = reloco::unique_ptr<wire>::try_create().value();
-  wire::conditions how{};
-  reloco::xoshiro256ss random{1};
+  static constexpr reloco::network_sim::node at_client = 0;
+  static constexpr reloco::network_sim::node at_server = 1;
+  reloco::network_sim net{1};
   std::uint64_t now{0};
   reloco::array<std::byte, 1200> room{};
 
+  link() { EXPECT_TRUE(net.open(2, reloco::default_allocator())); }
   [[nodiscard]] instant time() const { return at_millis(now); }
   void pump(connection &client, connection &server) {
     while (const std::size_t n = client.poll(room.as_span(), time())) {
-      to_server->send(room.as_span().first(n), now, how, random);
+      EXPECT_TRUE(net.send(at_client, at_server, room.as_span().first(n), time()));
     }
     while (const std::size_t n = server.poll(room.as_span(), time())) {
-      to_client->send(room.as_span().first(n), now, how, random);
+      EXPECT_TRUE(net.send(at_server, at_client, room.as_span().first(n), time()));
     }
   }
   /** @brief To the next moment when something happens, but no further than 20 ms. */
   void step(connection &client, connection &server) {
     pump(client, server);
-    now = std::min({now + 20, std::max(now + 1, to_server->next()), std::max(now + 1, to_client->next())});
-    while (const std::size_t n = to_server->receive(now, room.as_span())) {
-      EXPECT_TRUE(server.handle(room.as_span().first(n), time()));
+    now = std::min(now + 20, std::max(now + 1, millis_of(net.due())));
+    while (const auto got = net.receive(at_server, time(), room.as_span())) {
+      EXPECT_TRUE(server.handle(room.as_span().first(got->size), time()));
     }
-    while (const std::size_t n = to_client->receive(now, room.as_span())) {
-      EXPECT_TRUE(client.handle(room.as_span().first(n), time()));
+    while (const auto got = net.receive(at_client, time(), room.as_span())) {
+      EXPECT_TRUE(client.handle(room.as_span().first(got->size), time()));
     }
     pump(client, server);
   }
@@ -188,9 +188,7 @@ QUIC_TEST(Http3, RequestAndResponse) {
 
 template <typename Block, std::size_t Table> void many_large_ones() {
   world<Block, Table> w;
-  w.net.how.lost = 10;
-  w.net.how.doubled = 10;
-  w.net.how.slowest = 15;
+  w.net.net.set_conditions(conditions(100, 100, 15));
   constexpr int requests = 40;
   static constexpr std::size_t size = 9000; // static: MSVC wants it captured otherwise
   std::string body;
@@ -772,9 +770,7 @@ QUIC_TEST(Http3, PushesWithATable) { one_push<Block, 512>(); }
 
 template <typename Block> void many_pushes(std::uint64_t slowest) {
   world<Block, 512, 2> w;
-  w.net.how.lost = 10;
-  w.net.how.doubled = 10;
-  w.net.how.slowest = slowest;
+  w.net.net.set_conditions(conditions(100, 100, slowest));
   w.client.allow_pushes(2);
   while (!w.client.request({}, true)) {
     (void)wait(w, true, 1);

@@ -784,6 +784,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_cron.cpp
         tests/test_time_zone.cpp
         tests/test_decimal.cpp
+        tests/test_network_sim.cpp
         tests/test_mdns.cpp
         tests/test_measured_allocator.cpp
         tests/test_merkle_tree.cpp
@@ -1058,6 +1059,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_buffered.cpp
         tests/test_io_dns.cpp
         tests/test_mqtt.cpp
+        tests/test_network_sim.cpp
         tests/test_io_field.cpp
         tests/test_retry.cpp
         tests/test_io_sockets.cpp

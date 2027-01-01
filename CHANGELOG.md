@@ -7,6 +7,8 @@
 - `time_zone.hpp`: what the clocks of a place show, by a rule (`CET-1CEST,M3.5.0,M10.5.0/3`) or a file of the time zone
   database, and when they are set. `cron_schedule` and `cron_timer` can follow one.
 - `civil_time::to_rfc3339(offset_minutes)`.
+- `network_sim.hpp`, `io/network_sim.hpp`: a network for tests that delays, loses, doubles, damages and cuts, the same
+  for the same seed, with sockets and streams for code on a reactor.
 - `decimal.hpp`: numbers of up to 38 digits for money and measurements, exact or rounded in the way that you say.
 
 ### Fixed

@@ -166,6 +166,7 @@ where, not a tutorial.
 | `ble_security.hpp` | `ble::security`, `ble::secure_application`, `ble::security_options`, `ble::bond`, `ble::is_from` | Pairing, encrypted connections and remembered devices for `ble::host` (LE Secure Connections) |
 | `ble_crypto.hpp` | `ble::library_crypto` | The AES and P-256 for that, by the crypto library that you choose |
 | `ble.hpp` | `ble::uuid`, `ble::address`, `ble::advertisement`, `ble::ad_parts`, `ble::h4_reader` | What Bluetooth devices say when they advertise, and packets on a serial line |
+| `network_sim.hpp` | `network_sim`, `network_conditions` | A network for tests: datagrams between nodes are delayed, lost, doubled, damaged and overtake each other; links are cut and healed |
 | `raft.hpp` | `raft::node`, `raft::members`, `raft::snapshot`, `raft::settings` | Several machines agree on one sequence of commands, as long as more than half of them run (Raft), without I/O or allocation |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
 | `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size`, `zstd_dictionary_id` | Zstandard decompression, at once or in steps with a window of the caller |
@@ -425,6 +426,7 @@ where, not a tutorial.
 | `io/blocking_channel.hpp` | `io::blocking_send`, `io::blocking_receive` | The same `async_channel` from a thread that runs no reactor |
 | `io/buffered.hpp` | `io::read_buffer`, `write_buffer`, `length_prefix`, `async_read_line`, `async_read_until`, `async_read_frame`, `async_read_exact`, `async_fill`, `async_write_buffered`, `async_flush` | Buffered reads and writes on a descriptor or a stream, and messages split by a delimiter or a length |
 | `io/stream.hpp` | `io::is_async_reader_v`, `is_async_writer_v`, `stream_operation`, `socket_stream`, `async_finish` | What a type needs so that reads, writes, messages and copies work on it as on a descriptor |
+| `io/network_sim.hpp` | `io::sim_network`, `sim_socket`, `sim_stream_pair`, `sim_stream` | Sockets and streams on a simulated network: they lose, delay, reorder and break, the same for the same seed |
 | `io/memory_stream.hpp` | `io::memory_stream`, `memory_stream_pair` | Two connected streams in memory (tokio's `duplex`), for tests and between tasks |
 | `io/http.hpp` | `io::async_read_head`, `async_read_body`, `append_chunk`, `http_head_format` | HTTP/1.1 messages from a descriptor or a stream |
 | `io/tls.hpp`, `io/tls_openssl.hpp`, `io/tls_mbedtls.hpp`, `io/tls_botan.hpp`, `io/tls_schannel.hpp`, `io/tls_keychain.hpp` | `io::tls_stream`, `io::async_handshake`, `io::openssl_tls`, `io::mbedtls_tls`, `io::botan_tls`, `io::schannel_tls`, `io::keychain_client` | TLS on any stream, by OpenSSL, Mbed TLS, Botan, Windows or a session type of your own; include the header of the library you link |
@@ -6406,6 +6408,38 @@ auto at = store->scan(from);                         // at->next(): result<optio
 In a file with 630000 entries of 116 bytes, in random order and without waiting for the disk, a `put` takes 17 us (10 of
 them in the file system), a `find` 6 us, one for a key that is not there 1.2 us, and the next entry of a scan 0.3 us.
 What comes in the order of the keys is written twice, to the log and to a table, and never merged.
+
+## `network_sim.hpp` / `io/network_sim.hpp`
+
+`include/reloco/network_sim.hpp`, `include/reloco/io/network_sim.hpp`
+
+A network that exists only in a test. The same seed gives the same network, so a failure can be repeated.
+
+| | Has | For |
+|---|---|---|
+| `network_sim` | `send`, `receive` and `due`, with the time that you give | Protocols without I/O: `quic.hpp`, `raft.hpp`, `lwm2m.hpp` |
+| `io::sim_network`, `sim_socket` | UDP sockets on it | `coap_exchange`, `coap_server`, and your own code for sockets |
+| `io::sim_stream_pair`, `sim_stream` | Two ends of a connection | All that takes a stream: HTTP, MQTT, TLS |
+
+- **`network_conditions`:** delay, jitter, bandwidth, the largest datagram, and how many of 1000 are lost, doubled or
+  damaged, for the whole network or one direction of a link.
+- **`cut`, `cut_one_way`, `isolate`, `heal`:** links go away and come back.
+- **`sim_stream_pair`:** `set_conditions` has bytes arrive late and in pieces; `reset` and `break_after(n)` break the
+  connection, and `stall` has it hang without a word.
+
+With `io::manual_platform`, whose time is simulated, a day passes in less than a second. A test that breaks a connection
+after each of its bytes finds what goes wrong only at one of them:
+
+```cpp
+for (std::uint64_t n = 0; n < whole; ++n) {
+  io::sim_stream_pair<reactor> line(r, n);
+  (void)line.open(4096, alloc);
+  line.break_after(n);
+  run_client(r, line.first());     // and again on a connection that holds: is everything there, once?
+}
+```
+
+The reactor has one thread.
 
 ## `raft.hpp`
 
