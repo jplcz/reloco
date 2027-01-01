@@ -48,7 +48,8 @@
  * - **Small memory**: a page has 64 KiB, and a module has at least one. With `-Wl,--page-size=1` (LLVM 21 or newer) it
  *   has the bytes that it needs, and no more.
  * - It is WebAssembly 2.0 but for vectors: what compilers make unless they are told otherwise. Not here: threads,
- *   exceptions, garbage collection, 64-bit addresses, tail calls, WASI, and modules that use each other's things.
+ *   exceptions, garbage collection, 64-bit addresses, tail calls, and modules that use each other's things.
+ *   Programs that were compiled for WASI run with `wasm_wasi.hpp`.
  *   Limits: functions of 1 MiB with 16383 locals and as many values at once, and 255 parameters or results.
  */
 

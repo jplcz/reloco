@@ -203,6 +203,7 @@ where, not a tutorial.
 | `lsm_store.hpp` / `lsm_file.hpp` | `lsm_store<Flash>`, `lsm_settings`, `lsm_batch`, `lsm_scan`, `lsm_file` | Keys and values in flash memory or a file, made for many writes: a log-structured merge tree that survives a loss of power |
 | `database.hpp` / `database_file.hpp` | `database<Device>`, `database_shape`, `database_cursor`, `database_commit`, `database_file` | Keys and values in order, with transactions that survive a loss of power: a B-tree with a write-ahead log, on a file or a block device, in memory of a fixed size |
 | `bpf.hpp` | `bpf_verifier<Most>`, `bpf_machine<Depth>`, `bpf_region`, `bpf_calls` | Checks and runs BPF programs that nobody has to trust |
+| `wasm_wasi.hpp` | `wasm::wasi::process`, `wasm::wasi::functions`, `wasm::wasi::file` | Ordinary programs in C, C++ or Rust compiled for WASI, with only the output, input, files and time that you give them |
 | `wasm.hpp` | `wasm::program`, `wasm::instance`, `wasm::host_function`, `wasm::value` | Plugins in WebAssembly that nobody has to trust: an interpreter with fixed memory and a number of steps |
 | `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
 | `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for fixed point, and floating point with `RELOCO_ENABLE_FLOAT` |
@@ -6744,8 +6745,34 @@ if (how == wasm::stop::done) use(run->returned<std::int32_t>());
   stack is checked against the module, which takes about as long as loading it. `save_with` and `restore_with` work
   piece by piece with functions of yours.
 - [`demos/wasm_doom`](../demos/wasm_doom/README.md) plays Doom with it.
-- Not here: vectors (SIMD), threads, exceptions, garbage collection, 64-bit addresses, tail calls, WASI, and modules
+- Not here: vectors (SIMD), threads, exceptions, garbage collection, 64-bit addresses, tail calls, and modules
   that use each other's things. Limits: functions of 1 MiB with 16383 locals, and 255 parameters or results.
+
+## `wasm_wasi.hpp`
+
+`include/reloco/wasm_wasi.hpp`
+
+Runs programs with a `main`, compiled for WASI (preview 1), by `wasm.hpp`:
+
+```cpp
+// clang --target=wasm32-wasip1 --sysroot=... -Os main.c        rustc --target wasm32-wasip1 main.rs
+struct my_host {                                                // all that the program can reach
+  result<std::size_t> write(unsigned stream, span<const std::byte> bytes) noexcept;  // 1: output, 2: errors
+  result<std::size_t> read(span<std::byte> out) noexcept;
+  result<void> random(span<std::byte> out) noexcept;
+  std::uint64_t now(wasm::wasi::clock which) noexcept;
+};
+wasm::wasi::process p(host, {arguments, environment, files});   // files: names and bytes that you have
+auto run = wasm::instance::make(*program, {wasm::wasi::functions}, words, memory);
+const auto start = program->find_function("_start");
+if (start) run->begin(*start);
+const wasm::wasi::state s = p.run(*run, 1'000'000);             // done, exited, waits, out_of_steps, host_call, trap
+```
+
+- It can print, read input and the files that you give, know the time, sleep, get random bytes and end. Changes of
+  files, sockets and signals give an error, as does a name with `..`.
+- `waits`: it sleeps for `p.delay()`, or your host said `error::try_again`. Call `run` again; nothing else is held up.
+- `wasm::wasi::functions_and(mine)` adds functions of your own.
 
 ## `jpeg.hpp`
 

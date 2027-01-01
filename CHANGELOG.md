@@ -12,6 +12,8 @@
 - `decimal.hpp`: numbers of up to 38 digits for money and measurements, exact or rounded in the way that you say.
 - `spake2plus.hpp`: pairs two devices by a short code (SPAKE2+, RFC 9383, and as Matter has it), by a crypto library of
   your choice.
+- `wasm_wasi.hpp`: runs ordinary programs that were compiled for WASI, with the output, input, files and time that you
+  give them.
 
 ### Fixed
 

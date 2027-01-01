@@ -363,6 +363,7 @@
 #include <reloco/wait_group.hpp>
 #include <reloco/waker.hpp>
 #include <reloco/wasm.hpp>
+#include <reloco/wasm_wasi.hpp>
 #include <reloco/watch.hpp>
 #include <reloco/wav.hpp>
 #include <reloco/windows/dynamic_library.hpp>
