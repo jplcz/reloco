@@ -163,6 +163,9 @@ where, not a tutorial.
 | `ptp.hpp` | `ptp::port`, `ptp::servo`, `read_message`, `write_message` | Keeps the clocks of a network together, to below a microsecond with stamps from the hardware (PTP, IEEE 1588), without I/O and in integers |
 | `ble_host.hpp` | `ble::host`, `ble::options`, `ble::connection_parameters` | A Bluetooth Low Energy host for a controller that speaks HCI: advertises, scans, connects, and talks about values; without I/O or allocation |
 | `ble_gatt.hpp` | `ble::service`, `ble::characteristic`, `ble::application`, `ble::gatt_server`, `ble::gatt_client` | The values of a Bluetooth device, and reading, writing and watching them (GATT) |
+| `lorawan.hpp` | `lorawan::device`, `lorawan::settings`, `lorawan::state`, `lorawan::action`, `lorawan::event` | A device in a LoRaWAN 1.0.4 network, class A or C: a few bytes over kilometers from a battery; your program only works the radio |
+| `lorawan_region.hpp` | `lorawan::eu868`, `us915`, `au915`, `as923_1` to `as923_4`, `in865`, `kr920`, `lorawan::region` | What LoRaWAN may do where: frequencies, rates, power, time |
+| `lorawan_frame.hpp` | `lorawan::frame`, `lorawan::encrypt`, `lorawan::is_authentic`, `lorawan::read_join_accept` | The messages of LoRaWAN and their cryptography, also for what listens to devices |
 | `ble_security.hpp` | `ble::security`, `ble::secure_application`, `ble::security_options`, `ble::bond`, `ble::is_from` | Pairing, encrypted connections and remembered devices for `ble::host` (LE Secure Connections) |
 | `ble_crypto.hpp` | `ble::library_crypto` | The AES and P-256 for that, by the crypto library that you choose |
 | `ble.hpp` | `ble::uuid`, `ble::address`, `ble::advertisement`, `ble::ad_parts`, `ble::h4_reader` | What Bluetooth devices say when they advertise, and packets on a serial line |
@@ -5307,6 +5310,43 @@ auto ok = cipher.open(nonce, message, header, *tag);          // or an error, an
 - The library is the one of `digest.hpp`. reloco itself has ChaCha20-Poly1305 only, and not for security: AES without the processor's help
   leaks its key through timing.
 - `hkdf_sha256(salt, secret, purpose, out)` makes a key from a shared secret; use another `purpose` for each key.
+
+## `lorawan.hpp`
+
+`include/reloco/lorawan.hpp`, with `lorawan_region.hpp` and `lorawan_frame.hpp`
+
+A device in a LoRaWAN network, without the driver for the radio. `poll` says what to do next, and your program tells
+what came of it:
+
+```cpp
+namespace lorawan = reloco::lorawan;
+lorawan::device<> node(lorawan::eu868, {0x70B3D57ED0000001, 0, app_key});
+(void)node.join();
+for (;;) {
+  const auto todo = node.poll(reloco::instant::now());
+  switch (todo.kind) {
+  case lorawan::action_kind::store:    write_flash(node.state()); node.stored(); break;
+  case lorawan::action_kind::transmit: radio_send(todo.radio, node.frame()); node.transmitted(time_of_last_bit()); break;
+  case lorawan::action_kind::listen:   // from todo.at, for todo.symbols; then node.received(...) or node.silence(...)
+  case lorawan::action_kind::wait:     sleep_until(todo.at); break;
+  case lorawan::action_kind::nothing:  (void)node.send(1, measured); break;
+  }
+}
+```
+
+- LoRaWAN 1.0.4, which networks of 1.1 take too. Class A, and class C with `settings::always_listening`. All commands of
+  the network are there: rate and power, channels, windows, time limits, the battery, the time (`ask_time`) and how well
+  it is heard (`ask_link`). Not here: class B, multicast and LR-FHSS.
+- `store` comes before anything that must not happen twice after a loss of power: the nonce of each join, one of 64
+  messages, and after each answer. Give what you stored to `resume`. It has the keys of the session in it.
+- It keeps to the part of the time that the region allows, and waits longer and longer between joins.
+- `transmitted` needs the time to the millisecond, as the answer comes exactly 1 and 2 seconds later. Say in
+  `settings::clock_error` how wrong the clock can be.
+- With 72 channels (`us915`, `au915`), set `settings::sub_band` if the network listens on 8 of them, which most do: 2 for
+  The Things Network.
+- AES comes from your crypto library (see `digest.hpp`), or is your own class, such as for the hardware of the chip.
+- A `region` is a plain structure that you can copy and change. What is allowed with your antenna in your country is for
+  you to know.
 
 ## `cmac.hpp`
 

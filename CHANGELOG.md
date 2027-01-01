@@ -17,6 +17,8 @@
 - `nearest.hpp`: finds the vectors that are most like one among very many, as models for faces, sounds or words give
   them, with integers only, also from flash.
 - `flatbuffers.hpp`: reads FlatBuffers where they are, without unpacking them, and writes them.
+- `lorawan.hpp`: a device in a LoRaWAN 1.0.4 network, class A or C, for nine regions; also `lorawan_region.hpp` and
+  `lorawan_frame.hpp`.
 
 ### Fixed
 

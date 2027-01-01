@@ -486,6 +486,9 @@
 #include <reloco/list_pool.hpp>
 #include <reloco/lms.hpp>
 #include <reloco/lock_tags.hpp>
+#include <reloco/lorawan.hpp>
+#include <reloco/lorawan_frame.hpp>
+#include <reloco/lorawan_region.hpp>
 #include <reloco/lwm2m.hpp>
 #include <reloco/lwm2m_content.hpp>
 #include <reloco/max_flow.hpp>
