@@ -16,6 +16,7 @@
   give them.
 - `nearest.hpp`: finds the vectors that are most like one among very many, as models for faces, sounds or words give
   them, with integers only, also from flash.
+- `flatbuffers.hpp`: reads FlatBuffers where they are, without unpacking them, and writes them.
 
 ### Fixed
 

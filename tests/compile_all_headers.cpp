@@ -131,6 +131,7 @@
 #include <reloco/flat_hash_set.hpp>
 #include <reloco/flat_map.hpp>
 #include <reloco/flat_set.hpp>
+#include <reloco/flatbuffers.hpp>
 #include <reloco/from_bytes.hpp>
 #include <reloco/function.hpp>
 #include <reloco/function_ref.hpp>

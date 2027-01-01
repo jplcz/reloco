@@ -168,6 +168,7 @@ where, not a tutorial.
 | `ble.hpp` | `ble::uuid`, `ble::address`, `ble::advertisement`, `ble::ad_parts`, `ble::h4_reader` | What Bluetooth devices say when they advertise, and packets on a serial line |
 | `network_sim.hpp` | `network_sim`, `network_conditions` | A network for tests: datagrams between nodes are delayed, lost, doubled, damaged and overtake each other; links are cut and healed |
 | `raft.hpp` | `raft::node`, `raft::members`, `raft::snapshot`, `raft::settings` | Several machines agree on one sequence of commands, as long as more than half of them run (Raft), without I/O or allocation |
+| `flatbuffers.hpp` | `flatbuffer_table`, `flatbuffer_writer` | FlatBuffers: reads messages where they are, without unpacking them, and writes them, without a compiler for schemas |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
 | `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size`, `zstd_dictionary_id` | Zstandard decompression, at once or in steps with a window of the caller |
 | `zstd_compress.hpp` | `zstd_compress`, `basic_zstd_workspace<WindowBits>`, `basic_zstd_dictionary<ContentBits>`, `zstd_options`, `zstd_bound`, `zstd_level` | Zstandard compression, in memory of the caller: from 19 KiB on |
@@ -6498,6 +6499,39 @@ auto where = node.propose(command);           // the leader; it counts once next
   others before `sync` has returned. If the log fails the node stops for good.
 - With 3 members one may fail, with 5 two. At most `raft::max_members`.
 - Members are trusted: authenticate the messages.
+
+## `flatbuffers.hpp`
+
+`include/reloco/flatbuffers.hpp`
+
+Reads FlatBuffers where they are, such as in flash, and writes them. Fields go by their number: their place in the
+schema, from 0.
+
+```cpp
+// table Monster { pos:Vec3; mana:short = 150; name:string; weapons:[Weapon]; }
+enum monster : std::uint16_t { pos, mana, name, weapons };
+
+RELOCO_ASSIGN_OR_RETURN(const auto m, reloco::flatbuffer_table::open(bytes, "MONS"));
+auto much = m.number<std::int16_t>(mana, 150);         // the default as in the schema
+auto text = m.text(name);                              // result<string_view>, into the message
+RELOCO_ASSIGN_OR_RETURN(const auto all, m.tables(weapons));
+auto sword = all.find(0, string_view("Sword"));        // if the field 0 is their key
+
+reloco::flatbuffer_writer w(buffer);                   // the inner things come first
+const auto orc = w.text("Orc");
+w.begin();
+w.add<std::int16_t>(mana, 80, 150);
+w.add(name, orc);
+const auto root = w.end();
+auto message = w.finish(root, "MONS");              // at the end of buffer
+```
+
+- Each place is checked when you go there, so any step can give `bad_message`, and a message from a stranger needs no
+  check before. If you follow tables of the same type, count how deep: a hostile message can lead back to itself.
+- `record` and `records` are for structs, `numbers<T>` and `texts` for lists; a union is its type in one field and a table
+  in the next.
+- `float` and `double` are their bits, unless `RELOCO_ENABLE_FLOAT` is defined.
+- `basic_flatbuffer_writer<Fields>` is for tables with more than 64 fields. The writer allocates nothing.
 
 ## `protobuf.hpp`
 
