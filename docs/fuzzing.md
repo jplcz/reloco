@@ -101,6 +101,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_unpack` | `xz.hpp`, `brotli.hpp` | Nothing is written outside of the output; with liblzma and libbrotli, both come to the same |
 | `fuzz_archives` | `tar.hpp`, `cpio.hpp`, `zip.hpp` | Reading ends and stays in the archive; what is written is read back the same |
 | `fuzz_bpf` | `bpf.hpp` | Any program is refused or ends, writes only what it may, and gives the same twice |
+| `fuzz_nearest` | `nearest.hpp` | What is found is there, was not removed and comes in order; the index is sound after each vector, and a damaged one is refused or does no harm |
 | `fuzz_wasm_wasi` | `wasm_wasi.hpp` | Whatever a program asks for, it gets an answer that WASI has, or waits; nothing outside its memory and its files is used |
 | `fuzz_wasm` | `wasm.hpp` | Any module is refused or runs within its memory, words and steps; in pieces, or moved between two instances, it does the same as at once; a forged state is refused or as good as any other |
 | `fuzz_jpeg` | `jpeg.hpp` | A file gives a picture of the size that it declares, or an error, whatever is in the workspace; what is written is read back |

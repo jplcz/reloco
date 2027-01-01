@@ -492,6 +492,7 @@
 #include <reloco/mem.hpp>
 #include <reloco/ml_dsa.hpp>
 #include <reloco/ml_kem.hpp>
+#include <reloco/nearest.hpp>
 #include <reloco/net/stun.hpp>
 #include <reloco/network_sim.hpp>
 #include <reloco/nmea.hpp>

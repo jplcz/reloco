@@ -14,6 +14,8 @@
   your choice.
 - `wasm_wasi.hpp`: runs ordinary programs that were compiled for WASI, with the output, input, files and time that you
   give them.
+- `nearest.hpp`: finds the vectors that are most like one among very many, as models for faces, sounds or words give
+  them, with integers only, also from flash.
 
 ### Fixed
 

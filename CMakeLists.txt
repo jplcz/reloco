@@ -761,6 +761,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_wasm.cpp
         tests/test_wasm_state.cpp
         tests/test_wasm_wasi.cpp
+        tests/test_nearest.cpp
         tests/test_jpeg.cpp
         tests/test_pictures.cpp
         tests/test_shamir.cpp

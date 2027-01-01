@@ -239,6 +239,7 @@ where, not a tutorial.
 | `curve.hpp` | `curve` | A function from some points: straight or smooth between them |
 | `geometry.hpp` | `side_of`, `do_cross`, `is_inside`, `convex_hull`, `point2i`, `box2i` | Points, lines and polygons in the plane, exactly, with integers |
 | `box_index.hpp` | `box_index`, `box_node`, `near_item` | Which of many rectangles overlap one, or are nearest to a point |
+| `nearest.hpp` | `nearest_index`, `nearest_view`, `nearest_scan` | Which of many long vectors are most like one, as a model for faces, sounds or words gives them; nearly exact, with integers, also from flash |
 | `kd_tree.hpp` | `kd_tree`, `kd_point` | Which of many points are nearest to one |
 | `consistent_hash.hpp` | `pick_node`, `pick_nodes`, `jump_hash`, `hash_node` | Which server a key belongs to, so that few keys move when one is added or goes |
 | `sorting.hpp` | `radix_sort`, `radix_sort_by_key`, `run_merger`, `top_n` | Sorting without comparisons, merging of sorted runs, and the best few of many |
@@ -6137,6 +6138,30 @@ RELOCO_ASSIGN_OR_RETURN(auto index, reloco::box_index::try_create(boxes, memory)
 index.for_each_in(screen, [&](std::uint32_t i) noexcept { draw(things[i]); });
 auto hit = index.nearest(mouse, 100);        // not farther than 10 away: 10 * 10
 ```
+
+## `nearest.hpp`
+
+`include/reloco/nearest.hpp`
+
+Finds what is most alike. Models for faces, voices, words or vibrations give a vector for each thing, and things that are
+alike have vectors that are near:
+
+```cpp
+using people = reloco::nearest_index<reloco::nearest_cosine>;   // or nearest_squared, nearest_bits
+std::vector<std::uint32_t> words(*people::words_for(1000));     // or any other memory: nothing is allocated here
+auto known = people::try_create(128, vectors, words);           // for vectors of 128 numbers of 8 bits
+auto number = known->add(face, work);                           // build_work() words of 8 bytes
+
+reloco::array<reloco::nearest_found, 5> best{};
+auto n = known->view().search(other_face, best, 50, work);      // {number, distance}, the nearest first
+```
+
+- The result is nearly right: 98 to 100 % of what a look at all gives, if the vectors come in groups, as those of models
+  do. A larger effort (50 here) finds more and takes longer. Vectors without any order need much more of it.
+- `nearest_scan<Metric>(vectors, query, out)` looks at all: exact, without an index, for up to some thousands.
+- An index is two arrays. Written to flash or a file, `nearest_view::open(vectors, words)` searches in them where they
+  are; it checks all links first, so that a damaged one does no harm.
+- `to_int8` makes vectors of 8 bits from larger integers. For up to 8 numbers, see `kd_tree.hpp`.
 
 ## `kd_tree.hpp`
 
