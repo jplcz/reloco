@@ -434,7 +434,7 @@ TEST(WasmState, ValuesOfTheWrongType) {
     const auto r = b.restore(state_with(t));
     return !r && r.error() == error::bad_message && !b.i->is_running();
   };
-  constexpr std::uint64_t much = std::uint64_t{1} << 32U;
+  static constexpr std::uint64_t much = std::uint64_t{1} << 32U;
   EXPECT_FALSE(refused([](tail &t) { t.stack.at(0) = 4; })); // the last function
   EXPECT_TRUE(refused([](tail &t) { t.stack.at(0) = 5; }));  // there is none
   EXPECT_TRUE(refused([](tail &t) { t.stack.at(1) = much; }));
