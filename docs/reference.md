@@ -161,6 +161,9 @@ where, not a tutorial.
 | `sntp.hpp` | `sntp::request`, `read_answer`, `clock` | The time from a server (SNTP), without I/O |
 | `snmp.hpp` | `snmp::agent`, `snmp::oid`, `snmp::value`, `key_from_password` | An SNMP agent (versions 1, 2c and 3) with notifications, without I/O or allocation, by your crypto library (reloco's own code is not for security) |
 | `ptp.hpp` | `ptp::port`, `ptp::servo`, `read_message`, `write_message` | Keeps the clocks of a network together, to below a microsecond with stamps from the hardware (PTP, IEEE 1588), without I/O and in integers |
+| `ble_host.hpp` | `ble::host`, `ble::options`, `ble::connection_parameters` | A Bluetooth Low Energy host for a controller that speaks HCI: advertises, scans, connects, and talks about values; without I/O or allocation |
+| `ble_gatt.hpp` | `ble::service`, `ble::characteristic`, `ble::application`, `ble::gatt_server`, `ble::gatt_client` | The values of a Bluetooth device, and reading, writing and watching them (GATT) |
+| `ble.hpp` | `ble::uuid`, `ble::address`, `ble::advertisement`, `ble::ad_parts`, `ble::h4_reader` | What Bluetooth devices say when they advertise, and packets on a serial line |
 | `raft.hpp` | `raft::node`, `raft::members`, `raft::snapshot`, `raft::settings` | Several machines agree on one sequence of commands, as long as more than half of them run (Raft), without I/O or allocation |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
 | `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size`, `zstd_dictionary_id` | Zstandard decompression, at once or in steps with a window of the caller |
@@ -6129,6 +6132,40 @@ those that a program takes itself to some 10 us. Set `proportional` and `integra
 
 Nobody signs the messages, so anybody in the network can lead. Boundary and transparent clocks are not included, nor the
 delay between neighbours that 802.1AS measures.
+
+## `ble_host.hpp`
+
+`include/reloco/ble_host.hpp`, `include/reloco/ble_gatt.hpp`, `include/reloco/ble.hpp`
+
+A `ble::host` makes a device with a Bluetooth controller one that phones find and talk with, or one that finds others. It
+takes the packets of the controller and says which ones to send; the serial line, the clock and the values are yours.
+
+```cpp
+enum : std::uint16_t { rate = 1, place };                                   // your numbers for the values
+constexpr reloco::array<ble::characteristic, 2> pulse{{{rate, 0x2A37, ble::notify}, {place, 0x2A38, ble::read}}};
+constexpr reloco::array<ble::service, 1> services{{{0x180D, pulse}}};
+
+struct my_app : ble::application {                                          // what is left out is refused, or ignored
+  ble::read_result read(ble::link_id, std::uint16_t, std::size_t offset, reloco::span<std::byte> out) noexcept {
+    return ble::give("\x01", offset, out);
+  }
+};
+
+ble::host<> host(mine, services);                                           // ble::options mine: name, address
+(void)host.advertise(ble::advertisement().flags().name("Pulse").service(0x180D));
+
+while (auto p = host.poll(app, now())) { send(p->type, p->bytes); }         // until nothing is left; at host.wake_at()
+while (auto p = reader.take(bytes)) { host.received(*p, app); }             // ble::h4_reader<> reader; for a UART
+(void)host.notify(link, rate, beat);                                        // false: nobody wants to know
+```
+
+`scan` and `connect` lead to another device; `find_services`, `find_characteristics`, `find_descriptors`, `read`,
+`write` and `subscribe` ask it, one after the other, and each ends with `done`. Long values are read in as many messages
+as they need, and written by others in parts if `options::long_write` has room. The functions of the application cannot
+call the host: they note what is to be done afterwards.
+
+Nothing is encrypted and pairing is refused, so whoever is near can read and write: protect what matters in the values
+themselves. L2CAP channels and extended advertising are not here. It has been tried with Google's Bumble, in both roles.
 
 ## `raft.hpp`
 

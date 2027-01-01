@@ -42,6 +42,9 @@
 #include <reloco/bch.hpp>
 #include <reloco/bit_ops.hpp>
 #include <reloco/bit_stream.hpp>
+#include <reloco/ble.hpp>
+#include <reloco/ble_gatt.hpp>
+#include <reloco/ble_host.hpp>
 #include <reloco/bloom_filter.hpp>
 #include <reloco/bpf.hpp>
 #include <reloco/broadcast.hpp>

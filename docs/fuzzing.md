@@ -82,6 +82,10 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_dbus` | `dbus.hpp` | what is read can be written again, and that is read as the same; a client takes the bytes in any pieces |
 | `fuzz_snmp` | `snmp.hpp` | whoever has no password sets nothing; an answer fits into its room and is a sequence of its size |
 | `fuzz_ptp` | `ptp.hpp` | what is read is written the same way; a port sends only a few messages at a time and then waits; the servo stays within its limits |
+| `fuzz_cddl` | `cddl.hpp` | both ways to ask have the same answer; `any` allows all that is CBOR; where something is wrong there is something |
+| `fuzz_ble` | `ble.hpp`, `ble_gatt.hpp`, `ble_host.hpp` | a host keeps to the controller's room and has one command at a time, whatever it is told; the application is asked only for connections that it knows |
+| `fuzz_json_schema` | `json_schema.hpp` | both ways to ask have the same answer; where something is wrong there is something in the document |
+| `fuzz_unicode` | `unicode_*.hpp` | nothing of a text is lost, and what the headers promise of its parts holds |
 | `fuzz_webauthn` | `webauthn.hpp` | What a credential gives lies in the attestation object; nobody is logged in without a key |
 | `fuzz_pki` | `pem.hpp`, `x509_request.hpp`, `x509_revocation.hpp`, `ocsp.hpp` | What a message gives lies in its bytes, and its lists end; PEM that was read is written and read as the same |
 | `fuzz_ssh` | `ssh.hpp` | Whatever a client sends, before the keys and after them, ends in events or an error that stays; nobody is in without being allowed |
