@@ -326,6 +326,7 @@ where, not a tutorial.
 | `digest.hpp` | `sha256`, `sha384`, `sha512`, `sha1`, `hmac_sha256`… and their hashers, `crypto_library` | Digests and HMAC, by your crypto library (reloco's own code is not for security) |
 | `aead.hpp` | `aes_128_gcm`, `aes_256_gcm`, `chacha20_poly1305`, `nonce_sequence` | Encryption that notices changes, by your crypto library (reloco's own code is not for security) |
 | `xts.hpp` | `aes_128_xts`, `aes_256_xts` | Encrypts the sectors of a disk (AES-XTS), by your crypto library only |
+| `ascon.hpp` | `ascon_aead128`, `ascon_hash256`, `ascon_hasher`, `ascon_xof128`, `ascon_cxof128` | Ascon (NIST SP 800-232): encryption and hashes for small devices; reloco's own code, not for security |
 | `hkdf.hpp` | `hkdf_sha256`, `hkdf_extract`, `hkdf_expand` | Keys from a shared secret (RFC 5869) |
 | `password.hpp` | `hash_password`, `verify_password`, `needs_rehash`, `scrypt`, `pbkdf2_sha256` | Stores passwords so that a thief of the list cannot read them, and makes keys from passwords, by the crypto library of your choice; the built-in code is **not meant for security** |
 | `cose.hpp` | `cose_sign1`, `cose_verify1`, `cose_mac0`, `cose_verify_mac0`, `cose_encrypt0`, `cose_decrypt0`, `cose_message`, `cose_key` | Signed, authenticated and encrypted messages in CBOR (RFC 9052), by your crypto library (reloco's own code is not for security) |
@@ -5291,6 +5292,24 @@ auto ok = cipher.open(nonce, message, header, *tag);          // or an error, an
 - The library is the one of `digest.hpp`. reloco itself has ChaCha20-Poly1305 only, and not for security: AES without the processor's help
   leaks its key through timing.
 - `hkdf_sha256(salt, secret, purpose, out)` makes a key from a shared secret; use another `purpose` for each key.
+
+## `ascon.hpp`
+
+`include/reloco/ascon.hpp`
+
+```cpp
+reloco::ascon_aead128 box(key);                            // 16 bytes
+auto tag = box.seal(nonce, message, header);               // in place; 16 bytes of nonce, never one twice
+if (!box.open(nonce, message, header, *tag)) return;       // changed: the message is wiped
+auto digest = reloco::ascon_hash256(bytes);
+```
+
+Ascon is what NIST chose for small devices (SP 800-232): a state of 40 bytes, no tables, and one function for encryption
+and hashes. Also the hashes of any length, `ascon_xof128` and, with a name for each use, `ascon_cxof128`. Checked with
+all test vectors of its designers.
+
+> **Not for security.** This is always reloco's own code, which nobody reviewed. Where a crypto library was chosen
+> (`RELOCO_CRYPTO_*`), it does not compile, unless `RELOCO_ASCON_BUILTIN` says that it is meant.
 
 ## `xts.hpp`
 

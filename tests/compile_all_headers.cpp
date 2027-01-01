@@ -33,6 +33,7 @@
 #include <reloco/arena_allocator.hpp>
 #include <reloco/array.hpp>
 #include <reloco/as_ref.hpp>
+#include <reloco/ascon.hpp>
 #include <reloco/atomic_context.hpp>
 #include <reloco/atomic_ops.hpp>
 #include <reloco/audio.hpp>

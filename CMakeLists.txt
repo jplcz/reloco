@@ -670,6 +670,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_json_serialize.cpp
         tests/test_error_codes.cpp
         tests/test_aead.cpp
+        tests/test_ascon.cpp
         tests/test_xts.cpp
         tests/test_serial_link.cpp
         tests/test_serial_port.cpp
