@@ -14,6 +14,8 @@
 - `unicode_bidi.hpp`: the order in which text is shown that has Hebrew or Arabic in it (UAX #9).
 - `json_schema.hpp`: whether a JSON or CBOR document is as a JSON Schema has it (draft 2020-12), and what is wrong where.
 - `cddl.hpp`: whether CBOR is as a CDDL specification has it (RFC 8610), and what is wrong where.
+- `xml.hpp`, `xml_document.hpp`: reads and writes XML with namespaces, piece by piece or as a tree. Nothing recurses, and
+  entities are never expanded.
 - `ble_host.hpp`, `ble_gatt.hpp`, `ble.hpp`: a Bluetooth Low Energy host (HCI, L2CAP, ATT, GATT), as peripheral and as
   central, without encryption.
 - `regex_options::utf8` and `regex::assign`: patterns over whole characters of UTF-8 instead of bytes.

@@ -249,6 +249,8 @@ where, not a tutorial.
 | `json_pointer.hpp` | `json_at`, `json_patch`, `json_merge_patch`, `json_equivalent` | Places in a `json` by text, and patches |
 | `json_schema.hpp` | `json_schema`, `json_schema_verdict`, `json_schema_document` | Whether a JSON or CBOR document is as a JSON Schema has it (draft 2020-12), and what is wrong where |
 | `cddl.hpp` | `cddl`, `cddl_verdict`, `cddl_limits` | Whether CBOR is as a CDDL specification has it (RFC 8610), and what is wrong where |
+| `xml.hpp` | `xml_reader`, `xml_writer`, `xml_text`, `xml_limits` | XML 1.0 with namespaces, read piece by piece and written; entities are never expanded |
+| `xml_document.hpp` | `xml_document`, `xml_element` | An XML document in memory |
 | `xz.hpp` | `xz_decompress`, `lzma_decompress`, `xz_uncompressed_size` | Decompresses .xz and .lzma |
 | `brotli.hpp` | `brotli_decompress` | Decompresses Brotli |
 | `tar.hpp` | `tar_reader`, `tar_writer`, `read_tar_header` | Tar archives, without allocating |
@@ -4575,6 +4577,36 @@ for integers, `.cat`, `.det` and `.feature`. `.abnf` and other control operators
 
 A choice takes the first that fits, and a repetition all that it can get, as the RFC has it: `[* int, int]` fits
 nothing. CBOR cannot make it recurse or run for ever; `cddl_limits` says how much work is too much.
+
+## `xml.hpp` / `xml_document.hpp`
+
+`include/reloco/xml.hpp`, `include/reloco/xml_document.hpp`
+
+```cpp
+reloco::xml_reader r(text, alloc);
+auto menu = r.next_child(0);                                      // the root
+while (auto dish = r.next_child(1)) {                             // the elements in it
+  if (!*dish) break;
+  auto price = r.attribute("price");
+  if (!r.try_text(name)) break;
+}
+
+auto doc = reloco::xml_document::try_parse(text, alloc);          // or all of it
+if (auto port = doc->root().find("host/port")) use(port->text());
+
+reloco::xml_writer w(sink, alloc, 2);
+w.declaration().begin("menu").begin("dish").attribute("price", 7).text("Soup").end().end();
+```
+
+The reader is strict: XML 1.0 (fifth edition) with Namespaces in XML, in UTF-8. Nothing recurses. The elements that are
+open are in a stack from the allocator that is given, and `xml_limits` bounds it: 256 elements in each other, and 256
+attributes and namespaces, unless you say otherwise. Names and texts are views of the document.
+
+Entities are never expanded, other than `&lt;`, `&gt;`, `&amp;`, `&apos;`, `&quot;` and characters by number, so a
+document can neither grow while it is read nor have other files read. A `<!DOCTYPE` with declarations of its own is
+refused (`unsupported_operation`). The time for a document grows with its size alone: what is compared with all others,
+such as the attributes of an element, is bounded by the limits. Checked with the W3C's conformance suite and against
+Expat.
 
 ## `text_map<T>`
 
