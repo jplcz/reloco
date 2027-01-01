@@ -48,9 +48,8 @@ private:
   friend class civil_time;
   void put(char c) noexcept { text_[size_++] = c; }
   void put(string_view text) noexcept {
-    for (std::size_t i = 0; i < text.size(); ++i) {
-      put(text[i]);
-    }
+    span<char>(text_).subspan(size_, text.size()).copy_from(span<const char>(text));
+    size_ += text.size();
   }
   void put_number(std::uint32_t value, unsigned digits) noexcept {
     size_ += digits;
