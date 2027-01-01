@@ -15,17 +15,21 @@
 //  * A question with one answer: an unsigned `i >= 0`, `a - b > 0`; and one asked too late: `v[i] && i < v.size()`.
 //  * A loop that ends only at `at == size` while `at` moves by more than one: a step over the end goes on behind it.
 //  * A product of two signed numbers of 64 bits that may be anything, as those of a file may.
+//  * A sum or difference of two signed numbers that may be anything, converted to an unsigned type of the same size: it
+//    is meant to wrap around, but signed numbers do not.
 //  * A plain char that is put together with other numbers: from 0x80 on it is negative on most processors.
 //
 // Rust:      no implicit conversions (`as`, `try_from`), `Option<usize>` from find, overflow checks, `for x in v`.
 // Prevents:  CWE-190, CWE-191, CWE-193, CWE-197 and the overflows that follow.
 // Derived:   from the ranges that the types, conditions, masks and constants around the expression show.
-// Optional:  `reloco-surprise.Strict: true` reports every unsigned difference in a comparison that may wrap, and every
-//            shift widened afterwards. Mostly these are right, as a class or a loop keeps `at <= size`.
+// Optional:  `reloco-surprise.Strict: true` reports every unsigned difference in a comparison that may wrap, every
+//            shift widened afterwards, and every sum or difference of two signed numbers that may be anything. Mostly
+//            these are right, as a class or a loop keeps `at <= size`, and the numbers are small.
 // checks: reloco-surprise
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,8 +39,8 @@ void lots(int);
 
 // case: bad cut_to_a_smaller_type
 void bad_cut_to_a_smaller_type(std::size_t n, std::uint8_t length) {
-  lots(n);                         // expect: reloco-surprise
-  std::uint8_t body = length - 8;  // expect: reloco-surprise
+  lots(n);                        // expect: reloco-surprise
+  std::uint8_t body = length - 8; // expect: reloco-surprise
   use(body);
 }
 // case: good shown_to_fit
@@ -230,6 +234,86 @@ std::uint32_t good_character_as_a_byte(const std::string &s) {
 }
 // case: good character_as_a_digit
 unsigned good_character_as_a_digit(char c) { return c >= '0' && c <= '9' ? static_cast<unsigned>(c - '0') : 0U; }
+
+// A field of a report, whose limits the device chooses too.
+struct limits {
+  std::int32_t least;
+  std::int32_t most;
+};
+std::int32_t any_number();
+
+// case: bad signed_difference_meant_to_wrap
+std::uint32_t bad_signed_difference_meant_to_wrap(std::int32_t v, const limits &f) {
+  return static_cast<std::uint32_t>(v - f.least) + 1U; // expect: reloco-surprise
+}
+// case: bad signed_difference_of_an_optional
+std::uint32_t bad_signed_difference_of_an_optional(const std::optional<std::int32_t> &v, const limits &f) {
+  return v ? static_cast<std::uint32_t>(*v - f.least) : 0U; // expect: reloco-surprise
+}
+// case: bad signed_difference_of_an_optional_in_a_template
+template <unsigned Fields> struct bad_decoder {
+  struct field {
+    std::int32_t least;
+  };
+  static std::uint32_t from_least(const std::optional<std::int32_t> &v, const field &f) {
+    return v ? static_cast<std::uint32_t>(*v - f.least) : 0U; // expect: reloco-surprise
+  }
+};
+std::uint32_t bad_signed_difference_of_an_optional_in_a_template(const bad_decoder<4>::field &f) {
+  return bad_decoder<4>::from_least(any_number(), f);
+}
+// case: bad product_of_an_optional
+std::int64_t bad_product_of_an_optional(const std::optional<std::int64_t> &v, std::int64_t scale) {
+  return v ? *v * scale : 0; // expect: reloco-surprise
+}
+// case: good number_of_a_template
+template <typename Number> std::uint64_t good_of_any_number(Number a, Number b) {
+  return static_cast<std::uint64_t>(a - b);
+}
+template <typename Number> struct good_pair {
+  Number a, b;
+  std::uint64_t apart() const { return static_cast<std::uint64_t>(a - b); }
+};
+std::uint64_t good_number_of_a_template(std::int64_t a, std::int64_t b) {
+  return good_of_any_number(a, b) + good_pair<std::int64_t>{a, b}.apart();
+}
+// case: bad signed_sum_meant_to_wrap
+std::uint64_t bad_signed_sum_meant_to_wrap(std::int64_t at, std::int64_t by) {
+  const std::uint64_t sum = at + by; // expect: reloco-surprise
+  return sum;
+}
+// case: bad difference_that_is_not_negative
+std::uint32_t bad_difference_that_is_not_negative(const limits &f) {
+  return f.most >= f.least ? static_cast<std::uint32_t>(f.most - f.least) : 0U; // expect: reloco-surprise
+}
+// case: bad signed_difference_in_an_instantiation
+template <typename Limits> struct bad_of_a_template {
+  static std::uint32_t from_least(std::int32_t v, const Limits &f) {
+    return static_cast<std::uint32_t>(v - f.least); // expect: reloco-surprise
+  }
+};
+std::uint32_t bad_signed_difference_in_an_instantiation(const limits &f) {
+  return bad_of_a_template<limits>::from_least(any_number(), f);
+}
+// case: good converted_before_the_difference
+std::uint32_t good_converted_before_the_difference(std::int32_t v, const limits &f) {
+  return static_cast<std::uint32_t>(v) - static_cast<std::uint32_t>(f.least);
+}
+// case: good difference_in_a_wider_type
+std::uint32_t good_difference_in_a_wider_type(std::int32_t v, const limits &f) {
+  const std::int64_t d = std::int64_t{v} - f.least;
+  return d >= 0 && d <= 255 ? static_cast<std::uint32_t>(d) : 0U;
+}
+// case: good difference_of_what_is_known
+std::uint32_t good_difference_of_what_is_known(std::int32_t v, std::uint8_t least) {
+  return v >= least ? static_cast<std::uint32_t>(v - least) : 0U;
+}
+// case: good sum_that_was_asked_for
+std::uint32_t good_sum_that_was_asked_for(std::int32_t a, std::int32_t b) {
+  return b >= 0 && a <= INT32_MAX - b ? static_cast<std::uint32_t>(a + b) : 0U;
+}
+// case: good only_strict_reports_this_sum
+std::int32_t good_only_strict_reports_this_sum(const limits &f) { return f.most - f.least; }
 
 // case: bad end_stepped_over
 std::size_t bad_end_stepped_over(const std::vector<unsigned char> &v) {

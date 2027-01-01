@@ -507,7 +507,7 @@ private:
     if (b <= a) {
       return {};
     }
-    const auto seconds = static_cast<std::uint64_t>(b.unix_seconds() - a.unix_seconds());
+    const auto seconds = static_cast<std::uint64_t>(b.unix_seconds()) - static_cast<std::uint64_t>(a.unix_seconds());
     return (duration::from_secs(seconds) + duration::from_nanos(b.nanosecond()))
         .saturating_sub(duration::from_nanos(a.nanosecond()));
   }

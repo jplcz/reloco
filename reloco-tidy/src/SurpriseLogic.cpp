@@ -205,27 +205,96 @@ void SurpriseCheck::askedWithOr(const CastExpr *cast, ASTContext &ctx) {
       diag(b->getOperatorLoc(), "with a bit that is always set, this is always true: ask with &");
 }
 
+// Whether the type of `e` is a parameter of a template that `e` stands in: there it is as wide as the template's user
+// says. What an optional<std::int32_t> holds has a parameter for its type as well, but only inside of optional.
+static bool ofOwnTemplate(const Expr *e, ASTContext &ctx) {
+  const auto *t = e->IgnoreParenImpCasts()->getType()->getAs<SubstTemplateTypeParmType>();
+  if (!t)
+    return false;
+  const Decl *of = t->getAssociatedDecl()->getCanonicalDecl();
+  const auto is = [&](const Decl *d) { return d && d->getCanonicalDecl() == of; };
+  DynTypedNodeList up = ctx.getParents(*e);
+  while (!up.empty() && !up[0].get<Decl>())
+    up = ctx.getParents(up[0]);
+  while (!up.empty() && !up[0].get<FunctionDecl>() && !up[0].get<FieldDecl>())
+    up = ctx.getParents(up[0]);
+  if (up.empty())
+    return true; // where it stands is not known
+  const auto *d = up[0].get<Decl>();
+  if (const auto *f = llvm::dyn_cast<FunctionDecl>(d); f && (is(f) || is(f->getPrimaryTemplate())))
+    return true;
+  for (const DeclContext *c = d->getDeclContext(); c; c = c->getParent()) {
+    if (is(llvm::dyn_cast<Decl>(c)))
+      return true;
+    if (const auto *s = llvm::dyn_cast<ClassTemplateSpecializationDecl>(c); s && is(s->getSpecializedTemplate()))
+      return true;
+    if (const auto *f = llvm::dyn_cast<FunctionDecl>(c); f && is(f->getPrimaryTemplate())) // around a lambda
+      return true;
+  }
+  return false;
+}
+
+// Whether nothing shows of either side of `b` that it is not any number of the type.
+static bool bothMayBeAnything(const BinaryOperator *b, Changes &changes, ASTContext &ctx) {
+  const auto type = Ranges::ofType(b->getType(), ctx);
+  const auto anything = [&](const Expr *e) {
+    if (ofOwnTemplate(e, ctx))
+      return false;
+    const auto r = Ranges(ctx, changes, b).of(e);
+    return r && r->lo == type->lo && r->hi == type->hi;
+  };
+  return type && anything(b->getLHS()) && anything(b->getRHS());
+}
+
 // Two signed numbers of 64 bits that nothing is known of, such as those of a file: their product need not fit.
 void SurpriseCheck::product(const BinaryOperator *b, ASTContext &ctx) {
   if (b->isTypeDependent() || b->isValueDependent() || !b->getType()->isSignedIntegerType() ||
       ctx.getTypeSize(b->getType()) != 64)
     return;
-  const auto anything = [&](const Expr *e) {
-    // The number of a template: as wide as its user says.
-    if (e->IgnoreParenImpCasts()->getType()->getAs<SubstTemplateTypeParmType>())
-      return false;
-    const auto r = Ranges(ctx, changes(ctx), b).of(e);
-    return r && r->lo == INT64_MIN && r->hi == INT64_MAX;
-  };
-  if (anything(b->getLHS()) && anything(b->getRHS()) && once(b->getOperatorLoc()))
+  if (bothMayBeAnything(b, changes(ctx), ctx) && once(b->getOperatorLoc()))
     diag(b->getOperatorLoc(),
          "nothing shows that this product fits, and signed overflow is undefined: use checked_mul");
+}
+
+// `static_cast<std::uint32_t>(a - b)` of two signed numbers: who converts it counts on the difference to wrap around,
+// as that of unsigned numbers does, but it was worked out as a signed one. Without the conversion most sums are of
+// numbers that are known to be small, if not to us: only Strict reports them.
+void SurpriseCheck::signedSum(const BinaryOperator *b, ASTContext &ctx) {
+  if (b->isTypeDependent() || b->isValueDependent() || (b->getOpcode() != BO_Add && b->getOpcode() != BO_Sub) ||
+      !b->getType()->isSignedIntegerType() || ctx.getTypeSize(b->getType()) < 32)
+    return;
+  QualType to;
+  DynTypedNodeList up = ctx.getParents(*b);
+  while (!up.empty() && (up[0].get<ParenExpr>() || up[0].get<CastExpr>()) && to.isNull()) {
+    if (const auto *c = up[0].get<CastExpr>(); c && c->getCastKind() == CK_IntegralCast)
+      to = c->getType();
+    up = ctx.getParents(up[0]);
+  }
+  const bool turned =
+      !to.isNull() && to->isUnsignedIntegerType() && ctx.getTypeSize(to) == ctx.getTypeSize(b->getType());
+  if ((!turned && !strict_) || !bothMayBeAnything(b, changes(ctx), ctx))
+    return;
+  // `a <= limit - b` shows that a sum fits. `b <= a` only shows that a difference is not negative.
+  if (b->getOpcode() == BO_Add && Ranges(ctx, changes(ctx), b).stays(b))
+    return;
+  if (!once(b->getOperatorLoc()))
+    return;
+  if (turned)
+    diag(b->getOperatorLoc(), "this %select{sum|difference}0 is worked out with signed numbers, where overflow is "
+                              "undefined, and only then converted: convert both sides to %1 first")
+        << (b->getOpcode() == BO_Sub) << to.getUnqualifiedType();
+  else
+    diag(b->getOperatorLoc(),
+         "nothing shows that this %select{sum|difference}0 fits, and signed overflow is undefined: "
+         "work it out in a wider type, or use %select{checked_add|checked_sub}0")
+        << (b->getOpcode() == BO_Sub);
 }
 
 void SurpriseCheck::arithmetic(const BinaryOperator *b, ASTContext &ctx) {
   if (b->isTypeDependent() || b->isValueDependent())
     return;
   const SourceLocation at = b->getOperatorLoc();
+  signedSum(b, ctx);
   // `x >> (32 - n)`: with an n of 0 it is a shift by all bits.
   if (b->getOpcode() == BO_Shl || b->getOpcode() == BO_Shr) {
     const auto *d = llvm::dyn_cast<BinaryOperator>(bare(b->getRHS()));

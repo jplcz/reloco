@@ -197,10 +197,10 @@ void SurpriseCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(arraySubscriptExpr(here).bind("element"), this);
   finder->addMatcher(binaryOperator(here).bind("binary"), this);
   // The types of a class template's own structs are only known in its instantiations.
-  finder->addMatcher(
-      binaryOperator(hasOperatorName("*"), unless(isExpansionInSystemHeader()), isInTemplateInstantiation())
-          .bind("product"),
-      this);
+  finder->addMatcher(binaryOperator(hasAnyOperatorName("*", "+", "-"), unless(isExpansionInSystemHeader()),
+                                    isInTemplateInstantiation())
+                         .bind("inInstance"),
+                     this);
   finder->addMatcher(
       functionDecl(hasOverloadedOperatorName("<"), isDefinition(), unless(isExpansionInSystemHeader())).bind("less"),
       this);
@@ -277,9 +277,12 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
     unasked(b, ctx);
     impossible(b, ctx);
     shiftedBy(b, ctx);
-  } else if (const auto *p = result.Nodes.getNodeAs<BinaryOperator>("product"))
-    product(p, ctx);
-  else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("less"))
+  } else if (const auto *p = result.Nodes.getNodeAs<BinaryOperator>("inInstance")) {
+    if (p->getOpcode() == BO_Mul)
+      product(p, ctx);
+    else
+      signedSum(p, ctx);
+  } else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("less"))
     order(f);
   else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("allocates"))
     otherAllocator(f), outcomes(f, ctx);

@@ -60,7 +60,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [D5](#core-d5-phantom-borrow) | A class declared a phantom borrow (RELOCO_PHANTOM_BORROW) stores nothing, yet borrows what its constructor takes by reference, as Rust's PhantomData<&'a T> does. | borrow, annotation | 2 bad, 2 good |
 | [F1](#core-f1-facts) | Code reloco-tidy does not check (a third-party header) is held to what its facts entries say, or, where it has none, to what its visible bodies do, as Rust holds callers to an extern block's signatures. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 3 good |
 | [P1](#core-p1-surprises) | Code does what it says. | surprise | 13 bad, 13 good |
-| [P2](#core-p2-numbers) | A number keeps its value. | surprise | 20 bad, 18 good |
+| [P2](#core-p2-numbers) | A number keeps its value. | surprise | 27 bad, 24 good |
 | [P3](#core-p3-habits) | Known traps of the library and the language. | surprise | 17 bad, 12 good |
 | [P4](#core-p4-c-calls) | A number from a C function means what its manual says. | surprise | 20 bad, 11 good |
 | [P5](#core-p5-conditions) | A condition can be true and false, an order puts one before the other, and a step has the other that it needs. | surprise | 11 bad, 10 good |
@@ -1280,9 +1280,10 @@ A number keeps its value. C++ converts between number types without a word, and 
 - A question with one answer: an unsigned `i >= 0`, `a - b > 0`; and one asked too late: `v[i] && i < v.size()`.
 - A loop that ends only at `at == size` while `at` moves by more than one: a step over the end goes on behind it.
 - A product of two signed numbers of 64 bits that may be anything, as those of a file may.
+- A sum or difference of two signed numbers that may be anything, converted to an unsigned type of the same size: it is meant to wrap around, but signed numbers do not.
 - A plain char that is put together with other numbers: from 0x80 on it is negative on most processors.
 
-Optional:  `reloco-surprise.Strict: true` reports every unsigned difference in a comparison that may wrap, and every shift widened afterwards. Mostly these are right, as a class or a loop keeps `at <= size`.
+Optional:  `reloco-surprise.Strict: true` reports every unsigned difference in a comparison that may wrap, every shift widened afterwards, and every sum or difference of two signed numbers that may be anything. Mostly these are right, as a class or a loop keeps `at <= size`, and the numbers are small.
 
 - **Rust:** no implicit conversions (`as`, `try_from`), `Option<usize>` from find, overflow checks, `for x in v`.
 - **Prevents:** CWE-190, CWE-191, CWE-193, CWE-197 and the overflows that follow.
@@ -1294,8 +1295,8 @@ Reported (`cut_to_a_smaller_type`):
 
 ```cpp
 void bad_cut_to_a_smaller_type(std::size_t n, std::uint8_t length) {
-  lots(n);                         // expect: reloco-surprise
-  std::uint8_t body = length - 8;  // expect: reloco-surprise
+  lots(n);                        // expect: reloco-surprise
+  std::uint8_t body = length - 8; // expect: reloco-surprise
   use(body);
 }
 ```
@@ -1315,7 +1316,7 @@ void good_shown_to_fit(std::size_t n, std::uint8_t length) {
 }
 ```
 
-All cases: bad: `cut_to_a_smaller_type`, `comparison_cut_to_a_char`, `comparison_kept_as_a_bool`, `error_as_true`, `position_as_a_question`, `end_of_input_as_a_character`, `widened_after_the_shift`, `whole_division`, `limit_less_something_unchecked`, `size_less_one`, `loop_past_the_end`, `counts_down_for_ever`, `counts_down_past_zero`, `product_of_anything`, `product_in_a_template`, `difference_above_zero`, `index_checked_late`, `character_with_a_sign`, `end_stepped_over`, `end_stepped_over_inside`; good: `shown_to_fit`, `comparison_with_zero`, `question_with_any_number`, `position_compared`, `widened_before_the_shift`, `division`, `differences`, `loop_with_a_step_at_the_end`, `counts_down`, `counts_down_to_the_last`, `product_of_the_parameter`, `product_in_range`, `compared_with_each_other`, `index_checked_first`, `character_as_a_byte`, `character_as_a_digit`, `end_reached_or_passed`, `steps_of_one_and_down_to_zero`.
+All cases: bad: `cut_to_a_smaller_type`, `comparison_cut_to_a_char`, `comparison_kept_as_a_bool`, `error_as_true`, `position_as_a_question`, `end_of_input_as_a_character`, `widened_after_the_shift`, `whole_division`, `limit_less_something_unchecked`, `size_less_one`, `loop_past_the_end`, `counts_down_for_ever`, `counts_down_past_zero`, `product_of_anything`, `product_in_a_template`, `difference_above_zero`, `index_checked_late`, `character_with_a_sign`, `signed_difference_meant_to_wrap`, `signed_difference_of_an_optional`, `signed_difference_of_an_optional_in_a_template`, `product_of_an_optional`, `signed_sum_meant_to_wrap`, `difference_that_is_not_negative`, `signed_difference_in_an_instantiation`, `end_stepped_over`, `end_stepped_over_inside`; good: `shown_to_fit`, `comparison_with_zero`, `question_with_any_number`, `position_compared`, `widened_before_the_shift`, `division`, `differences`, `loop_with_a_step_at_the_end`, `counts_down`, `counts_down_to_the_last`, `product_of_the_parameter`, `product_in_range`, `compared_with_each_other`, `index_checked_first`, `character_as_a_byte`, `character_as_a_digit`, `number_of_a_template`, `converted_before_the_difference`, `difference_in_a_wider_type`, `difference_of_what_is_known`, `sum_that_was_asked_for`, `only_strict_reports_this_sum`, `end_reached_or_passed`, `steps_of_one_and_down_to_zero`.
 
 <a id="core-p3-habits"></a>
 

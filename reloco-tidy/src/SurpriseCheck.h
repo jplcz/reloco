@@ -56,6 +56,7 @@ private:
   void number(const clang::ImplicitCastExpr *cast, clang::ASTContext &ctx);
   void compare(const clang::BinaryOperator *b, clang::ASTContext &ctx);
   void product(const clang::BinaryOperator *b, clang::ASTContext &ctx);
+  void signedSum(const clang::BinaryOperator *b, clang::ASTContext &ctx);
   void oneAnswer(const clang::BinaryOperator *b, clang::ASTContext &ctx);
   void steppedOver(const clang::Stmt *loop, clang::ASTContext &ctx);
   void askedLate(const clang::BinaryOperator *both, clang::ASTContext &ctx);

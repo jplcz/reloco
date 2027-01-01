@@ -328,9 +328,9 @@ TEST(Simplex, AsTryingAllCorners) {
       for (std::size_t b = 0; b < a; ++b) {
         const limit &p = all.at(a);
         const limit &q = all.at(b);
-        std::int64_t bottom = p.weights[0] * q.weights[1] - p.weights[1] * q.weights[0];
-        std::int64_t x = p.most * q.weights[1] - p.weights[1] * q.most;
-        std::int64_t y = p.weights[0] * q.most - p.most * q.weights[0];
+        std::int64_t bottom = times(p.weights[0], q.weights[1]) - times(p.weights[1], q.weights[0]);
+        std::int64_t x = times(p.most, q.weights[1]) - times(p.weights[1], q.most);
+        std::int64_t y = times(p.weights[0], q.most) - times(p.most, q.weights[0]);
         if (bottom == 0) {
           continue;
         }
@@ -339,9 +339,9 @@ TEST(Simplex, AsTryingAllCorners) {
         bottom = bottom < 0 ? -bottom : bottom;
         bool inside = true;
         for (const limit &l : all) {
-          inside = inside && l.weights[0] * x + l.weights[1] * y <= times(l.most, bottom);
+          inside = inside && times(l.weights[0], x) + times(l.weights[1], y) <= times(l.most, bottom);
         }
-        const std::int64_t top = goal[0] * x + goal[1] * y;
+        const std::int64_t top = times(goal[0], x) + times(goal[1], y);
         if (inside && (!possible || times(top, best_bottom) > times(best_top, bottom))) {
           possible = true;
           best_top = top;
@@ -365,9 +365,9 @@ TEST(Simplex, AsTryingAllCorners) {
       const std::int64_t bottom = times(x.bottom, y.bottom);
       const std::int64_t left = times(x.top, y.bottom);
       const std::int64_t right = times(y.top, x.bottom);
-      ASSERT_EQ(times(goal[0] * left + goal[1] * right, best.bottom), times(best.top, bottom));
+      ASSERT_EQ(times(times(goal[0], left) + times(goal[1], right), best.bottom), times(best.top, bottom));
       for (const limit &l : all) {
-        ASSERT_LE(l.weights[0] * left + l.weights[1] * right, times(l.most, bottom));
+        ASSERT_LE(times(l.weights[0], left) + times(l.weights[1], right), times(l.most, bottom));
       }
     }
   }
