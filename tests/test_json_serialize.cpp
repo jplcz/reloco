@@ -674,6 +674,7 @@ TEST_F(JsonSerializeTest, TypeErrors) {
   EXPECT_EQ(reloco::write_json(bad, out).error(), error::invalid_argument);
 }
 
+// NOLINTNEXTLINE(misc-no-recursion): as deep as the values of this test
 void expect_json_uses(const json &j, reloco::allocator_ref a) {
   EXPECT_TRUE(j.get_allocator() == a);
   if (j.is_object()) {

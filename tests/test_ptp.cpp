@@ -175,6 +175,7 @@ struct network {
     o.self = {identity(static_cast<std::uint8_t>(nodes.size() + 1)), 1};
     nodes.push_back({ptp::port(o, at(now)), ptp::servo(servo), time, wrong});
   }
+  // NOLINTNEXTLINE(misc-no-recursion): once more at most, for what follows a message with a time
   void send(std::size_t from, const ptp::outgoing &m) {
     const auto extra = static_cast<std::int64_t>(uniform_below(random, static_cast<std::uint64_t>(jitter) + 1));
     if (!bernoulli(random, lost, 1000)) {

@@ -959,8 +959,9 @@ private:
           bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), current);
         }
         --size_;
-        insert_node(node);
-        return;
+        parent = nullptr;
+        insert_left = false;
+        current = root_;
       }
     }
 

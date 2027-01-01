@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// reloco-surprise (rules P1 to P8): code that compiles, and does something else than it says. Each report names what
+// reloco-surprise (rules P1 to P10): code that compiles, and does something else than it says. Each report names what
 // happens, and what to write instead:
 //
 //  * moves that copy (`std::move` of something const), and a moved-from optional that a destructor takes for a full
@@ -105,6 +105,14 @@ private:
   void searchedFor(const clang::Expr *index, clang::ASTContext &ctx);
   void unsetMember(const clang::Expr *index, clang::ASTContext &ctx);
   void shiftedBy(const clang::BinaryOperator *b, clang::ASTContext &ctx);
+
+  // SurpriseOutcomes.cpp
+  void outcomes(const clang::FunctionDecl *fn, clang::ASTContext &ctx);
+  void staleLength(const clang::VarDecl *length, const clang::ValueDecl *text, const clang::Stmt *body,
+                   llvm::ArrayRef<const clang::CallExpr *> calls, clang::ASTContext &ctx);
+  void notedTooEarly(const clang::CallExpr *allocation, const clang::Stmt *body,
+                     llvm::ArrayRef<const clang::IfStmt *> ifs, clang::ASTContext &ctx);
+  void stepOfNone(const clang::BinaryOperator *step, clang::ASTContext &ctx);
 
   // SurpriseHabits.cpp
   void addedUp(const clang::BinaryOperator *b);

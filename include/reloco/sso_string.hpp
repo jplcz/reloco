@@ -301,20 +301,19 @@ public:
       return {};
     }
 
-    if (auto materialized = materialize_if_aliasing(sv); materialized) {
-      if (!*materialized)
-        return reloco::unexpected(materialized->error());
-      return try_assign((*materialized)->view());
-    }
+    const auto materialized = materialize_if_aliasing(sv);
+    if (materialized && !*materialized)
+      return reloco::unexpected(materialized->error());
+    const view_type from = materialized ? (*materialized)->view() : sv;
 
-    const size_type new_size = sv.size();
+    const size_type new_size = from.size();
     if (new_size > cap_) {
       auto res = try_reserve(std::max(cap_ * 2, new_size));
       if (!res)
         return res;
     }
 
-    TraitsT::copy(data_, sv.data(), sv.size());
+    TraitsT::copy(data_, from.data(), from.size());
     size_ = new_size;
     RELOCO_UNSAFE("data_ points to a buffer of capacity + 1 characters and size_ never exceeds capacity, so the "
                   "terminator slot exists") {
@@ -327,20 +326,19 @@ public:
     if (sv.empty())
       return {};
 
-    if (auto materialized = materialize_if_aliasing(sv); materialized) {
-      if (!*materialized)
-        return reloco::unexpected(materialized->error());
-      return try_append((*materialized)->view());
-    }
+    const auto materialized = materialize_if_aliasing(sv);
+    if (materialized && !*materialized)
+      return reloco::unexpected(materialized->error());
+    const view_type from = materialized ? (*materialized)->view() : sv;
 
-    const size_type new_size = size_ + sv.size();
+    const size_type new_size = size_ + from.size();
     if (new_size > cap_) {
       auto res = try_reserve(std::max(cap_ * 2, new_size));
       if (!res)
         return res;
     }
 
-    TraitsT::copy(data_ + size_, sv.data(), sv.size());
+    TraitsT::copy(data_ + size_, from.data(), from.size());
     size_ = new_size;
     RELOCO_UNSAFE("data_ points to a buffer of capacity + 1 characters and size_ never exceeds capacity, so the "
                   "terminator slot exists") {
@@ -377,13 +375,12 @@ public:
     if (sv.empty())
       return {};
 
-    if (auto materialized = materialize_if_aliasing(sv); materialized) {
-      if (!*materialized)
-        return reloco::unexpected(materialized->error());
-      return try_insert(pos, (*materialized)->view());
-    }
+    const auto materialized = materialize_if_aliasing(sv);
+    if (materialized && !*materialized)
+      return reloco::unexpected(materialized->error());
+    const view_type from = materialized ? (*materialized)->view() : sv;
 
-    const size_type len = sv.size();
+    const size_type len = from.size();
     if (size_ + len > cap_) { // grow only when needed, as try_append does: doubling every time grows exponentially
       auto res = try_reserve(std::max(cap_ * 2, size_ + len));
       if (!res)
@@ -391,7 +388,7 @@ public:
     }
 
     TraitsT::move(data_ + pos + len, data_ + pos, size_ - pos);
-    TraitsT::copy(data_ + pos, sv.data(), len);
+    TraitsT::copy(data_ + pos, from.data(), len);
 
     size_ += len;
     RELOCO_UNSAFE("data_ points to a buffer of capacity + 1 characters and size_ never exceeds capacity, so the "
@@ -669,9 +666,14 @@ private:
     if (!aliases(sv))
       return nullopt;
     basic_sso_string copy(alloc_);
-    auto res = copy.try_append(sv);
-    if (!res)
+    if (auto res = copy.try_reserve(sv.size()); !res)
       return result<basic_sso_string>(reloco::unexpected(res.error()));
+    TraitsT::copy(copy.data_, sv.data(), sv.size());
+    copy.size_ = sv.size();
+    RELOCO_UNSAFE(
+        "data_ points to a buffer of cap_ + 1 characters after the reservation, which is at least sv.size()") {
+      copy.data_[copy.size_] = CharT();
+    }
     return result<basic_sso_string>(std::move(copy));
   }
 

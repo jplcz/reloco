@@ -80,6 +80,7 @@ TEST(Glob, DoesNotTakeForever) {
 }
 
 /** All ways to match, tried one after the other. */
+// NOLINTNEXTLINE(misc-no-recursion): as deep as its short patterns are long
 bool slow(string_view p, string_view t, bool path) {
   if (p.empty()) {
     return t.empty();

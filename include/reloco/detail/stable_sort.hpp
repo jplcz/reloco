@@ -33,8 +33,11 @@ template <typename It, typename Compare> void insertion_sort_range(It first, It 
   }
 }
 
-// Merges the sorted runs [a, m) and [m, b) in place without a buffer (Kim & Kutzner's SymMerge).
-template <typename It, typename Compare> void sym_merge(It a, It m, It b, Compare &comp) noexcept {
+// Merges the sorted runs [a, m) and [m, b) in place without a buffer (Kim & Kutzner's SymMerge). Each call for a part
+// has half the range, so that it is at most as many calls deep as the length has bits.
+template <typename It, typename Compare>
+// NOLINTNEXTLINE(misc-no-recursion): see above
+void sym_merge(It a, It m, It b, Compare &comp) noexcept {
   if (a == m || m == b)
     return;
   if (std::distance(a, m) == 1) {

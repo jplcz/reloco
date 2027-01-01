@@ -85,6 +85,7 @@ protected:
   static std::string failed(error e) { return "error " + std::to_string(static_cast<int>(e)); }
   [[nodiscard]] const confined_directory &root() const RELOCO_LIFETIMEBOUND { return *root_; }
 
+  // NOLINTNEXTLINE(misc-no-recursion)
   static void remove_all(const std::string &path) { // the tree is a few levels deep
     if (remove_file(str(path))) {
       return;

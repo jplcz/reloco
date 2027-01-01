@@ -584,7 +584,7 @@ RELOCO_API result<json> json::try_clone(allocator_ref alloc) const noexcept {
       if (!copy) {
         return reloco::unexpected(copy.error());
       }
-      auto added = dst->append(n->key(), std::move(*copy));
+      auto added = dst->append_own(n->key(), std::move(*copy));
       if (!added) {
         return reloco::unexpected(added.error());
       }
@@ -686,10 +686,14 @@ RELOCO_API detail::json_node *json::node_at(std::size_t index) const noexcept {
 }
 
 RELOCO_API result<detail::json_node *> json::append(string_view key, json &&v) noexcept {
+  if (auto r = detail::json_impl::adopt(*this, v); !r) {
+    return reloco::unexpected(r.error());
+  }
+  return append_own(key, std::move(v));
+}
+
+RELOCO_API result<detail::json_node *> json::append_own(string_view key, json &&v) noexcept {
   RELOCO_UNSAFE("Allocates this value's entry block on first use; the block is owned by the value from then on.") {
-    if (auto r = detail::json_impl::adopt(*this, v); !r) {
-      return reloco::unexpected(r.error());
-    }
     if (block_ == nullptr) {
       auto mem = alloc_.allocate(sizeof(detail::json_block), alignof(detail::json_block));
       if (!mem) {

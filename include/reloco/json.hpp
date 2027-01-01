@@ -487,6 +487,9 @@ private:
   [[nodiscard]] RELOCO_API detail::json_node *find(string_view key) const noexcept RELOCO_LIFETIMEBOUND;
   [[nodiscard]] RELOCO_API detail::json_node *node_at(std::size_t index) const noexcept RELOCO_LIFETIMEBOUND;
   [[nodiscard]] RELOCO_API result<detail::json_node *> append(string_view key, json &&v) noexcept RELOCO_LIFETIMEBOUND;
+  /** @brief `append` of a value that uses this one's allocator already. */
+  [[nodiscard]] RELOCO_API result<detail::json_node *> append_own(string_view key,
+                                                                  json &&v) noexcept RELOCO_LIFETIMEBOUND;
   [[nodiscard]] detail::json_node *first() const noexcept RELOCO_LIFETIMEBOUND;
   [[nodiscard]] bool owns_memory() const noexcept { return data_ != nullptr || block_ != nullptr; }
 

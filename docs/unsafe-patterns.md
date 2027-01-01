@@ -42,6 +42,10 @@ How to read the tables:
 | `parts[d.part]` where `part` is still -1 | The element before the first one | 129, 824 | [CVE-2026-97423][] (Linux CXL) | surprise (P9), except in the class itself |
 | `for (; i < n; ++i) if (..) break;`, then `a[i]` | Nothing was found, and `i` is `n` | 129, 125 | | surprise (P9) |
 | `1U << countr_zero(mask)`, `1 << (ffs(size) - 1)` of 0 | A shift by all bits, or by -1 | 1335 | [CVE-2026-98636][] (squashfs), [CVE-2026-98135][] (NTFS) | surprise (P9) |
+| `o.size *= 2; p = realloc(o.all, o.size); if (!p) return;` | The object says that it has room, and has none | 787, 190 | [CVE-2024-45492][] (Expat), [CVE-2021-46143][] (Expat) | surprise (P10) |
+| `n = strlen(b); strcat(b, x); if (room - n < ..)` | `n` is the length from before | 787, 121 | [CVE-2017-9047][] (libxml2), [CVE-2025-24928][] (libxml2) | surprise (P10), in unsafe code |
+| `at += length_of[text[at]]` with a 0 in the table | The loop never ends | 835 | [CVE-2021-42260][] (TinyXML), [CVE-2020-7595][] (libxml2) | surprise (P10) |
+| `if (room < name_length + prefix_length + 2)` with lengths as `int` | The sum of long ones is negative | 190, 787 | [CVE-2025-6021][] (libxml2) | surprise (P10) |
 | `if (n <= 32) x << n` | A shift by all bits is undefined | 1335, 758 | | surprise (P8) |
 | `i <= 8 ? a[i] : 0` of 8 elements | One element too many | 193, 125 | | index (C20), also in unsafe code; run time |
 | `v.size() - 1` with an empty `v` | A very large number | 191 | | surprise (P2), in a comparison |
@@ -134,7 +138,7 @@ How to read the tables:
 
 | Pattern | What goes wrong | CWE | Example | Stopped by |
 |---|---|---|---|---|
-| Recursion as deep as the input says | The stack runs out | 674 | [CVE-2022-25313][] (Expat) | `misc-no-recursion` of clang-tidy lists it, to be read by a person; reloco's own readers limit the depth |
+| Recursion as deep as the input says | The stack runs out | 674 | [CVE-2022-25313][] (Expat) | `misc-no-recursion` of clang-tidy, which is on for reloco itself; its readers have a limited stack of their own |
 | `char b[n];` and `alloca(n)` | The stack pointer jumps over the guard page | 770, 789 | [CVE-2018-16864][] (journald) | unsafe (C10, C12). In unsafe code: `-Wvla` of the compiler, for the array |
 | `printf(text)` with a text from outside | Reads and writes through `%n` | 134 | [CVE-2012-0809][] (sudo) | unsafe (C14); microfmt has no `%n`, and checks its format strings |
 | `system(command)` | Runs what the input says | 78 | | unsafe (C14); a command line is not checked |
@@ -182,7 +186,8 @@ range.
 - A division by a number that may be 0 is reported only with `reloco-surprise.Strict: true`: mostly it is known not to be.
 - The other side of a boundary: memory that another program, a device or a guest still uses.
 - A length read twice from shared memory that is not `volatile`.
-- Recursion without a limit is not an error by itself. `clang-tidy --checks=misc-no-recursion` finds where to look.
+- Recursion without a limit is not an error by itself. `clang-tidy --checks=misc-no-recursion` finds where to look,
+  and a `NOLINTNEXTLINE` with the reason says where it is limited.
 
 [top25]: https://cwe.mitre.org/top25/archive/2025/2025_top25_list.html
 [kev]: https://cwe.mitre.org/top25/archive/2025/2025_kev_list.html
@@ -204,11 +209,13 @@ range.
 [CVE-2016-6516]: https://www.cve.org/CVERecord?id=CVE-2016-6516
 [CVE-2017-5689]: https://www.cve.org/CVERecord?id=CVE-2017-5689
 [CVE-2017-5753]: https://www.cve.org/CVERecord?id=CVE-2017-5753
+[CVE-2017-9047]: https://www.cve.org/CVERecord?id=CVE-2017-9047
 [CVE-2018-14634]: https://www.cve.org/CVERecord?id=CVE-2018-14634
 [CVE-2018-16864]: https://www.cve.org/CVERecord?id=CVE-2018-16864
 [CVE-2018-1000140]: https://www.cve.org/CVERecord?id=CVE-2018-1000140
 [CVE-2019-5786]: https://www.cve.org/CVERecord?id=CVE-2019-5786
 [CVE-2019-11932]: https://www.cve.org/CVERecord?id=CVE-2019-11932
+[CVE-2020-7595]: https://www.cve.org/CVERecord?id=CVE-2020-7595
 [CVE-2020-8597]: https://www.cve.org/CVERecord?id=CVE-2020-8597
 [CVE-2021-3156]: https://www.cve.org/CVERecord?id=CVE-2021-3156
 [CVE-2021-4034]: https://www.cve.org/CVERecord?id=CVE-2021-4034
@@ -216,6 +223,8 @@ range.
 [CVE-2021-22555]: https://www.cve.org/CVERecord?id=CVE-2021-22555
 [CVE-2021-31956]: https://www.cve.org/CVERecord?id=CVE-2021-31956
 [CVE-2021-33909]: https://www.cve.org/CVERecord?id=CVE-2021-33909
+[CVE-2021-42260]: https://www.cve.org/CVERecord?id=CVE-2021-42260
+[CVE-2021-46143]: https://www.cve.org/CVERecord?id=CVE-2021-46143
 [CVE-2022-0185]: https://www.cve.org/CVERecord?id=CVE-2022-0185
 [CVE-2022-0847]: https://www.cve.org/CVERecord?id=CVE-2022-0847
 [CVE-2022-2588]: https://www.cve.org/CVERecord?id=CVE-2022-2588
@@ -228,7 +237,10 @@ range.
 [CVE-2024-0582]: https://www.cve.org/CVERecord?id=CVE-2024-0582
 [CVE-2024-1086]: https://www.cve.org/CVERecord?id=CVE-2024-1086
 [CVE-2024-6387]: https://www.cve.org/CVERecord?id=CVE-2024-6387
+[CVE-2024-45492]: https://www.cve.org/CVERecord?id=CVE-2024-45492
 [CVE-2024-53104]: https://www.cve.org/CVERecord?id=CVE-2024-53104
+[CVE-2025-6021]: https://www.cve.org/CVERecord?id=CVE-2025-6021
+[CVE-2025-24928]: https://www.cve.org/CVERecord?id=CVE-2025-24928
 [CVE-2025-26465]: https://www.cve.org/CVERecord?id=CVE-2025-26465
 [CVE-2025-38146]: https://www.cve.org/CVERecord?id=CVE-2025-38146
 [CVE-2026-7423]: https://www.cve.org/CVERecord?id=CVE-2026-7423

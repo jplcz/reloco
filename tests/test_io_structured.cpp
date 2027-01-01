@@ -249,6 +249,7 @@ TEST_F(IoStructuredTest, LockTimesOut) {
 
 namespace {
 
+// NOLINTNEXTLINE(misc-no-recursion): each one is a task of its own, and there are 4
 task<void> count_down(const reactor &r, const io::task_group<reactor> &g, int n, int &ran) {
   ++ran;
   (void)co_await io::sleep_for(r, duration::from_millis(1));

@@ -44,7 +44,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 8 good |
 | [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 10 bad, 5 good |
 | [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 5 good |
-| [C12](#core-c12-unsafe-blocks) | Unsafe code is marked RELOCO_UNSAFE("reason"), on a block or on a function, and nothing else marks it. | unsafe | 16 bad, 8 good |
+| [C12](#core-c12-unsafe-blocks) | Unsafe code is marked RELOCO_UNSAFE("reason"), on a block or on a function, and nothing else marks it. | unsafe | 16 bad, 9 good |
 | [C13](#core-c13-unsafe-fields) | A field whose value outside code may not set freely is an unsafe field, as in Rust's unsafe-fields proposal: a public field of an unsafe field type. | unsafe | 8 bad, 8 good |
 | [C14](#core-c14-aliasing) | Operations that alias memory the type system cannot see are unsafe code. | unsafe | 15 bad, 12 good |
 | [C15](#core-c15-uninitialized) | A variable is initialized before it is used, on every path. | uninit, unsafe | 12 bad, 9 good |
@@ -119,6 +119,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [P7](#library-p7-other-allocator) | Who was given an allocator passes it on, and does not take memory from the default one. | surprise | 3 bad, 3 good |
 | [P8](#library-p8-no-result) | A number that stands for "there is none" is no number, and one that by its own limits is out of range is never right. | index, surprise | 19 bad, 21 good |
 | [P9](#library-p9-wrong-lengths) | A length or a place that is right for every input but one, and nobody asked about that one. | index, surprise | 14 bad, 13 good |
+| [P10](#library-p10-other-case) | What happens in the other case: without memory, after the text grew, with input nobody thought of. | surprise | 10 bad, 14 good |
 | [S2](#library-s2-raw-views) |  | unsafe | 4 bad, 2 good |
 | [X1](#library-x1-exemptions) | The one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good |
 | [X2](#library-x2-raw-pointers) | Making a raw pointer is safe; using one is unsafe code. | borrow, send-sync, static-string, uninit, unsafe, annotation | 3 bad, 4 good |
@@ -677,7 +678,7 @@ void good_unsafe_block_vouches() {
 }
 ```
 
-All cases: bad: `pointer_arithmetic`, `subscripts_the_language_does_not_bound`, `raw_memory_functions`, `unsafe_function_called_from_safe_code`, `unsafe_function_body_is_not_unsafe_code`, `unsafe_block_without_reason`, `unsafe_function_without_reason`, `dependent_pointer_subscript`, `bounds_or_lifetime_not_proven`, `call_through_unsafe_function_pointer`, `pointer_difference`, `raw_pointer_dereference`, `raw_pointer_member_access`, `c_function_taking_a_pointer`, `dependent_pointer_dereference`, `unsafe_fn_still_needs_unsafe_code_to_call`; good: `unsafe_block_vouches`, `unsafe_function_marks_its_own_operations`, `unevaluated_and_generated_subscripts`, `dependent_container_subscript`, `constant_index_into_member_array_in_template`, `bounds_and_lifetime_proven_at_compile_time`, `dereference_in_unsafe_block_and_range_for`, `closure_made_in_unsafe_fn_is_safe_to_call`.
+All cases: bad: `pointer_arithmetic`, `subscripts_the_language_does_not_bound`, `raw_memory_functions`, `unsafe_function_called_from_safe_code`, `unsafe_function_body_is_not_unsafe_code`, `unsafe_block_without_reason`, `unsafe_function_without_reason`, `dependent_pointer_subscript`, `bounds_or_lifetime_not_proven`, `call_through_unsafe_function_pointer`, `pointer_difference`, `raw_pointer_dereference`, `raw_pointer_member_access`, `c_function_taking_a_pointer`, `dependent_pointer_dereference`, `unsafe_fn_still_needs_unsafe_code_to_call`; good: `unsafe_block_vouches`, `unsafe_function_marks_its_own_operations`, `unevaluated_and_generated_subscripts`, `dependent_container_subscript`, `dependent_container_subscript_with_a_class_for_an_index`, `constant_index_into_member_array_in_template`, `bounds_and_lifetime_proven_at_compile_time`, `dereference_in_unsafe_block_and_range_for`, `closure_made_in_unsafe_fn_is_safe_to_call`.
 
 <a id="core-c13-unsafe-fields"></a>
 
@@ -3601,6 +3602,57 @@ void header_is_there(room to, bytes from, std::size_t len) {
 ```
 
 All cases: bad: `header_not_there`, `header_not_there_in_a_local`, `header_not_there_in_16_bits`, `only_too_long_is_refused`, `wrong_way_round`, `last_of_none`, `compared_after_it_wrapped`, `search_found_nothing`, `member_never_set`, `lowest_bit_of_none`, `highest_bit_of_none`, `only_zero_is_refused`, `error_in_16_bits`, `never_below_zero`; good: `header_is_there`, `both_limits`, `compared_with_each_other`, `from_the_second_on`, `a_span_checks_it`, `search_is_asked`, `search_starts_anew`, `member_is_asked`, `member_starts_as_a_place`, `lowest_bit_of_some`, `while_there_are_bits`, `errors_are_refused`, `compared_with_the_same_number`.
+
+<a id="library-p10-other-case"></a>
+
+### P10: Other case
+
+What happens in the other case: without memory, after the text grew, with input nobody thought of. Each of these was in a parser of XML, most of them several times.
+
+- `p = malloc(n); p[0] = ..`: there may be no memory, and nobody asked.
+- `o.size *= 2; p = realloc(o.all, o.size); if (!p) return;`: the object says that it has room, and has none. The next one who uses it writes past the end.
+- `n = strlen(b); strcat(b, x); if (room - n < ..)`: n is the length from before.
+- `while (at < size) at += length_of[text[at]]` with a 0 in the table, or a step that stays 0 in a case that has no branch: the loop never ends.
+- `if (room < name_length + prefix_length + 2)` with lengths as int: the sum of long ones is negative.
+- `if (getentropy(b, n)) return true;`: 0 means that it worked.
+
+- **Rust:** `Vec::try_reserve` changes nothing if it fails, `String` knows its length, iterators end, `usize`.
+- **Prevents:** CWE-190, CWE-253, CWE-476, CWE-690, CWE-787, CWE-835. In Expat CVE-2022-22822 to 22827, CVE-2021-46143, CVE-2024-45492 and CVE-2026-56403 (size noted early), CVE-2026-76956 (getentropy), CVE-2026-24515; in libxml2 CVE-2017-9047, CVE-2017-9048 and CVE-2025-24928 (length from before), CVE-2025-6021 (lengths as int), CVE-2020-7595; in TinyXML CVE-2021-42260 (step of 0).
+- **Derived:** from the order of the statements in one function, and the branches that lead from one to the other.
+- **Declared:** nothing. That memory was asked for is seen in any condition or call that has the pointer.
+- **Checks:** `reloco-surprise`
+- **Spec:** `reloco-tidy/spec/library/P10_other_case.cpp`
+
+Reported (`nobody_asked_for_memory`):
+
+```cpp
+room nobody_asked_for_memory(text from, std::size_t n) {
+  RELOCO_UNSAFE("spec") {
+    auto *p = static_cast<room>(std::malloc(n + 1));
+    std::memcpy(p, from, n); // expect: reloco-surprise
+    p[n] = 0;
+    return p;
+  }
+}
+```
+
+Accepted (`memory_is_asked_for`):
+
+```cpp
+room memory_is_asked_for(text from, std::size_t n) {
+  RELOCO_UNSAFE("spec") {
+    auto *p = static_cast<room>(std::malloc(n + 1));
+    if (p == nullptr)
+      return nullptr;
+    std::memcpy(p, from, n);
+    p[n] = 0;
+    return p;
+  }
+}
+void must(bool good);
+```
+
+All cases: bad: `nobody_asked_for_memory`, `first_byte_without_asking`, `size_noted_early`, `size_noted_in_the_call`, `length_from_before`, `step_from_a_table`, `step_without_a_branch`, `lengths_as_int`, `zero_is_good`, `not_zero_is_bad`; good: `memory_is_asked_for`, `memory_is_asserted`, `size_noted_afterwards`, `size_taken_back`, `nobody_else_sees_it`, `length_asked_again`, `one_or_the_other`, `from_the_old_end_on`, `step_of_one_at_least`, `every_branch_steps`, `step_is_asked`, `lengths_as_size`, `short_ones`, `compared_with_zero`.
 
 <a id="library-s2-raw-views"></a>
 

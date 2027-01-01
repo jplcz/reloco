@@ -6,8 +6,11 @@
 # annotation, atomic-context, index, surprise), as errors. The plugin cannot be loaded from this file; pass
 # --load=<libreloco-tidy.so>. CI runs it in the image it builds (ghcr.io/jplcz/reloco/tidy, RELOCO_TIDY_PLUGIN).
 #
+# misc-no-recursion: a stack is small where reloco runs, and input that nests deep would fill any. What calls itself a few
+# times only says so where it is allowed.
+#
 # HeaderFilterRegex is limited to this repository's own headers (the examples' too): the dependencies are checked in
 # their own trees.
-Checks: '-*,reloco-*,bugprone-signal-handler'
+Checks: '-*,reloco-*,bugprone-signal-handler,misc-no-recursion'
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*/reloco/(include|demos|tests)/.*'

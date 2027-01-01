@@ -282,7 +282,7 @@ void SurpriseCheck::check(const MatchFinder::MatchResult &result) {
   else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("less"))
     order(f);
   else if (const auto *f = result.Nodes.getNodeAs<FunctionDecl>("allocates"))
-    otherAllocator(f);
+    otherAllocator(f), outcomes(f, ctx);
 }
 
 Changes &SurpriseCheck::changes(ASTContext &ctx) {
