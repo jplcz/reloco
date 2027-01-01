@@ -17,8 +17,8 @@
  * @endcode
  *
  * The calendar is the Gregorian one, also before it was introduced, for the years 0 to 9999, as RFC 3339 has it. As on
- * every Unix clock a day has 86,400 seconds: a leap second in a text (`23:59:60`) becomes the second after it. There
- * are no time zones besides the offset in a text. `now` is there on hosted systems only.
+ * every Unix clock a day has 86,400 seconds: a leap second in a text (`23:59:60`) becomes the second after it. For
+ * time zones, see `time_zone.hpp`. `now` is there on hosted systems only.
  */
 
 #include "array.hpp"
@@ -58,7 +58,7 @@ private:
       text_[size_ - i] = static_cast<char>('0' + value % 10U);
     }
   }
-  array<char, 32> text_{};
+  array<char, 40> text_{};
   std::size_t size_{0};
 };
 
@@ -134,6 +134,9 @@ public:
 
   /** @brief `2026-12-26T17:21:14Z`, with 3, 6 or 9 digits of a fraction if there is one. */
   [[nodiscard]] RELOCO_API civil_text to_rfc3339() const noexcept;
+  /** @brief The same moment as clocks show it that are @p offset_minutes before UTC: `2026-12-26T18:21:14+01:00`. In
+   * UTC if that is not in the years 0 to 9999, or the offset is a day or more. */
+  [[nodiscard]] RELOCO_API civil_text to_rfc3339(int offset_minutes) const noexcept;
   /** @brief `Sat, 26 Dec 2026 17:21:14 GMT`; the fraction is dropped. */
   [[nodiscard]] RELOCO_API civil_text to_http_date() const noexcept;
 
@@ -163,6 +166,7 @@ public:
   friend constexpr bool operator>=(const civil_time &a, const civil_time &b) noexcept { return !(a < b); }
 
 private:
+  RELOCO_API void put_date_and_time(civil_text &out) const noexcept;
   struct calendar_date {
     int year;
     unsigned month;

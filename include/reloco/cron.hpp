@@ -30,8 +30,16 @@
  * As in cron, if both days are given, one of them is enough: `0 0 13 * fri` is every 13th and every Friday. A field
  * that begins with `*` does not count as given.
  *
- * Times are in UTC, or at a fixed offset from it. There are no time zones: where clocks change in summer, set the other
- * offset when that happens. Nothing here allocates or reads a clock.
+ * Times are in UTC, at a fixed offset from it, or those of a `time_zone`:
+ *
+ * @code
+ * const auto zone = reloco::time_zone::parse("CET-1CEST,M3.5.0,M10.5.0/3");  // must live as long as the timer
+ * reloco::cron_timer job(*nightly, now, *zone);
+ * @endcode
+ *
+ * Where clocks are set forward, what would have been in the hour that is left out is done at that moment. Where they
+ * are set back, what was done in the hour that comes twice is not done again. But if the field of the hours begins with
+ * `*`, the work is done all the time, as if clocks had not been set. Nothing here allocates or reads a clock.
  */
 
 #include "bit_ops.hpp"
@@ -45,6 +53,7 @@
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "string_view.hpp"
+#include "time_zone.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -83,7 +92,7 @@ public:
 
   /** @brief Whether the second that @p t is in is one of the times, @p utc_offset_minutes east of UTC. */
   [[nodiscard]] bool matches(const civil_time &t, int utc_offset_minutes = 0) const noexcept {
-    const auto local = shifted(t.unix_seconds(), utc_offset_minutes);
+    const auto local = shifted(t.unix_seconds(), std::int64_t{utc_offset_minutes} * 60);
     return local.has_value() && has(seconds_, local->second()) && has(minutes_, local->minute()) &&
            has(hours_, local->hour()) && has(months_, local->month()) &&
            has(days_of(local->year(), local->month()), local->day());
@@ -91,8 +100,58 @@ public:
 
   /** @brief The first of the times that is after @p t, in UTC; nothing after the year 9999. */
   [[nodiscard]] optional<civil_time> next_after(const civil_time &t, int utc_offset_minutes = 0) const noexcept {
-    const auto from = shifted(t.unix_seconds(), utc_offset_minutes, 1);
-    if (!from.has_value()) {
+    return next_at(t.unix_seconds(), std::int64_t{utc_offset_minutes} * 60);
+  }
+
+  /** @brief Whether the second that @p t is in, in UTC, is one of the times in @p zone. */
+  [[nodiscard]] bool matches(const civil_time &t, const time_zone &zone) const noexcept {
+    const auto before = civil_time::from_unix(t.unix_seconds() - 1);
+    const auto next = before ? next_after(*before, zone) : nullopt;
+    return next.has_value() && next->unix_seconds() == t.unix_seconds();
+  }
+
+  /** @brief The first of the times in @p zone that is after @p t, both in UTC; see the file comment for what happens
+   * when clocks are set. */
+  [[nodiscard]] optional<civil_time> next_after(const civil_time &t, const time_zone &zone) const noexcept {
+    auto from = civil_time::from_unix(t.unix_seconds() + 1);
+    while (from) {
+      const zone_period p = zone.period_at(*from);
+      const std::int64_t offset = p.offset.seconds;
+      std::int64_t first = from->unix_seconds();
+      if (!is_any_hour_ && p.begin.has_value()) {
+        const std::int64_t begin = p.begin->unix_seconds();
+        const auto before = civil_time::from_unix(begin - 1);
+        const std::int64_t old = before ? std::int64_t{zone.at(*before).seconds} : offset;
+        if (first == begin && old < offset) {
+          const auto left_out = next_at(first - 1, old);
+          if (left_out.has_value() && left_out->unix_seconds() - begin < offset - old) {
+            return p.begin;
+          }
+        }
+        first = std::max(first, begin + old - offset); // after what comes twice
+      }
+      const auto next = next_at(first - 1, offset);
+      if (!p.end.has_value() || (next.has_value() && *next < *p.end)) {
+        return next;
+      }
+      from = *p.end;
+    }
+    return nullopt;
+  }
+
+  friend bool operator==(const cron_schedule &a, const cron_schedule &b) noexcept {
+    return a.seconds_ == b.seconds_ && a.minutes_ == b.minutes_ && a.hours_ == b.hours_ && a.days_ == b.days_ &&
+           a.months_ == b.months_ && a.weekdays_ == b.weekdays_ && a.either_day_ == b.either_day_ &&
+           a.is_any_hour_ == b.is_any_hour_;
+  }
+  friend bool operator!=(const cron_schedule &a, const cron_schedule &b) noexcept { return !(a == b); }
+
+private:
+  /** @brief The first of the times after @p t, with clocks that are @p offset seconds before UTC. */
+  [[nodiscard]] optional<civil_time> next_at(std::int64_t t, std::int64_t offset) const noexcept {
+    const auto first = civil_time::from_parts(0, 1, 1); // clocks may show the year before, in which nothing is planned
+    const auto from = civil_time::from_unix(std::max(t + offset + 1, first ? first->unix_seconds() : t));
+    if (!from) {
       return nullopt;
     }
     int year = from->year();
@@ -101,14 +160,14 @@ public:
     if (has(months_, month) && has(days_of(year, month), day)) {
       const unsigned time = time_from(from->hour(), from->minute(), from->second());
       if (time != not_today) {
-        return at(year, month, day, time, utc_offset_minutes);
+        return at(year, month, day, time, offset);
       }
     }
     for (++day; year <= 9999; day = 1) {
       if (has(months_, month)) {
         day = next(days_of(year, month), day);
         if (day != none) {
-          return at(year, month, day, time_from(0, 0, 0), utc_offset_minutes);
+          return at(year, month, day, time_from(0, 0, 0), offset);
         }
       }
       if (++month > 12) {
@@ -119,13 +178,6 @@ public:
     return nullopt;
   }
 
-  friend bool operator==(const cron_schedule &a, const cron_schedule &b) noexcept {
-    return a.seconds_ == b.seconds_ && a.minutes_ == b.minutes_ && a.hours_ == b.hours_ && a.days_ == b.days_ &&
-           a.months_ == b.months_ && a.weekdays_ == b.weekdays_ && a.either_day_ == b.either_day_;
-  }
-  friend bool operator!=(const cron_schedule &a, const cron_schedule &b) noexcept { return !(a == b); }
-
-private:
   enum class kind : std::uint8_t { second, minute, hour, day, month, weekday };
   struct limits {
     unsigned low;
@@ -299,6 +351,7 @@ private:
       break;
     case kind::hour:
       hours_ = static_cast<std::uint32_t>(bits);
+      is_any_hour_ = is_any;
       break;
     case kind::day:
       days_ = static_cast<std::uint32_t>(bits);
@@ -363,15 +416,15 @@ private:
   }
   [[nodiscard]] static unsigned compose(unsigned h, unsigned m, unsigned s) noexcept { return h * 3600 + m * 60 + s; }
 
-  [[nodiscard]] static optional<civil_time> shifted(std::int64_t seconds, std::int64_t offset_minutes,
+  [[nodiscard]] static optional<civil_time> shifted(std::int64_t seconds, std::int64_t offset,
                                                     std::int64_t more = 0) noexcept {
-    const auto t = civil_time::from_unix(seconds + offset_minutes * 60 + more);
+    const auto t = civil_time::from_unix(seconds + offset + more);
     return t ? optional<civil_time>(*t) : nullopt;
   }
   [[nodiscard]] static optional<civil_time> at(int year, unsigned month, unsigned day, unsigned time,
-                                               int offset_minutes) noexcept {
+                                               std::int64_t offset) noexcept {
     const auto midnight = civil_time::from_parts(year, month, day);
-    return midnight ? shifted(midnight->unix_seconds(), -std::int64_t{offset_minutes}, time) : nullopt;
+    return midnight ? shifted(midnight->unix_seconds(), -offset, time) : nullopt;
   }
 
   std::uint64_t seconds_{1};
@@ -381,6 +434,7 @@ private:
   std::uint16_t months_{0};
   std::uint8_t weekdays_{0};
   bool either_day_{false};
+  bool is_any_hour_{false};
 };
 
 template <> struct from_str_traits<cron_schedule> {
@@ -399,6 +453,10 @@ public:
              duration catch_up = duration::from_hours(1)) noexcept
       : schedule_(schedule), next_(schedule.next_after(now, utc_offset_minutes)), latest_(now), catch_up_(catch_up),
         offset_(utc_offset_minutes) {}
+  /** @brief With the clocks of @p zone. */
+  cron_timer(const cron_schedule &schedule, const civil_time &now, const time_zone &zone RELOCO_LIFETIMEBOUND,
+             duration catch_up = duration::from_hours(1)) noexcept
+      : schedule_(schedule), next_(schedule.next_after(now, zone)), latest_(now), catch_up_(catch_up), zone_(zone) {}
 
   /** @brief When the work is due next. */
   [[nodiscard]] optional<civil_time> next() const noexcept { return next_; }
@@ -422,24 +480,28 @@ public:
     }
     optional<civil_time> due = next_;
     if (between(*due, now) > catch_up_) {
-      due = schedule_.next_after(before(now, catch_up_), offset_);
+      due = next_after(before(now, catch_up_));
     }
-    next_ = schedule_.next_after(now, offset_);
+    next_ = next_after(now);
     return due.has_value() && *due <= now ? due : nullopt;
   }
 
   /** @brief Forgets what was planned: the next time is the one after @p now. */
   void restart(const civil_time &now) noexcept {
-    next_ = schedule_.next_after(now, offset_);
+    next_ = next_after(now);
     latest_ = now;
   }
-  /** @brief When the clocks of a place change: @p minutes east of UTC from now on. */
+  /** @brief When the clocks of a place change, if there is no `time_zone`: @p minutes east of UTC from now on. */
   void set_utc_offset(int minutes, const civil_time &now) noexcept {
+    zone_ = nullopt;
     offset_ = minutes;
     restart(now);
   }
 
 private:
+  [[nodiscard]] optional<civil_time> next_after(const civil_time &t) const noexcept {
+    return zone_.has_value() ? schedule_.next_after(t, *zone_) : schedule_.next_after(t, offset_);
+  }
   /** @brief From @p a to @p b; 0 if that is not later. */
   [[nodiscard]] static duration between(const civil_time &a, const civil_time &b) noexcept {
     if (b <= a) {
@@ -460,7 +522,8 @@ private:
   optional<civil_time> next_;
   civil_time latest_;
   duration catch_up_;
-  int offset_;
+  int offset_{0};
+  optional<const time_zone &> zone_{};
 };
 
 /** @brief Tells the time of the calendar from a count of ticks, such as that of a `timer_queue`, once it was set.

@@ -181,9 +181,8 @@ RELOCO_API result<civil_time> civil_time::parse_http_date(string_view text, int 
   return second == 60 ? from_unix(t->seconds_ + 1) : t;
 }
 
-RELOCO_API civil_text civil_time::to_rfc3339() const noexcept {
+RELOCO_API void civil_time::put_date_and_time(civil_text &out) const noexcept {
   const calendar_date d = date();
-  civil_text out;
   out.put_number(static_cast<std::uint32_t>(d.year), 4);
   out.put('-');
   out.put_number(d.month, 2);
@@ -201,7 +200,27 @@ RELOCO_API civil_text civil_time::to_rfc3339() const noexcept {
     out.put('.');
     out.put_number(millis ? nanos_ / 1'000'000U : micros ? nanos_ / 1'000U : nanos_, millis ? 3 : micros ? 6 : 9);
   }
+}
+
+RELOCO_API civil_text civil_time::to_rfc3339() const noexcept {
+  civil_text out;
+  put_date_and_time(out);
   out.put('Z');
+  return out;
+}
+
+RELOCO_API civil_text civil_time::to_rfc3339(int offset_minutes) const noexcept {
+  const auto shown = from_unix(seconds_ + std::int64_t{offset_minutes} * 60, nanos_);
+  if (!shown || offset_minutes <= -1440 || offset_minutes >= 1440) {
+    return to_rfc3339();
+  }
+  civil_text out;
+  shown->put_date_and_time(out);
+  const auto minutes = static_cast<std::uint32_t>(offset_minutes < 0 ? -offset_minutes : offset_minutes);
+  out.put(offset_minutes < 0 ? '-' : '+');
+  out.put_number(minutes / 60, 2);
+  out.put(':');
+  out.put_number(minutes % 60, 2);
   return out;
 }
 

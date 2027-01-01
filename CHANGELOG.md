@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `time_zone.hpp`: what the clocks of a place show, by a rule (`CET-1CEST,M3.5.0,M10.5.0/3`) or a file of the time zone
+  database, and when they are set. `cron_schedule` and `cron_timer` can follow one.
+- `civil_time::to_rfc3339(offset_minutes)`.
+
 ## v0.17.0
 
 ### Added

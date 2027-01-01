@@ -407,6 +407,7 @@ where, not a tutorial.
 | `poll_task.hpp` | `poll_task<T>` | C++20 adapter that drives a `task<T>` through `poll(context&)` |
 | `executor.hpp` | `static_executor<N>` | C++20 fixed-capacity task executor: `try_spawn`, `run_until_idle`, `block_on` (see [executor.md](executor.md)) |
 | `timer_queue.hpp` | `timer_queue<N>`, `sleep_until` | Fixed-capacity deadline table that wakes sleeping tasks as the clock advances |
+| `time_zone.hpp` | `time_zone`, `local_time`, `local_match` | What the clocks of a place show: rules of POSIX and files of the time zone database |
 | `cron.hpp` | `cron_schedule`, `cron_timer`, `calendar_clock` | Work at times of the calendar, written as in a crontab |
 | `io/reactor.hpp` | `io::basic_reactor<Platform, Threading>`, `watch`, `timer`, `completion`, `strand`, `cancel_signal`, `cancel_slot`, `timeout_signal`, `work_guard` | Readiness reactor for user space and kernels: callbacks on fd/wait-object readiness, timers and posted work; `single_threaded` or `multi_threaded` (see [io-reactor.md](io-reactor.md)) |
 | `io/tracer.hpp` | `io::reactor_tracer`, `io::trace_table<N>`, `io::stall_detector` | Which handlers of a reactor take long, and which operations never end; see [I/O reactor](io-reactor.md) |
@@ -5367,6 +5368,7 @@ Parsing is strict (RFC 3986) and normalizes nothing.
   and so on. `now()` is not available in a kernel.
 - **`parse_rfc3339`, `to_rfc3339`:** `2026-12-26T17:21:14Z`. **`parse_http_date`, `to_http_date`:** the dates of HTTP
   headers.
+- **`to_rfc3339(offset_minutes)`:** the same moment with an offset, `+01:00`.
 
 ## `cron.hpp`
 
@@ -5378,7 +5380,22 @@ Parsing is strict (RFC 3986) and normalizes nothing.
   is done once, and a clock that is set does not make it run again and again.
 - **`calendar_clock(ticks_per_second)`:** the time of the calendar from the ticks of a `timer_queue`.
 
-Times are in UTC or at a fixed offset from it. The clocks of summer are up to you: `set_utc_offset`.
+Times are in UTC, at a fixed offset from it, or those of a `time_zone`, which `matches`, `next_after` and `cron_timer` take.
+Where clocks are set forward, what is left out is done at that moment; what comes twice is done once. If the field of the
+hours begins with `*`, the work goes on as if clocks had not been set.
+
+## `time_zone.hpp`
+
+`include/reloco/time_zone.hpp`
+
+- **`time_zone::parse("CET-1CEST,M3.5.0,M10.5.0/3")`:** the rule of a place, as in the variable `TZ`. No file is needed.
+- **`time_zone::from_tzif(bytes)`:** a file of the time zone database, such as `/usr/share/zoneinfo/Europe/Paris`, with the
+  changes of the past. It is checked once, and the bytes have to stay.
+- **`to_local(time)`:** what clocks show, and with which offset; `to_rfc3339()` of it is `2026-12-26T18:21:14+01:00`.
+- **`find(wall)`:** when clocks show that; once, twice, or never as they were set forward over it.
+- **`at(time)`, `period_at(time)`, `next_change(time)`:** the offset, and how long it holds.
+
+Nothing allocates. Files that count leap seconds (`right/`) are refused.
 
 ## `command_options.hpp`
 
