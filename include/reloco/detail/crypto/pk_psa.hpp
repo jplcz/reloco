@@ -64,7 +64,7 @@ public:
   [[nodiscard]] bool agree(span<const std::byte> secret, span<const std::byte> key, span<std::byte> out) noexcept {
     RELOCO_UNSAFE("a key of ours; every buffer is used for its size") {
       std::size_t size = 0;
-      return load(secret, true) &&
+      return load(secret, true, digest_size, true) &&
              ::psa_raw_key_agreement(PSA_ALG_ECDH, key_, bytes(key), key.size(), writable(out), out.size(), &size) ==
                  PSA_SUCCESS &&
              size == out.size();
@@ -87,7 +87,8 @@ private:
       key_ = PSA_KEY_ID_NULL;
     }
   }
-  [[nodiscard]] bool load(span<const std::byte> key, bool secret, std::size_t digest = digest_size) noexcept {
+  [[nodiscard]] bool load(span<const std::byte> key, bool secret, std::size_t digest = digest_size,
+                          bool agrees = Kind == pk_kind::x25519) noexcept {
     drop();
     constexpr ::psa_ecc_family_t family = is_ecdsa(Kind)            ? PSA_ECC_FAMILY_SECP_R1
                                           : Kind == pk_kind::x25519 ? PSA_ECC_FAMILY_MONTGOMERY
@@ -96,11 +97,11 @@ private:
       ::psa_key_attributes_t about = PSA_KEY_ATTRIBUTES_INIT;
       ::psa_set_key_type(&about, secret ? PSA_KEY_TYPE_ECC_KEY_PAIR(family) : PSA_KEY_TYPE_ECC_PUBLIC_KEY(family));
       ::psa_set_key_bits(&about, Kind == pk_kind::ecdsa_p256 ? 256U : Kind == pk_kind::ecdsa_p384 ? 384U : 255U);
-      ::psa_set_key_usage_flags(&about, Kind == pk_kind::x25519 ? PSA_KEY_USAGE_DERIVE
+      ::psa_set_key_usage_flags(&about, agrees           ? PSA_KEY_USAGE_DERIVE
                                         : is_ecdsa(Kind) ? secret ? PSA_KEY_USAGE_SIGN_HASH : PSA_KEY_USAGE_VERIFY_HASH
                                         : secret         ? PSA_KEY_USAGE_SIGN_MESSAGE
                                                          : PSA_KEY_USAGE_VERIFY_MESSAGE);
-      ::psa_set_key_algorithm(&about, algorithm(digest));
+      ::psa_set_key_algorithm(&about, agrees ? PSA_ALG_ECDH : algorithm(digest));
       return ::psa_crypto_init() == PSA_SUCCESS &&
              ::psa_import_key(&about, bytes(key), key.size(), &key_) == PSA_SUCCESS;
     }

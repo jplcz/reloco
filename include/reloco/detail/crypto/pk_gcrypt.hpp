@@ -16,6 +16,7 @@
 
 #include "gcrypt.hpp"
 
+#include <algorithm>
 #include <cstddef>
 
 namespace reloco::detail {
@@ -96,9 +97,13 @@ public:
     }
   }
   [[nodiscard]] bool agree(span<const std::byte> secret, span<const std::byte> key, span<std::byte> out) noexcept {
-    RELOCO_UNSAFE("each has the 32 bytes that the curve has") {
-      return gcrypt_ready() &&
-             ::gcry_ecc_mul_point(::GCRY_ECC_CURVE25519, writable(out), bytes(secret), bytes(key)) == 0;
+    if constexpr (ec) {
+      return agree_ec(secret, key, out);
+    } else {
+      RELOCO_UNSAFE("each has the 32 bytes that the curve has") {
+        return gcrypt_ready() &&
+               ::gcry_ecc_mul_point(::GCRY_ECC_CURVE25519, writable(out), bytes(secret), bytes(key)) == 0;
+      }
     }
   }
 
@@ -131,6 +136,39 @@ private:
                                                       : "(data(flags rfc6979)(hash sha512 %b))",
                                static_cast<int>(message.size()),
                                message.empty() ? static_cast<const void *>(&none) : message.data()) == 0;
+    }
+  }
+  /** @brief The x of the point @p key, @p secret times. The secret is in the library's secure memory, and with such a
+   * number it takes the same steps for each. */
+  [[nodiscard]] bool agree_ec(span<const std::byte> secret, span<const std::byte> key, span<std::byte> out) noexcept {
+    drop();
+    RELOCO_UNSAFE("objects of ours, freed here or by drop; the arguments are those that the format names") {
+      const bool ready = gcrypt_ready();
+      const gcrypt_secret d(ready ? secret : span<const std::byte>());
+      if (!ready || !d ||
+          ::gcry_sexp_build(&key_, nullptr,
+                            p384 ? "(public-key(ecc(curve secp384r1)(q%b)))"
+                                 : "(public-key(ecc(curve secp256r1)(q%b)))",
+                            static_cast<int>(key.size()), key.data()) != 0 ||
+          !on_curve() ||
+          ::gcry_mpi_scan(&point_, ::GCRYMPI_FMT_USG, d.data(), static_cast<std::size_t>(d.size()), nullptr) != 0) {
+        return false;
+      }
+      ::gcry_mpi_point_t q = ::gcry_mpi_ec_get_point("q", context_, 1);
+      ::gcry_mpi_point_t product = ::gcry_mpi_point_new(0);
+      ::gcry_mpi_t x = ::gcry_mpi_snew(0);
+      ::gcry_mpi_ec_mul(product, point_, q, context_);
+      std::size_t size = 0;
+      const bool good = ::gcry_mpi_ec_get_affine(x, nullptr, product, context_) == 0 &&
+                        ::gcry_mpi_print(::GCRYMPI_FMT_USG, writable(out), out.size(), &size, x) == 0;
+      ::gcry_mpi_release(x);
+      ::gcry_mpi_point_release(product);
+      ::gcry_mpi_point_release(q);
+      if (good) { // zeros before it
+        std::rotate(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(size), out.end());
+        out.first(out.size() - size).fill(std::byte{0});
+      }
+      return good;
     }
   }
   [[nodiscard]] bool on_curve() noexcept {

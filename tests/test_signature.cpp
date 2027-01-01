@@ -405,6 +405,66 @@ TEST(KeyExchange, BothSidesGetTheSame) {
   EXPECT_EQ(copy(a->expose()), copy(b->expose()));
 }
 
+template <pk_kind Kind> void ecdh_agrees(string_view secret, string_view mine, string_view theirs, string_view shared) {
+  if constexpr (reloco::detail::pk_engine<Kind>::signs) {
+    using exchange = reloco::detail::ecdh<Kind>;
+    constexpr std::size_t size = exchange::secret_size;
+    exchange me(view(unhex(secret)));
+    const auto key = me.public_key();
+    ASSERT_TRUE(key);
+    EXPECT_EQ(copy(*key), unhex(mine));
+    const auto got = me.agree(fixed<1 + 2 * size>(unhex(theirs)));
+    ASSERT_TRUE(got);
+    EXPECT_EQ(copy(got->expose()), unhex(shared));
+
+    std::mt19937 random(4);
+    for (int i = 0; i < 300; ++i) { // some begin with zeros
+      exchange one(view(noise(random, size)));
+      exchange two(view(noise(random, size)));
+      const auto from_one = one.public_key();
+      const auto from_two = two.public_key();
+      ASSERT_TRUE(from_one);
+      ASSERT_TRUE(from_two);
+      const auto a = one.agree(*from_two);
+      const auto b = two.agree(*from_one);
+      ASSERT_TRUE(a);
+      ASSERT_TRUE(b);
+      ASSERT_EQ(copy(a->expose()), copy(b->expose()));
+    }
+    for (const std::size_t at : {std::size_t{0}, std::size_t{1}, size, 2 * size}) { // not on the curve
+      bytes bad = unhex(theirs);
+      bad.at(at) ^= std::byte{1};
+      const auto none = me.agree(fixed<1 + 2 * size>(bad));
+      ASSERT_FALSE(none) << at;
+      EXPECT_EQ(none.error(), error::security_violation);
+    }
+    EXPECT_EQ(me.agree({}).error(), error::security_violation);
+    exchange zero(view(bytes(size)));
+    EXPECT_EQ(zero.public_key().error(), error::invalid_argument);
+    EXPECT_EQ(zero.agree(*key).error(), error::invalid_argument);
+  } else {
+    GTEST_SKIP() << "the library has no ECDH with this curve";
+  }
+}
+// NIST CAVS 14.1, the first of each curve
+TEST(KeyExchange, P256) {
+  ecdh_agrees<pk_kind::ecdsa_p256>("7d7dc5f71eb29ddaf80d6214632eeae03d9058af1fb6d22ed80badb62bc1a534",
+                                   "04ead218590119e8876b29146ff89ca61770c4edbbf97d38ce385ed281d8a6b230"
+                                   "28af61281fd35e2fa7002523acc85a429cb06ee6648325389f59edfce1405141",
+                                   "04700c48f77f56584c5cc632ca65640db91b6bacce3a4df6b42ce7cc838833d287"
+                                   "db71e509e3fd9b060ddb20ba5c51dcc5948d46fbf640dfe0441782cab85fa4ac",
+                                   "46fc62106420ff012e54a434fbdd2d25ccc5852060561e68040dd7778997bd7b");
+}
+TEST(KeyExchange, P384) {
+  ecdh_agrees<pk_kind::ecdsa_p384>(
+      "3cc3122a68f0d95027ad38c067916ba0eb8c38894d22e1b15618b6818a661774ad463b205da88cf699ab4d43c9cf98a1",
+      "049803807f2f6d2fd966cdd0290bd410c0190352fbec7ff6247de1302df86f25d34fe4a97bef60cff548355c015dbb3e5f"
+      "ba26ca69ec2f5b5d9dad20cc9da711383a9dbe34ea3fa5a2af75b46502629ad54dd8b7d73a8abb06a3a3be47d650cc99",
+      "04a7c76b970c3b5fe8b05d2838ae04ab47697b9eaf52e764592efda27fe7513272734466b400091adbf2d68c58e0c50066"
+      "ac68f19f2e1cb879aed43a9969b91a0839c4c38a49749b661efedf243451915ed0905a32b060992b468c64766fc8437a",
+      "5f9d29dc5e31a163060356213669c8ce132e22f57c9a04f40ba7fcead493b457e5621e766c40a2e3d4d6a04b25e533f1");
+}
+
 TEST(KeyExchange, RefusesKeysThatGiveNothing) {
   std::mt19937 random(3);
   reloco::x25519 me(view(noise(random, 32)));

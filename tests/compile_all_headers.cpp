@@ -71,6 +71,7 @@
 #include <reloco/checked_value.hpp>
 #include <reloco/circular_list.hpp>
 #include <reloco/civil_time.hpp>
+#include <reloco/cmac.hpp>
 #include <reloco/coap.hpp>
 #include <reloco/cobs.hpp>
 #include <reloco/collection_view.hpp>

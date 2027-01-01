@@ -14,6 +14,8 @@
 - `unicode_bidi.hpp`: the order in which text is shown that has Hebrew or Arabic in it (UAX #9).
 - `json_schema.hpp`: whether a JSON or CBOR document is as a JSON Schema has it (draft 2020-12), and what is wrong where.
 - `cddl.hpp`: whether CBOR is as a CDDL specification has it (RFC 8610), and what is wrong where.
+- `key_exchange.hpp`: ECDH with P-256 and P-384 (`ecdh_p256`, `ecdh_p384`), by a crypto library of your choice.
+- `cmac.hpp`: AES-CMAC (RFC 4493), likewise.
 - `ascon.hpp`: Ascon, NIST's encryption and hashes for small devices (SP 800-232). Not for security, as all crypto of
   reloco's own.
 - `xml.hpp`, `xml_document.hpp`: reads and writes XML with namespaces, piece by piece or as a tree. Nothing recurses, and

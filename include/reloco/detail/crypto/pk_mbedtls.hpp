@@ -117,18 +117,30 @@ public:
   }
   [[nodiscard]] bool agree(span<const std::byte> secret, span<const std::byte> key, span<std::byte> out) noexcept {
     RELOCO_UNSAFE("initialized objects; every buffer is used for its size; the library checks the point") {
-      std::size_t size = 0;
       return begin(secret) && ::mbedtls_ecp_point_read_binary(&group_, &point_, bytes(key), key.size()) == 0 &&
              ::mbedtls_ecp_mul(&group_, &product_, &secret_, &point_, ::mbedtls_hmac_drbg_random, &random_) == 0 &&
-             ::mbedtls_ecp_point_write_binary(&group_, &product_, MBEDTLS_ECP_PF_UNCOMPRESSED, &size, writable(out),
-                                              out.size()) == 0 &&
-             size == out.size();
+             write_x(out);
     }
   }
 
 private:
   static constexpr std::size_t half = pk_secret_size(Kind); // of a signature
 
+  /** @brief Writes the x of the product, which is all of it for X25519. */
+  [[nodiscard]] bool write_x(span<std::byte> out) noexcept {
+    array<std::byte, pk_public_size(Kind)> whole{};
+    RELOCO_UNSAFE("initialized objects; whole is written for its size") {
+      std::size_t size = 0;
+      if (::mbedtls_ecp_point_write_binary(&group_, &product_, MBEDTLS_ECP_PF_UNCOMPRESSED, &size,
+                                           writable(whole.as_span()), whole.size()) != 0 ||
+          size != whole.size()) {
+        return false;
+      }
+    }
+    out.copy_from(span<const std::byte>(whole).subspan(is_ecdsa(Kind) ? 1 : 0, half));
+    secure_wipe(whole);
+    return true;
+  }
   [[nodiscard]] bool load_group() noexcept {
     RELOCO_UNSAFE("an initialized group; loading frees what it had") {
       return ::mbedtls_ecp_group_load(&group_, Kind == pk_kind::ecdsa_p256   ? MBEDTLS_ECP_DP_SECP256R1

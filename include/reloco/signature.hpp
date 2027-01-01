@@ -44,6 +44,7 @@
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
 #include "detail/crypto/pk_engine.hpp"
+#include "detail/crypto/pk_secret.hpp"
 #include "digest.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -69,26 +70,6 @@ pk_digest(span<const std::byte> message) noexcept {
   return h.update(message).finish();
 }
 
-inline constexpr array<std::uint8_t, 48> p384_order{
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xC7, 0x63, 0x4D, 0x81, 0xF4, 0x37, 0x2D, 0xDF,
-    0x58, 0x1A, 0x0D, 0xB2, 0x48, 0xB0, 0xA7, 0x7A, 0xEC, 0xEC, 0x19, 0x6A, 0xCC, 0xC5, 0x29, 0x73};
-inline constexpr array<std::uint8_t, 32> p256_order{0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF,
-                                                    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17,
-                                                    0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x51};
-/** @brief Whether @p secret is from 1 to @p order less 1. */
-template <std::size_t N>
-[[nodiscard]] bool is_ecdsa_secret(span<const std::byte> secret, const array<std::uint8_t, N> &order) noexcept {
-  std::uint64_t any = 0;
-  std::uint64_t borrow = 0;
-  for (std::size_t i = order.size(); i-- != 0;) {
-    const auto v = std::to_integer<std::uint64_t>(secret[i]);
-    any |= v;
-    borrow = ct_hide((v - order[i] - borrow) >> 63U);
-  }
-  return ((!ct_bool::is_zero(any)) & ct_bool(borrow != 0)).declassify();
-}
-
 /** @brief A secret key that signs; see `signature.hpp`. It stays where it is made. */
 template <pk_kind Kind> class signer {
   static_assert(pk_engine<Kind>::signs, "signing with this needs a crypto library that can: define one of the "
@@ -105,8 +86,7 @@ public:
   explicit signer(span<const std::byte> secret) noexcept {
     RELOCO_ASSERT(secret.size() == secret_size, "signer: wrong size of key");
     secret_.as_span().copy_from(secret);
-    if ((Kind == pk_kind::ecdsa_p256 && !is_ecdsa_secret(secret, p256_order)) ||
-        (Kind == pk_kind::ecdsa_p384 && !is_ecdsa_secret(secret, p384_order))) {
+    if (!is_pk_secret<Kind>(secret)) {
       why_ = error::invalid_argument;
     } else {
       ok_ = engine_.public_key(secret_.as_span(), key_.as_span());

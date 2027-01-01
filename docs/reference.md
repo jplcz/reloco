@@ -181,7 +181,8 @@ where, not a tutorial.
 | `pem.hpp` | `pem_reader`, `pem_block`, `pem_write`, `pem_size` | Certificates, requests and keys as PEM text |
 | `x509_request.hpp` | `x509_make_request`, `x509_request`, `x509_check_request` | Requests for certificates (PKCS #10): makes, reads and checks them |
 | `x509_revocation.hpp`, `ocsp.hpp` | `x509_revocation_list`, `x509_check_revoked`, `ocsp_make_request`, `ocsp_response`, `ocsp_check` | Whether a certificate was revoked, by a list (CRL) or by asking (OCSP) |
-| `key_exchange.hpp` | `x25519` | A shared secret with whoever has the other key; the built-in one is not meant for security |
+| `key_exchange.hpp` | `x25519`, `ecdh_p256`, `ecdh_p384` | Two sides get the same secret from each other's public keys, by your crypto library (reloco's own code has X25519 only, and is not for security) |
+| `cmac.hpp` | `aes_128_cmac`, `aes_128_cmac_hasher` | AES-CMAC (RFC 4493), for protocols made of AES alone; by your crypto library only |
 | `lms.hpp` | `lms_verifier`, `lms_verify` | Checks LMS and HSS signatures, by hashes only: for secure boot |
 | `ml_dsa.hpp` | `ml_dsa_65_signer`, `ml_dsa_65_verifier` | Signatures that quantum computers do not forge, by a crypto library |
 | `ml_kem.hpp` | `ml_kem_768_key`, `ml_kem_768_sender` | A shared secret that quantum computers do not break, by a crypto library |
@@ -5293,6 +5294,20 @@ auto ok = cipher.open(nonce, message, header, *tag);          // or an error, an
   leaks its key through timing.
 - `hkdf_sha256(salt, secret, purpose, out)` makes a key from a shared secret; use another `purpose` for each key.
 
+## `cmac.hpp`
+
+`include/reloco/cmac.hpp`
+
+```cpp
+auto mac = reloco::aes_128_cmac(key, message);             // result<array<std::byte, 16>>; the key has 16 bytes
+reloco::aes_128_cmac_hasher h(key);                        // or piece by piece
+mac = h.update(header).update(message).finish();
+```
+
+AES-CMAC (RFC 4493), which Bluetooth, LoRaWAN and payment cards use instead of an HMAC. Compare with `ct_eq`. The AES is
+that of the crypto library that you choose (`RELOCO_CRYPTO_*`); without one it does not compile, as reloco has none of
+its own.
+
 ## `ascon.hpp`
 
 `include/reloco/ascon.hpp`
@@ -6355,12 +6370,12 @@ of that fallback.
 
 `include/reloco/signature.hpp`, `include/reloco/key_exchange.hpp`
 
-Ed25519, ECDSA with P-256 or P-384, and X25519, by the crypto library that `digest.hpp` uses. If that library lacks one
+Ed25519, ECDSA with P-256 or P-384, and X25519 or ECDH with the same curves, by the crypto library that `digest.hpp` uses. If that library lacks one
 of them, the program does not compile: there is no silent fallback. Mbed TLS has no Ed25519, and CNG only verifies
 ECDSA.
 
 **The built-in Ed25519 and X25519, used when no library is chosen, are not meant for security.** Choose a library, or a
-device's own engine. There is no built-in ECDSA.
+device's own engine. There is no built-in code for P-256 and P-384.
 
 ## `ml_kem.hpp` / `ml_dsa.hpp` / `lms.hpp`
 

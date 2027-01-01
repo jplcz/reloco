@@ -145,13 +145,18 @@ public:
       if (!begin()) {
         return false;
       }
+      if constexpr (is_ecdsa(Kind)) {
+        return agree_ec(secret, key, out);
+      } else {
 #if defined(WOLFSSL_CURVE25519_BLINDING)
-      return ::wc_curve25519_generic_blind(static_cast<int>(out.size()), writable(out), static_cast<int>(secret.size()),
-                                           bytes(secret), static_cast<int>(key.size()), bytes(key), &random_) == 0;
+        return ::wc_curve25519_generic_blind(static_cast<int>(out.size()), writable(out),
+                                             static_cast<int>(secret.size()), bytes(secret),
+                                             static_cast<int>(key.size()), bytes(key), &random_) == 0;
 #else
-      return ::wc_curve25519_generic(static_cast<int>(out.size()), writable(out), static_cast<int>(secret.size()),
-                                     bytes(secret), static_cast<int>(key.size()), bytes(key)) == 0;
+        return ::wc_curve25519_generic(static_cast<int>(out.size()), writable(out), static_cast<int>(secret.size()),
+                                       bytes(secret), static_cast<int>(key.size()), bytes(key)) == 0;
 #endif
+      }
     }
   }
 
@@ -159,6 +164,28 @@ private:
   static constexpr ::word32 half = static_cast<::word32>(pk_secret_size(Kind)); // of a signature
   static constexpr int curve = Kind == pk_kind::ecdsa_p384 ? ::ECC_SECP384R1 : ::ECC_SECP256R1;
 
+  /** @brief The x of the point @p key, @p secret times; `begin` was called. */
+  [[nodiscard]] bool agree_ec([[maybe_unused]] span<const std::byte> secret, [[maybe_unused]] span<const std::byte> key,
+                              [[maybe_unused]] span<std::byte> out) noexcept {
+#if defined(HAVE_ECC_DHE)
+    RELOCO_UNSAFE("key_ and random_ are initialized, and peer is freed if it is; every buffer is used for its size") {
+      key_type peer{};
+      if (::wc_ecc_init(&peer) != 0) {
+        return false;
+      }
+      auto size = static_cast<::word32>(out.size());
+      const bool good = ::wc_ecc_import_private_key_ex(bytes(secret), static_cast<::word32>(secret.size()), nullptr, 0,
+                                                       &key_, curve) == 0 &&
+                        ::wc_ecc_import_x963_ex(bytes(key), static_cast<::word32>(key.size()), &peer, curve) == 0 &&
+                        ::wc_ecc_check_key(&peer) == 0 &&
+                        ::wc_ecc_shared_secret(&key_, &peer, writable(out), &size) == 0 && size == out.size();
+      (void)::wc_ecc_free(&peer);
+      return good;
+    }
+#else
+    return false; // the library was built without
+#endif
+  }
   void drop() noexcept {
     RELOCO_UNSAFE("what is freed was initialized, and is freed once; the library wipes private keys") {
       if (key_made_) {

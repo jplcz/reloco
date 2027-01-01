@@ -70,7 +70,7 @@ public:
     RELOCO_UNSAFE("objects of ours; every buffer is used for its size, and there is no salt") {
       std::size_t size = out.size();
       const std::uint8_t none = 0;
-      return load_secret(secret) && ::botan_pk_op_key_agreement_create(&agree_, secret_, "Raw", 0) == 0 &&
+      return load_secret(secret, true) && ::botan_pk_op_key_agreement_create(&agree_, secret_, "Raw", 0) == 0 &&
              ::botan_pk_op_key_agreement(agree_, writable(out), &size, bytes(key), key.size(), &none, 0) == 0 &&
              size == out.size();
     }
@@ -101,12 +101,12 @@ private:
     second_ = nullptr;
     random_ = nullptr;
   }
-  [[nodiscard]] bool load_secret(span<const std::byte> secret) noexcept {
+  [[nodiscard]] bool load_secret(span<const std::byte> secret, bool agrees = false) noexcept {
     drop();
     RELOCO_UNSAFE("objects of ours; secret is read for its size") {
       if constexpr (is_ecdsa(Kind)) {
         return ::botan_mp_init(&first_) == 0 && ::botan_mp_from_bin(first_, bytes(secret), secret.size()) == 0 &&
-               ::botan_privkey_load_ecdsa(&secret_, first_, curve) == 0;
+               (agrees ? ::botan_privkey_load_ecdh : ::botan_privkey_load_ecdsa)(&secret_, first_, curve) == 0;
       } else if constexpr (Kind == pk_kind::ed25519) {
         return ::botan_privkey_load_ed25519(&secret_, bytes(secret)) == 0;
       } else {

@@ -12,17 +12,18 @@
  * template <pk_kind Kind> class engine {
  *   static constexpr const char *name = ...;
  *   static constexpr bool verifies = ...;    // false: does not compile if used
- *   static constexpr bool signs = ...;       // for x25519: agrees
+ *   static constexpr bool signs = ...;       // and agrees
  *   bool public_key(span<const std::byte> secret, span<std::byte> out) noexcept;    // not for x25519
  *   bool sign(span<const std::byte> secret, span<const std::byte> key, span<const std::byte> message,
  *             span<std::byte> out) noexcept;
  *   bool verify(span<const std::byte> key, span<const std::byte> message, span<const std::byte> signature) noexcept;
- *   bool agree(span<const std::byte> secret, span<const std::byte> key, span<std::byte> out) noexcept; // x25519 only
+ *   bool agree(span<const std::byte> secret, span<const std::byte> key, span<std::byte> out) noexcept; // not ed25519
  * };
  * @endcode
  *
  * whose objects stay where they are made. Sizes are those of `pk_kind.hpp`; the message of ECDSA is a digest
  * (of 32, 48 or 64 bytes to verify; to sign, of the size of the curve), others have at most `pk_max_message` bytes.
+ * With the curves of ECDSA, two sides agree on the x of a point (ECDH).
  * Points from outside are checked by the engine. The destructor wipes what is left of secrets. Your own
  * (`RELOCO_CRYPTO_CUSTOM_HEADER`) is `reloco::crypto_custom_pk_engine`.
  */

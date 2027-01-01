@@ -131,7 +131,7 @@ public:
     }
     RELOCO_UNSAFE("key_ is a key; peer_ is freed by drop, and out is written for its size") {
       std::size_t size = out.size();
-      peer_ = unsafe_unbound(::EVP_PKEY_new_raw_public_key(EVP_PKEY_X25519, nullptr, bytes(key), key.size())); // a copy
+      peer_ = make_public(key);
       context_ = ::EVP_PKEY_CTX_new(key_, nullptr);
       return peer_ != nullptr && context_ != nullptr && ::EVP_PKEY_derive_init(context_) == 1 &&
              ::EVP_PKEY_derive_set_peer(context_, peer_) == 1 &&
@@ -203,22 +203,27 @@ private:
   }
   [[nodiscard]] bool load_public(span<const std::byte> key) noexcept {
     drop();
+    key_ = make_public(key);
+    return key_ != nullptr;
+  }
+  /** @brief A public key, which is the caller's to free; null if it is none, such as a point that is not on the curve.
+   */
+  [[nodiscard]] static ::EVP_PKEY *make_public(span<const std::byte> key) noexcept {
     if constexpr (is_ecdsa(Kind)) {
       array<unsigned char, spki.size() + pk_public_size(Kind)> der{};
       der.as_span().first(spki.size()).copy_from(spki.as_span());
       for (std::size_t i = 0; i < key.size(); ++i) {
         der[spki.size() + i] = std::to_integer<unsigned char>(key[i]);
       }
-      RELOCO_UNSAFE("der is read for its size; the key, whose point the library checks, is freed by drop") {
+      RELOCO_UNSAFE("der is read for its size; the library checks the point") {
         const unsigned char *from = der.data();
-        key_ = unsafe_unbound(::d2i_PUBKEY(nullptr, &from, static_cast<long>(der.size()))); // a copy
+        return unsafe_unbound(::d2i_PUBKEY(nullptr, &from, static_cast<long>(der.size()))); // a copy
       }
     } else {
-      RELOCO_UNSAFE("key is read for its size; the key made of it is freed by drop") {
-        key_ = unsafe_unbound(::EVP_PKEY_new_raw_public_key(id, nullptr, bytes(key), key.size())); // a copy
+      RELOCO_UNSAFE("key is read for its size") {
+        return unsafe_unbound(::EVP_PKEY_new_raw_public_key(id, nullptr, bytes(key), key.size())); // a copy
       }
     }
-    return key_ != nullptr;
   }
   [[nodiscard]] static const unsigned char *bytes(span<const std::byte> v RELOCO_LIFETIMEBOUND) noexcept {
     RELOCO_UNSAFE("bytes may be read as unsigned char") { return reinterpret_cast<const unsigned char *>(v.data()); }
