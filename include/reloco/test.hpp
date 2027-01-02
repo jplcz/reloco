@@ -379,7 +379,7 @@ private:
   struct all_of_them;
   RELOCO_UNSAFE("nobody changes the list after the constructors of the tests")
   [[nodiscard]] RELOCO_API static all_of_them *all() noexcept;
-  [[nodiscard]] bool is_before(const test_case &other) const noexcept;
+  [[nodiscard]] RELOCO_API bool is_before(const test_case &other) const noexcept;
 
   string_view suite_;
   string_view name_;
