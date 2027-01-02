@@ -863,15 +863,18 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     # test.hpp: tests that pass, each of them a CTest, and a program whose tests fail on purpose, whose whole output is
     # compared with samples.txt. That one is not checked by the framework itself, which could be wrong in both.
     add_executable(jplcz_reloco_framework_tests
-        tests/framework/test_checks.cpp tests/framework/test_short.cpp tests/framework/main.cpp)
+        tests/framework/test_checks.cpp tests/framework/test_faults.cpp tests/framework/test_short.cpp
+        tests/framework/main.cpp)
     target_link_libraries(jplcz_reloco_framework_tests PRIVATE jplcz_reloco ${CMAKE_DL_LIBS})
     jplcz_reloco_enable_warnings(jplcz_reloco_framework_tests)
     if(TARGET Threads::Threads)
         target_link_libraries(jplcz_reloco_framework_tests PRIVATE Threads::Threads)
     endif()
-    reloco_discover_tests(jplcz_reloco_framework_tests TEST_PREFIX "Framework.")
-    add_executable(jplcz_reloco_framework_samples tests/framework/samples.cpp tests/framework/main.cpp)
+    reloco_discover_tests(jplcz_reloco_framework_tests FAULTS TEST_PREFIX "Framework.")
+    add_executable(jplcz_reloco_framework_samples
+        tests/framework/samples.cpp tests/framework/samples_faults.cpp tests/framework/main.cpp)
     target_link_libraries(jplcz_reloco_framework_samples PRIVATE jplcz_reloco)
+    target_compile_definitions(jplcz_reloco_framework_samples PRIVATE RELOCO_ENABLE_FAULT_INJECTION)
     jplcz_reloco_enable_warnings(jplcz_reloco_framework_samples)
     add_executable(jplcz_reloco_framework_twins
         tests/framework/twin_1.cpp tests/framework/twin_2.cpp tests/framework/main.cpp)

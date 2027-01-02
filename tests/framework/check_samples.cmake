@@ -17,6 +17,15 @@ foreach(run IN ITEMS
         "1;--only;numbers.*,ranges.*;--except;*.all*"
         "0;--only;good.*,skips.*;--verbose"
         "0;--only;good.*;--repeat;3"
+        "0;--only;good_faults.*;--verbose"
+        "0;--only;good_faults.*;--verbose;--rounds;2;--seed;3"
+        "0;--only;good_faults.*;--verbose;--fault;2"
+        "0;--only;good_faults.*;--verbose;--fault;2-"
+        "1;--only;good_faults.*;--fault;5"
+        "2;--fault;0"
+        "2;--fault;-"
+        "2;--fault;some"
+        "2;--rounds;0"
         "0;--list;--only;*.by_*,*.this_one"
         "0;--list;--part;2/5"
         "0;--list;--part;5/5"
@@ -27,11 +36,12 @@ foreach(run IN ITEMS
         "2;--colour"
         "2;good.passes"
         "0;--help"
-        "assertion;--only;crash.*")
+        "assertion;--only;crash.an_*"
+        "assertion;--only;crash.in_*")
     list(POP_FRONT run wanted)
     execute_process(COMMAND "${PROGRAM}" ${run} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status)
     # Only the names of files: where they are depends on the computer, and the lines of the library change.
-    string(REGEX REPLACE "  [^ \n]*[/\\]samples\\.cpp:" "  samples.cpp:" out "${out}")
+    string(REGEX REPLACE " [^ \n]*[/\\](samples[a-z_]*)\\.cpp:" " \\1.cpp:" out "${out}")
     string(REGEX REPLACE "  [^ \n]*[/\\]([a-z_]+\\.hpp):[0-9]+:" "  \\1:" out "${out}")
     string(REPLACE "\r\n" "\n" out "${out}")
     string(REGEX REPLACE "Usage: [^ ]+" "Usage: PROGRAM" out "${out}")
@@ -53,12 +63,12 @@ endforeach()
 # One seed gives one order, and another seed another one.
 foreach(run IN ITEMS 1a 1b 2a)
     string(SUBSTRING ${run} 0 1 seed)
-    execute_process(COMMAND "${PROGRAM}" --except "crash.*" --shuffle --verbose --seed ${seed}
+    execute_process(COMMAND "${PROGRAM}" --except "crash.*,*faults.*" --shuffle --verbose --seed ${seed}
         OUTPUT_VARIABLE out ERROR_QUIET)
     string(REGEX MATCHALL "runs [a-z_.]+" order_${run} "${out}")
     list(LENGTH order_${run} count)
-    if(NOT count EQUAL 12)
-        message(SEND_ERROR "shuffled, ${count} tests ran and not 12")
+    if(NOT count EQUAL 15)
+        message(SEND_ERROR "shuffled, ${count} tests ran and not 15")
     endif()
 endforeach()
 if(NOT order_1a STREQUAL order_1b OR order_1a STREQUAL order_2a)

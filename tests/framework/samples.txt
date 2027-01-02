@@ -114,7 +114,38 @@ FAILED results.an_error_is_returned
 FAILED memory.is_not_freed
   not freed: 1 block with 10 bytes
 skipped skips.this_one: needs the moon
-reloco-test: 1 passed, 10 failed, 1 skipped
+FAILED faults.only_if_all_fail
+  with every fault from 2 of 2 (--fault 2-): second write, error::no_space, samples_faults.cpp:40
+  samples_faults.cpp:54: disk.first == disk.second
+    left:  7
+    right: 0
+FAILED faults.an_error_is_not_expected
+  with fault 1 of 2 (--fault 1): memory, error::allocation_failed
+  samples_faults.cpp:59: v.try_push_back(1) failed: error::allocation_failed
+FAILED faults.memory_is_lost
+  with fault 2 of 2 (--fault 2): send_point, error::connection_reset, samples_faults.cpp:25
+  not freed: 1 block with 10 bytes
+FAILED faults.an_error_without_a_fault
+  samples_faults.cpp:79: wrong failed: error::bad_message
+FAILED faults.a_result_without_a_fault
+  samples_faults.cpp:83: the test failed: error::bad_message
+FAILED faults.nobody_notices
+  with fault 1 of 1 (--fault 1): send_point, error::connection_reset, samples_faults.cpp:25
+  samples_faults.cpp:90: nobody noticed the fault
+FAILED faults.nothing_can_fail
+  nothing in it can fail: does it use t.allocator() or t.faults()?
+FAILED faults.not_the_same_each_time
+  with fault 1 of 1 (--fault 1), which has not happened yet
+  this step was not reached: a test has to do the same in each round
+FAILED injected.never_happens
+  samples_faults.cpp:103: send_point never failed: is this point still reached?
+FAILED injected.another_one_is_no_excuse
+  with a fault: send_point, error::connection_reset, samples_faults.cpp:25
+  samples_faults.cpp:108: other_point never failed: is this point still reached?
+FAILED injected.is_named
+  with a fault: send_point, error::timed_out, samples_faults.cpp:25
+  samples_faults.cpp:115: send() failed: error::timed_out
+reloco-test: 2 passed, 21 failed, 1 skipped
 ==== --only numbers.*,ranges.* --except *.all*
 FAILED ranges.the_first_difference
   samples.cpp:86: a == b, but not in element 2
@@ -137,6 +168,40 @@ runs good.passes
 reloco-test: 1 passed, 0 failed, 1 skipped
 ==== --only good.* --repeat 3
 reloco-test: 3 passed, 0 failed, 0 skipped
+==== --only good_faults.* --verbose
+runs good_faults.are_all_survived
+runs good_faults.are_all_survived with fault 1
+runs good_faults.are_all_survived with every fault from 1
+runs good_faults.are_all_survived with fault 2
+runs good_faults.are_all_survived with every fault from 2
+reloco-test: 1 passed, 0 failed, 0 skipped
+==== --only good_faults.* --verbose --rounds 2 --seed 3
+runs good_faults.are_all_survived
+good_faults.are_all_survived: only 2 of 4 rounds, chosen with the seed 3
+runs good_faults.are_all_survived with fault 1
+runs good_faults.are_all_survived with fault 2
+reloco-test: 1 passed, 0 failed, 0 skipped
+==== --only good_faults.* --verbose --fault 2
+runs good_faults.are_all_survived
+runs good_faults.are_all_survived with fault 2
+reloco-test: 1 passed, 0 failed, 0 skipped
+==== --only good_faults.* --verbose --fault 2-
+runs good_faults.are_all_survived
+runs good_faults.are_all_survived with every fault from 2
+reloco-test: 1 passed, 0 failed, 0 skipped
+==== --only good_faults.* --fault 5
+FAILED good_faults.are_all_survived
+  with fault 5 of 2 (--fault 5), which has not happened yet
+  this step was not reached: a test has to do the same in each round
+reloco-test: 0 passed, 1 failed, 0 skipped
+==== --fault 0
+--fault needs a number, such as 7 or 7-
+==== --fault -
+--fault needs a number, such as 7 or 7-
+==== --fault some
+--fault needs a number, such as 7 or 7-
+==== --rounds 0
+--rounds needs a number
 ==== --list --only *.by_*,*.this_one
 requirements.by_a_condition
 requirements.by_a_word
@@ -145,9 +210,14 @@ skips.this_one
 values.as_text
 requirements.by_a_condition
 good.passes
+faults.an_error_without_a_fault
+injected.never_happens
 ==== --list --part 5/5
 results.which_error
 memory.is_not_freed
+faults.an_error_is_not_expected
+faults.nothing_can_fail
+good_faults.are_all_survived
 ==== --only god.*
 reloco-test: 0 passed, 0 failed, 0 skipped
 ==== --part 3/2
@@ -173,9 +243,16 @@ Options:
   -r, --repeat N         Run all of it N times
   -s, --shuffle          Run them in a random order
       --seed N           The order of --shuffle, as it was printed
+  -f, --fault N          Of the tests with every fault, only the round with fault N, or from it on: N-
+      --rounds N         At most N rounds of such a test
   -v, --verbose          Print the name of each test before it runs
   -h, --help             Print this text
-==== --only crash.*
+==== --only crash.an_*
 FAILED crash.an_assertion
+  vector_base.hpp: assertion failed: index < this->size_
+    note: inline_vector index out of bounds
+==== --only crash.in_*
+FAILED crash.in_a_round
+  with fault 1 of 1 (--fault 1): memory, error::allocation_failed
   vector_base.hpp: assertion failed: index < this->size_
     note: inline_vector index out of bounds

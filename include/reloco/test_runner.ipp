@@ -10,6 +10,7 @@
 #include "detail/assert.hpp"
 #include "glob.hpp"
 #include "inline_string.hpp"
+#include "int_ops.hpp"
 #include "random.hpp"
 #include "sync_atomic.hpp"
 #include "value_ref.hpp"
@@ -81,7 +82,7 @@ inline bool has_twins(const output &out) noexcept {
 #if !defined(RELOCO_KERNEL)
 /** @brief The test that runs, for an assertion that fails in it. */
 struct RELOCO_POINTER running_test {
-  const test_case &which;
+  const context &t;
   const output &out;
   assert_handler_t below; ///< The handler that was there before; it is called, too.
 };
@@ -99,8 +100,10 @@ RELOCO_API void failed_in_test(const char *expression, const char *file, int lin
     const running_test *const now = running_slot().load(std::memory_order_acquire);
     if (now != nullptr) {
       now->out.text("FAILED ");
-      write_name(now->out, now->which);
-      now->out.text("\n  ");
+      write_name(now->out, now->t.which());
+      now->out.text("\n");
+      now->t.write_fault(now->out);
+      now->out.text("  ");
       now->out.text(file);
       now->out.text(":");
       now->out.number(static_cast<std::int64_t>(line));
@@ -135,28 +138,110 @@ private:
 };
 #endif
 
-/** @brief Runs one test and counts how it ended. */
-inline void run_one(const test_case &one, const run_options &options, const output &out, summary &sum) noexcept {
+/** @brief How a test ended. */
+enum class outcome : std::uint8_t { passed, failed, skipped };
+
+/** @brief Runs a test once. The result has the number of its steps that could have failed. */
+struct round_result {
+  outcome end;
+  std::uint64_t steps;
+};
+inline round_result run_round(const test_case &one, const run_options &options, const output &out,
+                              const test_round &round) noexcept {
   if (options.verbose) {
     out.text("runs ");
     write_name(out, one);
+    if (round.failing.count != 0) {
+      out.text(round.failing.count == 1 ? string_view(" with fault ") : string_view(" with every fault from "));
+      out.number(round.failing.first);
+    }
     out.text("\n");
   }
-  const context t(one, out, options.allocator);
+  const context t(one, out, options.allocator, round);
   {
 #if !defined(RELOCO_KERNEL)
-    const running_test now{one, out, ::reloco::detail::get_handler_ptr()};
+    const running_test now{t, out, ::reloco::detail::get_handler_ptr()};
     const running_guard guard(now);
 #endif
+    [[maybe_unused]] const auto armed = t.faults().on_this_thread();
     one.run(t);
   }
   t.check_memory();
-  if (t.failed()) {
-    ++sum.failed;
-  } else if (t.skipped()) {
-    ++sum.skipped;
-  } else {
+  if (!t.failed()) {
+    t.check_round();
+  }
+  return {t.failed() ? outcome::failed : t.skipped() ? outcome::skipped : outcome::passed, t.faults().steps()};
+}
+
+/**
+ * @brief Runs a `RELOCO_TEST_EVERY_FAULT`, until a round fails.
+ *
+ * The first round has no fault and counts the steps that could have one. Then there are two rounds for each step: in
+ * one only this step fails, as when memory is short for a moment, and in the other all from it on, as when a disk is
+ * gone. Some mistakes show only in one of them. Round `2 * (n - 1)` is the first kind for step n, and the next one the
+ * second. If these are too many, some are drawn, and it says so.
+ */
+inline outcome run_every_fault(const test_case &one, const run_options &options, const output &out) noexcept {
+  const round_result calm = run_round(one, options, out, test_round{{}, 0, options.seed});
+  if (calm.end != outcome::passed) {
+    return calm.end;
+  }
+  if (calm.steps == 0) {
+    out.text("FAILED ");
+    write_name(out, one);
+    out.text("\n  nothing in it can fail: does it use t.allocator() or t.faults()?\n");
+    return outcome::failed;
+  }
+  const auto fails_with = [&](fault_range failing) noexcept {
+    return run_round(one, options, out, test_round{failing, calm.steps, options.seed}).end == outcome::failed;
+  };
+  if (options.fault.has_value()) {
+    return fails_with(*options.fault) ? outcome::failed : outcome::passed;
+  }
+  const auto round_number = [](std::uint64_t n) noexcept {
+    return fault_range{n / 2 + 1, n % 2 == 0 ? 1 : fault_range::all};
+  };
+  const std::uint64_t rounds = saturating_mul(calm.steps, std::uint64_t{2});
+  if (rounds <= options.most_rounds) {
+    for (std::uint64_t n = 0; n < rounds; ++n) {
+      if (fails_with(round_number(n))) {
+        return outcome::failed;
+      }
+    }
+    return outcome::passed;
+  }
+  write_name(out, one);
+  out.text(": only ");
+  out.number(options.most_rounds);
+  out.text(" of ");
+  out.number(rounds);
+  out.text(" rounds, chosen with the seed ");
+  out.number(options.seed);
+  out.text("\n");
+  xoshiro256ss rng(options.seed);
+  for (std::uint64_t n = 0; n < options.most_rounds; ++n) {
+    if (fails_with(round_number(uniform_below(rng, rounds)))) {
+      return outcome::failed;
+    }
+  }
+  return outcome::passed;
+}
+
+/** @brief Runs one test and counts how it ended. */
+inline void run_one(const test_case &one, const run_options &options, const output &out, summary &sum) noexcept {
+  const outcome end = one.rounds() == test_rounds::every_fault
+                          ? run_every_fault(one, options, out)
+                          : run_round(one, options, out, test_round{{}, 0, options.seed}).end;
+  switch (end) {
+  case outcome::passed:
     ++sum.passed;
+    break;
+  case outcome::failed:
+    ++sum.failed;
+    break;
+  case outcome::skipped:
+    ++sum.skipped;
+    break;
   }
 }
 

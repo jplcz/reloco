@@ -175,6 +175,8 @@
 
 #if defined(RELOCO_ENABLE_FAULT_INJECTION)
 #include "detail/assert.hpp"
+#include "error.hpp"
+#include "expected.hpp"
 #include "tls_provider.hpp"
 
 // Under RELOCO_SHARED the shared-stack design is mandatory: its single
@@ -217,6 +219,16 @@ RELOCO_DETAIL_ABI_CHECK(fault_injection);
 #endif
 
 namespace reloco {
+
+/** @brief Where a `RELOCO_FAULT_FAIL` stands. */
+struct fault_site {
+  const char *RELOCO_STATIC_STR tag; ///< As it is written there.
+  const char *RELOCO_STATIC_STR file;
+  int line;
+};
+
+/** @brief The tag that every `RELOCO_FAULT_FAIL` asks after its own, for who wants to let any of them fail. */
+struct any_failure {};
 
 #if defined(RELOCO_ENABLE_FAULT_INJECTION)
 
@@ -500,6 +512,17 @@ template <typename Tag, typename... Args> inline void fault_trigger(Args &...arg
     RELOCO_UNSAFE("fault_active returns null or a live injector of this thread") { active->invoke(args...); }
 }
 
+/** @brief Whether the call at @p site has to fail, and with which error: asks who armed @p Tag, then who armed
+ * `any_failure`. */
+template <typename Tag> [[nodiscard]] inline bool fault_fails(error &why, const fault_site &site) noexcept {
+  bool fails = false;
+  fault_trigger<Tag>(fails, why, site);
+  if (!fails) {
+    fault_trigger<any_failure>(fails, why, site);
+  }
+  return fails;
+}
+
 } // namespace detail
 
 #endif // RELOCO_ENABLE_FAULT_INJECTION
@@ -542,6 +565,31 @@ template <typename Tag, typename... Args> [[nodiscard]] inline bool fault_armed(
 #else
 #define RELOCO_FAULT_POINT(Tag) ((void)0)
 #define RELOCO_FAULT_POINT_ARGS(Tag, ...) ((void)0)
+#endif
+
+/**
+ * @def RELOCO_FAULT_FAIL(Tag, error)
+ * @brief A place where a test can let the function fail: it returns this error, or the one that the test gives. The
+ * function returns a `result`. Nothing at all unless `RELOCO_ENABLE_FAULT_INJECTION` is defined.
+ *
+ * @code
+ * result<void> connection::send(span<const std::byte> data) noexcept {
+ *   RELOCO_FAULT_FAIL(fault::send, error::connection_reset);
+ * @endcode
+ *
+ * Tests use it through `RELOCO_TEST_EVERY_FAULT` and `RELOCO_INJECT` of test_faults.hpp. A hook of your own is a
+ * `fault_injector<Tag, bool, error, const fault_site>`, which sets the `bool`. Use a tag for these points only.
+ */
+#if defined(RELOCO_ENABLE_FAULT_INJECTION)
+#define RELOCO_FAULT_FAIL(Tag, ...)                                                                                    \
+  do {                                                                                                                 \
+    ::reloco::error reloco_why = (__VA_ARGS__);                                                                        \
+    if (::reloco::detail::fault_fails<Tag>(reloco_why, ::reloco::fault_site{#Tag, __FILE__, __LINE__})) {              \
+      return ::reloco::unexpected(reloco_why);                                                                         \
+    }                                                                                                                  \
+  } while (0)
+#else
+#define RELOCO_FAULT_FAIL(Tag, ...) ((void)0)
 #endif
 
 /**

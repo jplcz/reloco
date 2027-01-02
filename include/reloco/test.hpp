@@ -43,6 +43,7 @@
 #include "spin_lock.hpp"
 #include "string_view.hpp"
 #include "sync_atomic.hpp"
+#include "test_fault_plan.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -336,13 +337,20 @@ struct RELOCO_POINTER place {
 
 class context;
 
+/** @brief How often a test runs. */
+enum class test_rounds : std::uint8_t {
+  one,
+  every_fault, ///< Once more for each step that can fail, see test_faults.hpp.
+};
+
 /** @brief A test: its name, its place, and its function. Exists for the whole program, and puts itself into a list. */
 class test_case {
 public:
   using function = void (*)(const context &t) noexcept;
 
   RELOCO_EXPORT RELOCO_API test_case(const char *RELOCO_STATIC_STR suite, const char *RELOCO_STATIC_STR name,
-                                     const char *RELOCO_STATIC_STR file, int line, function run) noexcept;
+                                     const char *RELOCO_STATIC_STR file, int line, function run,
+                                     test_rounds rounds = test_rounds::one) noexcept;
   test_case(const test_case &) = delete;
   test_case &operator=(const test_case &) = delete;
 
@@ -350,6 +358,7 @@ public:
   [[nodiscard]] string_view name() const noexcept RELOCO_LIFETIMEBOUND { return name_; }
   [[nodiscard]] string_view file() const noexcept RELOCO_LIFETIMEBOUND { return file_; }
   [[nodiscard]] int line() const noexcept { return line_; }
+  [[nodiscard]] test_rounds rounds() const noexcept { return rounds_; }
   void run(const context &t) const noexcept { run_(t); }
 
   /** @brief The first test of the program: they are in the order of their files and lines. */
@@ -367,21 +376,34 @@ private:
   string_view file_;
   int line_;
   function run_;
+  test_rounds rounds_;
   optional<test_case &> next_;
+};
+
+/** @brief One of the rounds of a test. */
+struct test_round {
+  fault_range failing{};  ///< None in the first one.
+  std::uint64_t steps{0}; ///< How many there were in the first one.
+  std::uint64_t seed{0};  ///< For what comes by chance.
 };
 
 /** @brief The test that runs: its checks and its memory. Threads may share it. */
 class RELOCO_POINTER context {
 public:
   context(const test_case &which RELOCO_LIFETIMEBOUND, output out RELOCO_LIFETIMEBOUND,
-          allocator_ref below RELOCO_LIFETIMEBOUND) noexcept
-      : which_(which), out_(out), below_(below), memory_("test", below) {}
+          allocator_ref below RELOCO_LIFETIMEBOUND, const test_round &round = {}) noexcept
+      : which_(which), round_(round), out_(out), below_(below), plan_(round.failing), faulty_(plan_, below),
+        memory_("test", faulty_.ref()) {}
   context(const context &) = delete;
   context &operator=(const context &) = delete;
 
   /** @brief Memory for the test. What is still in use at its end is a failure. */
   [[nodiscard]] allocator_ref allocator() const noexcept RELOCO_LIFETIMEBOUND { return memory_.ref(); }
   [[nodiscard]] memory_stats memory() const noexcept { return memory_.stats(); }
+  /** @brief What can fail asks it, as `step("write of my_disk")`. In `RELOCO_TEST_EVERY_FAULT` another step fails in
+   * each round. */
+  [[nodiscard]] const fault_plan &faults() const noexcept RELOCO_LIFETIMEBOUND { return plan_; }
+  [[nodiscard]] const test_round &round() const noexcept RELOCO_LIFETIMEBOUND { return round_; }
   [[nodiscard]] const test_case &which() const noexcept RELOCO_LIFETIMEBOUND { return which_; }
 
   [[nodiscard]] std::uint32_t failures() const noexcept { return failures_.load(std::memory_order_acquire); }
@@ -486,10 +508,31 @@ public:
     where.said = string_view();
     report_one(where, "failed", nothing, more);
   }
+  /** @brief Like `ok`, but it is no failure if a fault of the plan has happened. Gives whether @p r has a value. */
+  template <typename Printer, typename R, typename... Notes>
+  bool ok_or_fault(place where, const R &r, const Notes &...notes) const noexcept {
+    return r.has_value() || (!plan_.happened() && ok<Printer>(where, r, notes...));
+  }
+  /** @brief A failure if a fault has happened. */
+  template <typename Printer, typename... Notes> void no_fault(place where, const Notes &...notes) const noexcept {
+    if (plan_.happened()) {
+      const auto nothing = [](const output &) noexcept {};
+      const auto more = [&](const output &out) noexcept { (write_note<Printer>(out, notes), ...); };
+      where.said = string_view();
+      report_one(where, "nobody noticed the fault", nothing, more);
+    }
+  }
   /** @brief The end of a `RELOCO_TEST_RESULT`. */
   template <typename Printer, typename R> void finish(place where, const R &r) const noexcept {
     (void)ok<Printer>(where, r);
   }
+  /** @brief The end of a `RELOCO_INJECT` whose fault point, named by @p where, let nothing fail. */
+  RELOCO_EXPORT RELOCO_API void never_happened(place where) const noexcept;
+  /** @brief The end of a round of `RELOCO_TEST_EVERY_FAULT`: a failure if the step was not reached that had to fail. */
+  RELOCO_EXPORT RELOCO_API void check_round() const noexcept;
+  /** @brief Writes which step failed, as `  with fault 7 of 23 (--fault 7): memory, error::allocation_failed`; nothing
+   * if none did and none had to. */
+  RELOCO_EXPORT RELOCO_API void write_fault(const output &out) const noexcept;
   /** @brief The end of each test: a failure if memory is left. */
   RELOCO_EXPORT RELOCO_API void check_memory() const noexcept;
 
@@ -522,8 +565,11 @@ private:
   [[nodiscard]] RELOCO_API bool write_difference(const output &out, string_view left, string_view right) const noexcept;
 
   const test_case &which_;
+  test_round round_;
   guarded_mutex<output, spin_lock> out_; ///< Locked while a failure is printed, so that it stays in one piece.
   allocator_ref below_;
+  fault_plan plan_;
+  faulty_memory faulty_;
   measured_allocator memory_;
   mutable sync_atomic<std::uint32_t> failures_{0};
   mutable sync_atomic<bool> skipped_{false};
@@ -558,13 +604,16 @@ struct RELOCO_UNSAFE("counters are atomic and the output is behind a lock; run_o
 #define RELOCO_TEST_PRINTER ::reloco::test::plain_printer
 #endif
 
+/** @brief A test that runs in some rounds. */
+#define RELOCO_DETAIL_TEST(suite, name, rounds)                                                                        \
+  static void reloco_test_##suite##_##name(const ::reloco::test::context &t) noexcept;                                 \
+  static ::reloco::test::test_case reloco_case_##suite##_##name(                                                       \
+      #suite, #name, __FILE__, __LINE__, &reloco_test_##suite##_##name, ::reloco::test::test_rounds::rounds);          \
+  static void reloco_test_##suite##_##name([[maybe_unused]] const ::reloco::test::context &t) noexcept
+
 /** @def RELOCO_TEST(suite, name)
  * @brief A test, whose body follows. Both are names as for variables. */
-#define RELOCO_TEST(suite, name)                                                                                       \
-  static void reloco_test_##suite##_##name(const ::reloco::test::context &t) noexcept;                                 \
-  static ::reloco::test::test_case reloco_case_##suite##_##name(#suite, #name, __FILE__, __LINE__,                     \
-                                                                &reloco_test_##suite##_##name);                        \
-  static void reloco_test_##suite##_##name([[maybe_unused]] const ::reloco::test::context &t) noexcept
+#define RELOCO_TEST(suite, name) RELOCO_DETAIL_TEST(suite, name, one)
 
 /** @def RELOCO_TEST_RESULT(suite, name)
  * @brief A test that returns a `reloco::result<void>`: `RELOCO_ASSIGN_OR_RETURN` and the like work in it, and an error

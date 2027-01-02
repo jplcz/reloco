@@ -186,6 +186,8 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "stack_allocator.hpp"
 #include "tamper.hpp"
 #include "test.hpp"
+#include "test_fault_plan.hpp"
+#include "test_faults.hpp"
 #include "test_main.hpp"
 #include "test_runner.hpp"
 #include "thread.hpp"

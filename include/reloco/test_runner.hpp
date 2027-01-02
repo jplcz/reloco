@@ -26,6 +26,7 @@
 #include "detail/compat.hpp"
 #include "function_ref.hpp"
 #include "lifetime.hpp"
+#include "optional.hpp"
 #include "string_view.hpp"
 #include "test.hpp"
 
@@ -54,7 +55,9 @@ struct RELOCO_POINTER run_options {
   std::uint32_t repeat{1}; ///< So often.
   bool shuffle{false};     ///< In an order that `seed` gives. Needs memory for a list.
   std::uint64_t seed{0};
-  bool verbose{false}; ///< Also says which one runs, before it does.
+  bool verbose{false};             ///< Also says which one runs, before it does.
+  optional<fault_range> fault{};   ///< The only round of a `RELOCO_TEST_EVERY_FAULT`, after the one without a fault.
+  std::uint64_t most_rounds{4000}; ///< Of one test. If more are needed, so many are chosen by chance, with `seed`.
 };
 
 /** @brief How they ended. */

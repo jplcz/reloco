@@ -2,15 +2,18 @@
 #
 # SPDX-License-Identifier: BSD-2-Clause
 
-# reloco_discover_tests(TARGET [TEST_PREFIX text] [EXTRA_ARGS arg...] [PROPERTIES name value...])
+# reloco_discover_tests(TARGET [FAULTS] [TEST_PREFIX text] [EXTRA_ARGS arg...] [PROPERTIES name value...])
 #
 # Makes a CTest of each test in a program of reloco/test_main.hpp. CTest asks the program for its tests when it starts
 # (`--list`), so nothing runs while building, and a test that was added is found without configuring again.
+#
+# FAULTS compiles the whole program with RELOCO_ENABLE_FAULT_INJECTION, so that RELOCO_FAULT_FAIL and the other fault
+# points are there. All files of a program need the same setting, so do not define it in one of them.
 
 include_guard(GLOBAL)
 
 function(reloco_discover_tests target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "TEST_PREFIX" "EXTRA_ARGS;PROPERTIES")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "FAULTS" "TEST_PREFIX" "EXTRA_ARGS;PROPERTIES")
     if(arg_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "reloco_discover_tests: what is ${arg_UNPARSED_ARGUMENTS}?")
     endif()
@@ -19,6 +22,10 @@ function(reloco_discover_tests target)
         message(FATAL_ERROR
             "reloco_discover_tests: ${target} is no program. Tests in a static library would be lost, as the linker "
             "leaves out objects that nobody asks for: give them to the program as sources, or as an object library.")
+    endif()
+
+    if(arg_FAULTS)
+        target_compile_definitions(${target} PRIVATE RELOCO_ENABLE_FAULT_INJECTION)
     endif()
 
     set(base "${CMAKE_CURRENT_BINARY_DIR}/${target}_reloco_tests")

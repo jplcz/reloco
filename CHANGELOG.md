@@ -21,6 +21,8 @@
   `lorawan_frame.hpp`.
 - `test.hpp`, `test_runner.hpp`, `test_main.hpp`: unit tests, also for targets without an operating system, and
   `reloco_discover_tests()` for CMake (docs/testing.md).
+- `test_faults.hpp`: repeats a test with another step that fails each time, for memory, simulated devices and the new
+  fault point `RELOCO_FAULT_FAIL`.
 
 ### Fixed
 

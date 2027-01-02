@@ -14,7 +14,9 @@
 #include <reloco/error.hpp>
 #include <reloco/expected.hpp>
 #include <reloco/lifetime.hpp>
+#include <reloco/optional.hpp>
 #include <reloco/span.hpp>
+#include <reloco/test_fault_plan.hpp>
 #include <reloco/value_ref.hpp>
 
 #include <cstdint>
@@ -66,10 +68,14 @@ struct disk_sim {
 /** @brief The disk as the test and the driver share it. */
 using disk_memory = test_cell<disk_sim>;
 
-/** @brief The driver. */
+/** @brief The driver. Each read, each written sector and each sync can be a step of a fault plan, which lets it fail.
+ */
 class RELOCO_POINTER disk_sim_driver {
 public:
   explicit disk_sim_driver(const disk_memory &disk RELOCO_LIFETIMEBOUND) noexcept : disk_(disk) {}
+  disk_sim_driver(const disk_memory &disk RELOCO_LIFETIMEBOUND,
+                  const reloco::test::fault_plan &faults RELOCO_LIFETIMEBOUND) noexcept
+      : disk_(disk), faults_(faults) {}
 
   [[nodiscard]] std::uint64_t capacity() const noexcept { return (*disk_)->bytes.size(); }
 
@@ -79,6 +85,7 @@ public:
       if (!is_good(at, out.size())) {
         return reloco::unexpected(reloco::error::io_error);
       }
+      RELOCO_RETURN_IF_ERROR(ask("read of disk_sim"));
       for (std::size_t i = 0; i < out.size(); ++i) {
         out[i] = d.bytes[at + i];
       }
@@ -93,6 +100,7 @@ public:
       }
       ++d.writes;
       for (std::size_t s = 0; s < data.size(); s += disk_sim::sector) {
+        RELOCO_RETURN_IF_ERROR(ask("write of disk_sim"));
         if (!step()) {
           return reloco::unexpected(reloco::error::io_error);
         }
@@ -105,6 +113,7 @@ public:
     }
   }
   [[nodiscard]] reloco::result<void> sync() noexcept {
+    RELOCO_RETURN_IF_ERROR(ask("sync of disk_sim"));
     disk_sim &d = **disk_;
     if (d.off || !step()) {
       return reloco::unexpected(reloco::error::io_error);
@@ -127,6 +136,9 @@ private:
     }
     return !d.off;
   }
+  [[nodiscard]] reloco::result<void> ask(const char *RELOCO_STATIC_STR what) const noexcept {
+    return faults_.has_value() ? faults_->step(what) : reloco::result<void>();
+  }
   [[nodiscard]] bool step() const noexcept {
     disk_sim &d = **disk_;
     if (d.steps_left == 0) {
@@ -138,4 +150,5 @@ private:
   }
 
   reloco::value_ref<const disk_memory> disk_;
+  reloco::optional<const reloco::test::fault_plan &> faults_;
 };

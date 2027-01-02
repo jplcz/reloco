@@ -21,7 +21,7 @@ namespace reloco::test {
 namespace detail {
 
 /** @brief The options of a program of tests. */
-inline constexpr array<command_option, 9> program_options{{
+inline constexpr array<command_option, 11> program_options{{
     {"--list", "-l", "", "Only print the names of the tests"},
     {"--only", "-o", "PATTERNS", "Run those that fit one of these, such as \"vector.*,list.grows\""},
     {"--except", "-x", "PATTERNS", "Do not run those that fit one of these"},
@@ -29,6 +29,8 @@ inline constexpr array<command_option, 9> program_options{{
     {"--repeat", "-r", "N", "Run all of it N times"},
     {"--shuffle", "-s", "", "Run them in a random order"},
     {"--seed", "", "N", "The order of --shuffle, as it was printed"},
+    {"--fault", "-f", "N", "Of the tests with every fault, only the round with fault N, or from it on: N-"},
+    {"--rounds", "", "N", "At most N rounds of such a test"},
     {"--verbose", "-v", "", "Print the name of each test before it runs"},
     {"--help", "-h", "", "Print this text"},
 }};
@@ -57,6 +59,16 @@ inline bool take_part(string_view text, run_options &options) noexcept {
   options.part = *part;
   options.parts = *parts;
   return true;
+}
+
+/** @brief Reads `7`, the fault that happens, or `7-`, for all from it on. */
+inline optional<fault_range> take_fault(string_view text) noexcept {
+  const bool all_after = text.ends_with("-");
+  const auto first = (all_after ? text.substr(0, text.size() - 1) : text).try_parse<std::uint64_t>();
+  if (!first || *first == 0) {
+    return nullopt;
+  }
+  return fault_range{*first, all_after ? fault_range::all : 1};
 }
 
 } // namespace detail
@@ -99,6 +111,21 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
       return wrong_usage;
     }
     options.repeat = *times;
+  }
+  if (const auto fault = given.value_of("--fault")) {
+    options.fault = detail::take_fault(*fault);
+    if (!options.fault.has_value()) {
+      detail::put_text("--fault needs a number, such as 7 or 7-\n");
+      return wrong_usage;
+    }
+  }
+  if (given.has("--rounds")) {
+    const auto most = given.integer_of<std::uint64_t>("--rounds");
+    if (!most || *most == 0) {
+      detail::put_text("--rounds needs a number\n");
+      return wrong_usage;
+    }
+    options.most_rounds = *most;
   }
   if (given.has("--seed")) {
     const auto seed = given.integer_of<std::uint64_t>("--seed");

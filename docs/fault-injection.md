@@ -171,6 +171,20 @@ the first *N*, on exactly one hit, or periodically, and conditional
 firing) -- see its own file-level doc comment and [the API
 reference](reference.md#fault_injection_patternshpp) for the full list.
 
+## A call that fails: `RELOCO_FAULT_FAIL`
+
+The points above change a value, for a race. More often a test wants a call to fail:
+
+```cpp
+result<void> connection::send(span<const std::byte> data) noexcept {
+  RELOCO_FAULT_FAIL(fault::send, error::connection_reset); // returns this error if a test wants it
+```
+
+[`test_faults.hpp`](testing.md#every-failure-once) lets each of these points fail once (`RELOCO_TEST_EVERY_FAULT`), or a
+chosen one (`RELOCO_INJECT`). In another test framework, arm a `fault_injector<Tag, bool, error, const fault_site>`, or
+one with the tag `any_failure`, which every such point asks after its own; the hook sets the `bool`, and may change the
+error. Use a tag either for these points or for the others, as the slot of a tag knows only one list of types.
+
 ## Caller-owned, allocation-free, stackable
 
 The framework's only piece of managed state is a thread-local,

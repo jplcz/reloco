@@ -173,8 +173,9 @@ RELOCO_API bool test_case::is_before(const test_case &other) const noexcept {
 }
 
 RELOCO_API test_case::test_case(const char *RELOCO_STATIC_STR suite, const char *RELOCO_STATIC_STR name,
-                                const char *RELOCO_STATIC_STR file, int line, function body) noexcept
-    : suite_(suite), name_(name), file_(file), line_(line), run_(body) {
+                                const char *RELOCO_STATIC_STR file, int line, function body,
+                                test_rounds rounds) noexcept
+    : suite_(suite), name_(name), file_(file), line_(line), run_(body), rounds_(rounds) {
   RELOCO_UNSAFE("a test is a static object, so it is there as long as the list, and does not move") {
     all_of_them &list = *all();
     optional<test_case &> before;
@@ -225,7 +226,58 @@ RELOCO_API void context::begin_report(const output &out) const noexcept {
     out.text(".");
     out.text(which_.name());
     out.text("\n");
+    write_fault(out);
   }
+}
+
+RELOCO_API void context::write_fault(const output &out) const noexcept {
+  const fault_range failing = round_.failing;
+  const optional<fault> first = plan_.first_fault();
+  if (failing.count == 0 && !first.has_value()) {
+    return;
+  }
+  if (failing.count == 0) {
+    out.text("  with a fault");
+  } else {
+    const bool all_after = failing.count != 1;
+    out.text(all_after ? string_view("  with every fault from ") : string_view("  with fault "));
+    out.number(failing.first);
+    out.text(" of ");
+    out.number(round_.steps);
+    out.text(" (--fault ");
+    out.number(failing.first);
+    out.text(all_after ? string_view("-)") : string_view(")"));
+  }
+  if (!first.has_value()) {
+    out.text(", which has not happened yet\n");
+    return;
+  }
+  out.text(": ");
+  out.text(first->what);
+  out.text(", ");
+  plain_printer::print(out, first->why);
+  if (first->where.has_value()) {
+    out.text(", ");
+    out.text(first->where.value().file);
+    out.text(":");
+    out.number(static_cast<std::int64_t>(first->where.value().line));
+  }
+  out.text("\n");
+}
+
+RELOCO_API void context::never_happened(place where) const noexcept {
+  const auto nothing = [](const output &) noexcept {};
+  report_one(where, " never failed: is this point still reached?", nothing, nothing);
+}
+
+RELOCO_API void context::check_round() const noexcept {
+  if (round_.failing.count == 0 || plan_.steps() >= round_.failing.first) {
+    return;
+  }
+  const auto held = out_.lock();
+  const output &out = *held;
+  begin_report(out);
+  out.text("  this step was not reached: a test has to do the same in each round\n");
 }
 
 RELOCO_API void context::report_one(place where, string_view what, writer why, writer notes) const noexcept {

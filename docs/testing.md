@@ -13,6 +13,7 @@ exceptions and no RTTI, takes its memory from you, and knows `result`, `optional
 |---|---|
 | `reloco/test.hpp` | tests and checks; each file with tests includes it |
 | `reloco/test_short_names.hpp` | `CHECK_EQ` for `RELOCO_CHECK_EQ` and so on, for files in which nothing else has these names |
+| `reloco/test_faults.hpp` | [tests of what goes wrong](#every-failure-once) |
 | `reloco/test_runner.hpp` | `test::run(options)`, for a target without a command line |
 | `reloco/test_main.hpp` | `RELOCO_TEST_MAIN()`, for a program with one |
 
@@ -117,7 +118,143 @@ FAILED cache.forgets_old_entries
   not freed: 2 blocks with 96 bytes
 ```
 
+What grows always moves to a new block here, also if the allocator below could make it larger in place. So whoever keeps
+a pointer into the old one is found, by AddressSanitizer for example.
+
 `t.memory()` has the numbers while the test runs: `t.memory().blocks`, `.live`, `.peak`, `.allocations`.
+
+## Every failure once
+
+Most code for errors never runs: memory is not short in a test, and the disk works. `RELOCO_TEST_EVERY_FAULT` repeats a
+test, and each time another step fails:
+
+```cpp
+#include <reloco/test_faults.hpp>
+
+RELOCO_TEST_EVERY_FAULT(names, are_kept) {
+  reloco::vector<int> ids(t.allocator());
+  RELOCO_FAULT_EXPECT(ids.try_push_back(1));
+  reloco::vector<int> sizes(t.allocator());
+  const bool added = sizes.try_push_back(10).has_value();
+  if (!added) {
+    ids.clear();                                    // without this line, fault 2 finds the mistake
+  }
+  RELOCO_CHECK_EQ(ids.size(), sizes.size());
+}
+```
+
+1. The first round has no fault. It has to succeed, and counts the steps that can fail: here two blocks of memory.
+2. Then there are two rounds for each step: one in which **only this one** fails, as when memory is short for a moment,
+   and one in which **all from it on** do, as when a disk is gone. Some mistakes show only in one of them.
+3. After each round the same has to hold: what the test checks, no failed assertion, and no memory that is not freed.
+
+It ends with the first round that fails, says which step it was, and how to repeat only this round:
+
+```
+FAILED names.are_kept
+  with fault 2 of 2 (--fault 2): memory, error::allocation_failed
+  test_names.cpp:11: ids.size() == sizes.size()
+    left:  1
+    right: 0
+```
+
+`--fault 2-` is the round with all from step 2 on. The test has to do the same each time; a round that does not come to
+its step is a failure.
+
+### What can fail
+
+- **Memory:** each block of `t.allocator()`.
+- **A device of the test:** it asks the plan before it does anything, and returns the error.
+
+  ```cpp
+  class my_disk {
+  public:
+    explicit my_disk(const reloco::test::fault_plan &faults RELOCO_LIFETIMEBOUND) noexcept : faults_(faults) {}
+
+    reloco::result<void> write(int value) noexcept {
+      RELOCO_RETURN_IF_ERROR(faults_.step("write of my_disk"));         // or step("wait", error::timed_out)
+      value_ = value;
+      return {};
+    }
+    int value() const noexcept { return value_; }
+
+  private:
+    const reloco::test::fault_plan &faults_;
+    int value_{0};
+  };
+  ```
+
+  In the test, `my_disk disk(t.faults());`.
+- **A place in the code that is tested,** where a call of the system could fail. Without `RELOCO_ENABLE_FAULT_INJECTION`
+  this is nothing at all:
+
+  ```cpp
+  #include <reloco/fault_injection.hpp>
+
+  struct send_point {};
+
+  reloco::result<void> send(reloco::string_view) noexcept {
+    RELOCO_FAULT_FAIL(send_point, reloco::error::connection_reset);
+    return {};
+  }
+  ```
+
+  All files of a program need the same setting, so let CMake give it: `reloco_discover_tests(my_tests FAULTS)`. These
+  points ask the plan of their thread. A thread that the test starts says so first:
+  `const auto armed = t.faults().on_this_thread();`.
+
+### What the test says about it
+
+| | |
+|---|---|
+| `RELOCO_FAULT_EXPECT(r)` | goes on with a value. An error ends the function; that is right if a fault has happened, and **a failure if none has** |
+| `RELOCO_FAULT_VALUE(auto v, try_make())` | the same, and takes the value |
+| `RELOCO_TEST_EVERY_FAULT_RESULT(suite, name)` | for a test that returns a `result<void>`: the same rule for the error that it returns |
+| `RELOCO_FAULT_MUST_SHOW()` | at the end of such a test: a failure if there was a fault, as nobody has passed it on |
+| `t.faults().happened()` | whether one was there, for `RELOCO_CHECK(saved \|\| t.faults().happened())` |
+| `const auto calm = t.faults().pause();` | nothing fails or is counted until the end of the block: for the part that looks at the result |
+
+A test of a store usually looks like this: something is there, then a change with faults, then a pause, and a look with a
+new reader. Either all of the change is there or nothing:
+
+```cpp
+RELOCO_TEST_EVERY_FAULT(store, is_old_or_new) {
+  my_disk disk(t.faults());
+  const bool saved = disk.write(7).has_value();
+  const auto calm = t.faults().pause();
+  RELOCO_CHECK_EQ(disk.value(), saved ? 7 : 0);
+}
+```
+
+`tests/framework/test_faults.cpp` does this with `database.hpp`.
+
+**Many steps** need many rounds. Above `--rounds` (4000) so many are chosen by chance, with `--seed`, and it says so.
+
+## One chosen failure
+
+`RELOCO_INJECT` lets a `RELOCO_FAULT_FAIL` fail in any test, until the end of the block and on this thread:
+
+```cpp
+RELOCO_TEST(client, sends_again) {
+  RELOCO_INJECT(send_point, once());
+  RELOCO_CHECK_ERROR(send("a"), reloco::error::connection_reset);
+  RELOCO_CHECK_OK(send("a"));
+}
+```
+
+| | |
+|---|---|
+| `nth(3)`, `once()`, `always()` | these calls |
+| `chance(1, 20)` | one of 20, with the seed of the run |
+| `when(condition)` | those at which a named lambda is true |
+| `RELOCO_INJECT(send_point, once(), reloco::error::timed_out)` | with this error and not the one of the point |
+| `optional_fault(once())` | see below |
+
+**A fault that never happens is a failure.** Otherwise the code changes, nothing comes to the point any more, and the test
+goes on to pass and tests nothing. `optional_fault` is for the few tests where that is right.
+
+The hooks of [fault_injection.hpp](fault-injection.md), which change a value for a race, work in these tests as well,
+without this rule.
 
 ## How values are printed
 
@@ -148,6 +285,7 @@ my_tests --list                                 only the names
 my_tests --only "vector.*,list.*" --except "*.slow_*"
 my_tests --part 2/8                             the second of eight parts, to run them at the same time
 my_tests --repeat 100 --shuffle --seed 42
+my_tests --only store.is_old_or_new --fault 7   one round of a test with every fault; 7- for all from it on
 my_tests --verbose                              the name of each, before it runs
 ```
 
@@ -155,7 +293,7 @@ It returns 0 if all is well, 1 after a failure, and **2 if nothing ran**: a name
 like success. Two tests with the same name are a mistake, too.
 
 If a `RELOCO_ASSERT` fails in a test, the program says in which one before it ends. For a crash of another kind,
-`--verbose` shows the last one that began. With `reloco_discover_tests` each test is a process, so the others still run.
+`--verbose` shows the last one that began, and its round. With `reloco_discover_tests` each test is a process, so the others still run.
 
 **Tests in a static library are lost**, because the linker leaves out objects that nobody asks for. Give the files to the
 program, or use an object library.
@@ -179,4 +317,4 @@ memory.
 ## Beside another framework
 
 Nothing here has to replace anything. A program of these tests can stand beside one with GoogleTest, in the same build.
-For random inputs, `property.hpp` works in these tests, and so does `fault_injection.hpp` for races.
+For random inputs, `property.hpp` works in these tests.
