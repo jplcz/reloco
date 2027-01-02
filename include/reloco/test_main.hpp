@@ -35,6 +35,10 @@ namespace reloco::test {
  * tests comes from @p memory. */
 [[nodiscard]] RELOCO_EXPORT RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexcept;
 
+/** @brief The same with the output and the memory of @p defaults, and what else is set there, unless the command line
+ * says otherwise. The output has to print each line at once, as a test may end the program. */
+[[nodiscard]] RELOCO_EXPORT RELOCO_API int run_program(const command_line &line, const run_options &defaults) noexcept;
+
 } // namespace reloco::test
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS

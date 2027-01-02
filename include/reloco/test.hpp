@@ -216,15 +216,28 @@ struct greater_equal {
 };
 } // namespace op
 
+namespace detail {
+/** @brief A character in single quotes. */
+RELOCO_EXPORT RELOCO_API void write_character(const output &out, char value) noexcept;
+} // namespace detail
+
 /**
- * @brief How the checks print values: numbers, `bool`, texts, enums as numbers, `error` by name, pointers, optionals,
- * results, pairs, ranges of these, and what has a `show`. Anything else is only named by its size, never by its bytes:
- * those between its members have no value.
+ * @brief Prints values: numbers, `bool`, texts, enums as numbers, `error` by name, pointers, optionals, results, pairs,
+ * ranges of these, and what has a `show`. Anything else is only named by its size, never by its bytes: those between
+ * its members have no value.
  *
- * Another library replaces it for its own checks by defining `RELOCO_TEST_PRINTER` as another such type. The checks
- * are templates of it, so two files of a program may print the same type in two ways.
+ * What is inside of an optional, a result, a pair or a range is printed by `Self`, which is derived from this. So a
+ * printer that knows more types gives what it does not know to this one, and still prints a range of those it knows:
+ *
+ * @code
+ * struct my_printer : reloco::test::basic_printer<my_printer> {
+ *   template <typename T> static void print(const reloco::test::output &out, const T &value) noexcept {
+ *     if constexpr (knows<T>) { ... } else { basic_printer<my_printer>::print(out, value); }
+ *   }
+ * };
+ * @endcode
  */
-struct plain_printer {
+template <typename Self> struct basic_printer {
   /** @brief So many elements of a range are printed. */
   static constexpr std::size_t most_elements = 32;
 
@@ -242,7 +255,7 @@ struct plain_printer {
     } else if constexpr (std::is_same_v<plain, std::byte>) {
       out.hex(std::to_integer<std::uint8_t>(value), 2);
     } else if constexpr (std::is_same_v<plain, char>) {
-      print_character(out, value);
+      detail::write_character(out, value);
     } else if constexpr (detail::is_number<plain>) {
       if constexpr (std::is_signed_v<plain>) {
         out.number(static_cast<std::int64_t>(value));
@@ -250,7 +263,7 @@ struct plain_printer {
         out.number(static_cast<std::uint64_t>(value));
       }
     } else if constexpr (std::is_enum_v<plain>) {
-      print(out, static_cast<std::underlying_type_t<plain>>(value));
+      Self::print(out, static_cast<std::underlying_type_t<plain>>(value));
     } else if constexpr (detail::is_text<plain>) {
       out.quoted(detail::as_text(value));
     } else if constexpr (std::is_pointer_v<plain> && !std::is_function_v<std::remove_pointer_t<plain>>) {
@@ -258,15 +271,15 @@ struct plain_printer {
     } else if constexpr (detail::is_result<plain>) {
       if (!value.has_value()) {
         out.text("failed: ");
-        print(out, value.error());
+        Self::print(out, value.error());
       } else if constexpr (std::is_void_v<typename plain::value_type>) {
         out.text("ok");
       } else {
-        print(out, *value);
+        Self::print(out, *value);
       }
     } else if constexpr (detail::is_optional<plain>) {
       if (value.has_value()) {
-        print(out, *value);
+        Self::print(out, *value);
       } else {
         out.text("nothing");
       }
@@ -282,14 +295,13 @@ struct plain_printer {
   }
   template <typename A, typename B> static void print(const output &out, const std::pair<A, B> &value) noexcept {
     out.text("(");
-    print(out, value.first);
+    Self::print(out, value.first);
     out.text(", ");
-    print(out, value.second);
+    Self::print(out, value.second);
     out.text(")");
   }
 
 private:
-  RELOCO_EXPORT RELOCO_API static void print_character(const output &out, char value) noexcept;
   static void print_address(const output &out, const void *value) noexcept {
     if (value == nullptr) {
       out.text("nullptr");
@@ -306,7 +318,7 @@ private:
         break;
       }
       out.text(n == 0 ? string_view() : string_view(", "));
-      print(out, element);
+      Self::print(out, element);
       ++n;
     }
     out.text("]");
@@ -331,6 +343,13 @@ private:
     }
   }
 };
+
+/**
+ * @brief How the checks print values, unless a file chooses another one: another library does that for its own checks
+ * by defining `RELOCO_TEST_PRINTER` as such a type. The checks are templates of it, so two files of a program may print
+ * the same type in two ways.
+ */
+struct plain_printer : basic_printer<plain_printer> {};
 
 /** @brief Where a check stands, and what it says there. */
 struct RELOCO_POINTER place {

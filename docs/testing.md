@@ -830,7 +830,25 @@ Put it next to the type, so that each file prints it in the same way.
 
 A library with a better way to print defines `RELOCO_TEST_PRINTER` as a type with
 `template <typename T> static void print(const reloco::test::output &, const T &) noexcept`. The checks are templates of
-it, so files with and without that library may be in one program.
+it, so files with and without that library may be in one program. Derive it from `reloco::test::basic_printer`, and give
+that what the printer does not know. What is inside of a range or an optional comes back to your printer:
+
+```cpp
+struct my_printer : reloco::test::basic_printer<my_printer> {
+  template <typename T> static void print(const reloco::test::output &out, const T &value) noexcept {
+    if constexpr (std::is_same_v<T, point>) {
+      out.text("a point");
+    } else {
+      basic_printer<my_printer>::print(out, value);
+    }
+  }
+};
+#undef RELOCO_TEST_PRINTER
+#define RELOCO_TEST_PRINTER my_printer
+```
+
+`reloco::test::run_program(line, options)` is the program of `RELOCO_TEST_MAIN()` with your own `run_options`: with
+another output, to colour it for example, or with other defaults.
 
 ## Running them
 

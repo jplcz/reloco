@@ -145,9 +145,9 @@ RELOCO_API void output::quoted(string_view s) const noexcept {
   text("\"");
 }
 
-RELOCO_API void plain_printer::print_character(const output &out, char value) noexcept {
+RELOCO_API void detail::write_character(const output &out, char value) noexcept {
   out.text("'");
-  detail::write_escaped(out, value, '\'');
+  write_escaped(out, value, '\'');
   out.text("'");
 }
 

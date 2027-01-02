@@ -103,41 +103,47 @@ inline bool take_choices(string_view text, vector<std::uint64_t> &choices) noexc
 } // namespace detail
 
 RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexcept {
+  const auto put = [](string_view s) noexcept { detail::put_text(s); };
+  return run_program(line, run_options(put, memory));
+}
+
+RELOCO_API int run_program(const command_line &line, const run_options &defaults) noexcept {
+  run_options options = defaults;
+  const auto put = options.out;
+  const allocator_ref memory = options.allocator;
   constexpr int wrong_usage = 2;
   const command_options given(line, detail::program_options.as_span());
   if (const auto mistake = given.problem()) {
     const auto text = mistake->try_message(memory);
-    detail::put_text(text ? text->view() : string_view("wrong option"));
-    detail::put_text("; --help says which ones there are\n");
+    put(text ? text->view() : string_view("wrong option"));
+    put("; --help says which ones there are\n");
     return wrong_usage;
   }
   if (const auto extra = given.positional(0)) {
-    detail::put_text("what is ");
-    detail::put_text(*extra);
-    detail::put_text("? --only chooses tests\n");
+    put("what is ");
+    put(*extra);
+    put("? --only chooses tests\n");
     return wrong_usage;
   }
   if (given.has("--help")) {
     const auto text = given.try_help("[options]", "Runs the tests of this program.", memory);
-    detail::put_text(text ? text->view() : string_view());
+    put(text ? text->view() : string_view());
     return 0;
   }
 
-  const auto put = [](string_view s) noexcept { detail::put_text(s); };
-  run_options options(put, memory);
-  options.only = given.value_of("--only").value_or(string_view());
-  options.except = given.value_of("--except").value_or(string_view());
-  options.shuffle = given.has("--shuffle");
-  options.update = given.has("--update");
-  options.verbose = given.has("--verbose");
+  options.only = given.value_of("--only").value_or(options.only);
+  options.except = given.value_of("--except").value_or(options.except);
+  options.shuffle = options.shuffle || given.has("--shuffle");
+  options.update = options.update || given.has("--update");
+  options.verbose = options.verbose || given.has("--verbose");
   if (const auto part = given.value_of("--part"); part && !detail::take_part(*part, options)) {
-    detail::put_text("--part needs two numbers such as 2/8\n");
+    put("--part needs two numbers such as 2/8\n");
     return wrong_usage;
   }
   if (given.has("--repeat")) {
     const auto times = given.integer_of<std::uint32_t>("--repeat");
     if (!times) {
-      detail::put_text("--repeat needs a number\n");
+      put("--repeat needs a number\n");
       return wrong_usage;
     }
     options.repeat = *times;
@@ -145,14 +151,14 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   if (const auto fault = given.value_of("--fault")) {
     options.fault = detail::take_fault(*fault);
     if (!options.fault.has_value()) {
-      detail::put_text("--fault needs a number, such as 7 or 7-\n");
+      put("--fault needs a number, such as 7 or 7-\n");
       return wrong_usage;
     }
   }
   if (given.has("--round")) {
     const auto round = given.integer_of<std::uint64_t>("--round");
     if (!round || *round == 0) {
-      detail::put_text("--round needs a number\n");
+      put("--round needs a number\n");
       return wrong_usage;
     }
     options.round = *round;
@@ -160,7 +166,7 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   if (given.has("--child")) {
     const auto generation = given.integer_of<std::uint32_t>("--child");
     if (!generation) {
-      detail::put_text("--child needs a number\n");
+      put("--child needs a number\n");
       return wrong_usage;
     }
     detail::generation.store(*generation, std::memory_order_relaxed);
@@ -170,7 +176,7 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   if (given.has("--limit")) {
     const auto seconds = given.integer_of<std::uint32_t>("--limit");
     if (!seconds || *seconds == 0) {
-      detail::put_text("--limit needs a number of seconds\n");
+      put("--limit needs a number of seconds\n");
       return wrong_usage;
     }
     options.again.seconds = *seconds;
@@ -178,7 +184,7 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   if (given.has("--stops-at")) {
     const auto stop = given.integer_of<std::size_t>("--stops-at");
     if (!stop) {
-      detail::put_text("--stops-at needs a number\n");
+      put("--stops-at needs a number\n");
       return wrong_usage;
     }
     options.again.is_child = true;
@@ -187,7 +193,7 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   if (given.has("--rounds")) {
     const auto most = given.integer_of<std::uint64_t>("--rounds");
     if (!most || *most == 0) {
-      detail::put_text("--rounds needs a number\n");
+      put("--rounds needs a number\n");
       return wrong_usage;
     }
     options.most_rounds = *most;
@@ -195,7 +201,7 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   vector<std::uint64_t> choices(memory);
   if (const auto list = given.value_of("--choices")) {
     if (!detail::take_choices(*list, choices)) {
-      detail::put_text("--choices needs numbers with commas between them\n");
+      put("--choices needs numbers with commas between them\n");
       return wrong_usage;
     }
     options.choices = span<const std::uint64_t>(choices);
@@ -203,7 +209,7 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   if (given.has("--seed")) {
     const auto seed = given.integer_of<std::uint64_t>("--seed");
     if (!seed) {
-      detail::put_text("--seed needs a number\n");
+      put("--seed needs a number\n");
       return wrong_usage;
     }
     options.seed = *seed;
@@ -222,13 +228,13 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   const bool needs_faults = given.has("--need-faults");
   const auto patterns = given.value_of(needs_faults ? string_view("--need-faults") : string_view("--faults"));
   if (patterns && given.has("--each-alone")) {
-    detail::put_text("with --each-alone nobody knows what the other processes reached, so there are no --faults\n");
+    put("with --each-alone nobody knows what the other processes reached, so there are no --faults\n");
     return wrong_usage;
   }
   run_options all = options;
   if (given.has("--each-alone")) {
     if (!options.again.possible) {
-      detail::put_text("this system has no processes for --each-alone\n");
+      put("this system has no processes for --each-alone\n");
       return wrong_usage;
     }
     all.instead = alone;
@@ -259,9 +265,9 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   all.report = add;
   const int code = finish(run(all).exit_code());
   if (const auto written = junit.write(*file); !written) {
-    detail::put_text("cannot write the report: ");
-    detail::put_text(error_name(written.error()));
-    detail::put_text("\n");
+    put("cannot write the report: ");
+    put(error_name(written.error()));
+    put("\n");
     return wrong_usage;
   }
   return code;
