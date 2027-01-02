@@ -30,6 +30,8 @@
 - `test_negative.hpp`, `test_files.hpp`: inputs that have to be refused, each with its error; a good input with every
   kind of damage; folders of files with their expected answers; tests that have to fail, and `RELOCO_PLANTED` for a
   mistake that a test has to notice.
+- `test_random.hpp`: tests with many random inputs, or steps in a random order, also with faults in them. The smallest
+  input that fails is printed. A fuzzer can give the inputs, too.
 - `posix::command::create` and `child::wait_with_output` take an allocator.
 - `test_process.hpp`: `RELOCO_CHECK_STOPS` for what has to fail an assertion; `--each-alone` runs each test in a process
   of its own. Also on Windows.

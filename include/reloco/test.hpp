@@ -52,6 +52,10 @@
 #include <type_traits>
 #include <utility>
 
+namespace reloco::property {
+class source;
+} // namespace reloco::property
+
 namespace reloco::test {
 
 /** @brief Where the text of a failure goes: a function that takes pieces of text, and how values become text. */
@@ -344,6 +348,7 @@ enum class test_rounds : std::uint8_t {
   variants,    ///< Once more for each variant, see `RELOCO_TEST_DAMAGED`.
   notices,     ///< The same, and it has to fail with each.
   must_fail,   ///< Once, and it has to fail.
+  random,      ///< With many random inputs, see test_random.hpp.
 };
 
 /** @brief A test that runs once for each row of a table, or each type of a list; each of these is a test of its own,
@@ -353,11 +358,26 @@ struct test_rows {
   void (*describe)(const output &out, std::size_t row) noexcept; ///< Writes what the row is, which counts from 0.
 };
 
+/** @brief How many inputs a random test gets, and whether something fails with them, too. */
+struct random_plan {
+  // NOLINTNEXTLINE(google-explicit-constructor): a number in the macro is one
+  constexpr random_plan(std::uint32_t inputs, bool faults = false) noexcept : runs(inputs), with_faults(faults) {}
+  std::uint32_t runs;
+  bool with_faults; ///< With most inputs, a step that can fail does.
+};
+
+/** @brief What a test with random inputs is made of. */
+struct random_test {
+  random_plan plan;
+  void (*body)(const context &t, property::source &any) noexcept;
+};
+
 /** @brief What only some tests have. */
 struct test_extras {
   optional<test_rows> rows{};
   optional<test_rows> variants{};          ///< In the same way, but these are rounds of one test.
   const char *RELOCO_STATIC_STR says = ""; ///< What a test that has to fail must print.
+  optional<random_test> random{};
 };
 
 /** @brief A test: its name, its place, and its function. Exists for the whole program, and puts itself into a list. */
@@ -378,6 +398,7 @@ public:
   [[nodiscard]] test_rounds rounds() const noexcept { return rounds_; }
   [[nodiscard]] optional<test_rows> rows() const noexcept { return extras_.rows; }
   [[nodiscard]] optional<test_rows> variants() const noexcept { return extras_.variants; }
+  [[nodiscard]] optional<random_test> random() const noexcept { return extras_.random; }
   [[nodiscard]] string_view says() const noexcept RELOCO_LIFETIMEBOUND { return extras_.says; }
   void run(const context &t) const noexcept { run_(t); }
   /** @brief Writes `suite.name`, and `/1` for the row 0. */
@@ -418,6 +439,7 @@ struct test_round {
   std::uint64_t seed{0};           ///< For what comes by chance.
   optional<std::size_t> variant{}; ///< Of a test with variants, from 0 on; none in the first round.
   optional<std::size_t> row{};     ///< Of a test with rows, from 0 on.
+  bool drawn{false};               ///< Its input was drawn with `seed`, and is not one that was given.
   bool update{false};              ///< Files with expected answers are written again, see test_files.hpp.
   child_plan again{};
 };
@@ -426,9 +448,10 @@ struct test_round {
 class RELOCO_POINTER context {
 public:
   context(const test_case &which RELOCO_LIFETIMEBOUND, output out RELOCO_LIFETIMEBOUND,
-          allocator_ref below RELOCO_LIFETIMEBOUND, const test_round &round = {}) noexcept
-      : which_(which), round_(round), out_(out), below_(below), plan_(round.failing), faulty_(plan_, below),
-        memory_("test", faulty_.ref()) {}
+          allocator_ref below RELOCO_LIFETIMEBOUND, const test_round &round = {},
+          optional<output> shows RELOCO_LIFETIMEBOUND = {}) noexcept
+      : which_(which), round_(round), out_(out), shows_(shows), below_(below), plan_(round.failing),
+        faulty_(plan_, below), memory_("test", faulty_.ref()) {}
   context(const context &) = delete;
   context &operator=(const context &) = delete;
 
@@ -450,6 +473,18 @@ public:
   RELOCO_EXPORT RELOCO_API void skip(string_view why) const noexcept;
 
   // The rest is what the macros call.
+
+  /** @brief Lets @p what write a line on what the test does. Only some rounds are told, see `RELOCO_SHOW`. */
+  RELOCO_EXPORT RELOCO_API void tell(writer what) const noexcept;
+  /** @brief The same for a value, with its name in @p where. */
+  template <typename Printer, typename T, typename... Notes>
+  void show_value(place where, const T &value, const Notes &...notes) const noexcept {
+    const auto text = [&](const output &out) noexcept {
+      Printer::print(out, value);
+      (write_note<Printer>(out, notes), ...);
+    };
+    tell_value(where, text);
+  }
 
   /** @brief The number of this `RELOCO_CHECK_STOPS` in the round. */
   [[nodiscard]] std::size_t next_stop() const noexcept { return stops_.fetch_add(1, std::memory_order_relaxed); }
@@ -608,12 +643,14 @@ private:
                                                          writer notes) const noexcept;
   RELOCO_EXPORT RELOCO_API RELOCO_COLD void report_element(place where, std::uint64_t index, writer left, writer right,
                                                            writer notes) const noexcept;
+  RELOCO_EXPORT RELOCO_API void tell_value(place where, writer value) const noexcept;
   RELOCO_API void begin_report(const output &out) const noexcept;
   [[nodiscard]] RELOCO_API bool write_difference(const output &out, string_view left, string_view right) const noexcept;
 
   const test_case &which_;
   test_round round_;
   guarded_mutex<output, spin_lock> out_; ///< Locked while a failure is printed, so that it stays in one piece.
+  optional<output> shows_;               ///< Used only under the lock of `out_`.
   allocator_ref below_;
   fault_plan plan_;
   faulty_memory faulty_;
@@ -693,6 +730,11 @@ struct RELOCO_UNSAFE("counters are atomic and the output is behind a lock; run_o
 #define RELOCO_CHECK_ERROR(...) t.fails_with<RELOCO_TEST_PRINTER>({__FILE__, __LINE__, #__VA_ARGS__}, __VA_ARGS__)
 /** @brief Two ranges have the same elements. Says the first place where they differ. */
 #define RELOCO_CHECK_RANGE_EQ(...) t.same_range<RELOCO_TEST_PRINTER>({__FILE__, __LINE__, #__VA_ARGS__}, __VA_ARGS__)
+
+/** @def RELOCO_SHOW(value, ...)
+ * @brief Prints `value = 7`, and the rest behind it, for the smallest input that fails in a random test
+ * (test_random.hpp), and always with `--verbose`. Otherwise it does nothing: it is no check. */
+#define RELOCO_SHOW(...) t.show_value<RELOCO_TEST_PRINTER>({__FILE__, __LINE__, #__VA_ARGS__}, __VA_ARGS__)
 
 /** @brief As the checks, and end the function if they fail. */
 #define RELOCO_DETAIL_REQUIRE(...)                                                                                     \

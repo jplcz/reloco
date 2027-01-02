@@ -340,6 +340,7 @@
 #include <reloco/test_main.hpp>
 #include <reloco/test_negative.hpp>
 #include <reloco/test_process.hpp>
+#include <reloco/test_random.hpp>
 #include <reloco/test_runner.hpp>
 #include <reloco/test_short_names.hpp>
 #include <reloco/time_zone.hpp>

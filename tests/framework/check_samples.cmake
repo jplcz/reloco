@@ -70,7 +70,20 @@ foreach(run IN ITEMS
         "assertion;--only;crash.an_*"
         "assertion;--only;crash.in_*"
         "assertion;--only;crash.of_a_row/2"
-        "assertion;--only;crash.of_a_damaged_one")
+        "assertion;--only;crash.of_a_damaged_one"
+        "assertion;--only;crash.behind_a_fuzz"
+        "assertion;--only;crash.of_a_random_one;--seed;5"
+        "assertion;--only;crash.of_a_random_one;--seed;5;--verbose;--rounds;2"
+        "1;--only;random.*,steps.*;--seed;7"
+        "0;--only;random.good;--rounds;2;--verbose"
+        "0;--only;random.good;--rounds;2;--verbose;--repeat;2"
+        "0;--only;random.good;--choices;3;--verbose"
+        "1;--only;random.a_large_number_behind_another;--choices;1,0,1,399"
+        "1;--only;random.a_large_number_behind_another;--choices;1,0,1,399;--each-alone"
+        "0;--only;random.a_large_number_behind_another;--choices;0"
+        "1;--only;steps.with_faults_too;--choices;1,0,0,0,1,1"
+        "2;--choices;1,,2"
+        "2;--choices;x")
     list(POP_FRONT run wanted)
     execute_process(COMMAND "${PROGRAM}" ${run} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status)
     # Only the names of files: where they are depends on the computer, and the lines of the library change.
@@ -99,7 +112,7 @@ endforeach()
 # One seed gives one order, and another seed another one.
 foreach(run IN ITEMS 1a 1b 2a)
     string(SUBSTRING ${run} 0 1 seed)
-    execute_process(COMMAND "${PROGRAM}" --except "crash.*,*faults.*,every_*,files.*,update.*,damaged.*,notices.*,rejects.*,must_fail.*,stops.*,alone.*" --shuffle --verbose --seed ${seed}
+    execute_process(COMMAND "${PROGRAM}" --except "crash.*,*faults.*,every_*,files.*,update.*,damaged.*,notices.*,rejects.*,must_fail.*,stops.*,alone.*,random.*,steps.*" --shuffle --verbose --seed ${seed}
         OUTPUT_VARIABLE out ERROR_QUIET)
     string(REGEX MATCHALL "runs [a-z_./0-9]+" order_${run} "${out}")
     list(LENGTH order_${run} count)

@@ -74,6 +74,10 @@ public:
     add([&](const output &out) noexcept { test.write_name(out, row); });
     add_number("--seed", seed);
   }
+  void add_numbers(string_view option, span<const std::uint64_t> values) noexcept {
+    add_text(option);
+    add([values](const output &out) noexcept { write_numbers(out, values); });
+  }
   void add_fault(fault_range failing) noexcept {
     add_text("--fault");
     add([failing](const output &out) noexcept {
@@ -486,6 +490,11 @@ inline void write_last_lines(const output &out, string_view text) noexcept {
  * before it, as otherwise an end that came too early would count.
  */
 RELOCO_API bool check_stops(const context &t, place where, string_view text, function_ref<void()> statement) noexcept {
+  if (t.which().rounds() == test_rounds::random) {
+    const auto nothing = [](const output &) noexcept {};
+    t.fail_with(where, " cannot be in a random test: each input would need a process", nothing);
+    return false;
+  }
   const std::size_t number = t.next_stop();
   const child_plan &again = t.round().again;
   if (again.is_child) {
@@ -556,6 +565,9 @@ RELOCO_API outcome run_alone(const test_case &test, optional<std::size_t> row, c
   // process.
   const std::uint64_t limit{options.again.seconds};
   arguments.add_number("--limit", limit - limit / 4 - (limit == 2 || limit == 3 ? 1U : 0U));
+  if (!options.choices.empty()) {
+    arguments.add_numbers("--choices", options.choices);
+  }
   if (options.fault.has_value()) {
     arguments.add_fault(*options.fault);
   }

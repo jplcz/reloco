@@ -256,6 +256,12 @@ RELOCO_API void context::write_round(const output &out) const noexcept {
     variants->describe(out, *round_.variant);
     out.text("\n");
   }
+  if (round_.drawn) {
+    out.text("  a random input (--seed ");
+    out.number(round_.seed);
+    out.text(")\n");
+  }
+  const bool is_random = which_.rounds() == test_rounds::random;
   const fault_range failing = round_.failing;
   const optional<fault> first = plan_.first_fault();
   if (failing.count == 0 && !first.has_value()) {
@@ -267,11 +273,13 @@ RELOCO_API void context::write_round(const output &out) const noexcept {
     const bool all_after = failing.count != 1;
     out.text(all_after ? string_view("  with every fault from ") : string_view("  with fault "));
     out.number(failing.first);
-    out.text(" of ");
-    out.number(round_.steps);
-    out.text(" (--fault ");
-    out.number(failing.first);
-    out.text(all_after ? string_view("-)") : string_view(")"));
+    if (!is_random) { // there the input says which one
+      out.text(" of ");
+      out.number(round_.steps);
+      out.text(" (--fault ");
+      out.number(failing.first);
+      out.text(all_after ? string_view("-)") : string_view(")"));
+    }
   }
   if (!first.has_value()) {
     out.text(", which has not happened yet\n");
@@ -296,7 +304,8 @@ RELOCO_API void context::never_happened(place where) const noexcept {
 }
 
 RELOCO_API void context::check_round() const noexcept {
-  if (round_.failing.count == 0 || plan_.steps() >= round_.failing.first) {
+  const bool is_random = which_.rounds() == test_rounds::random; // nobody knows how many steps an input has
+  if (is_random || round_.failing.count == 0 || plan_.steps() >= round_.failing.first) {
     return;
   }
   const auto held = out_.lock();
@@ -305,6 +314,24 @@ RELOCO_API void context::check_round() const noexcept {
   out.text("  this step was not reached: a test has to do the same in each round\n");
 }
 
+RELOCO_API void context::tell(writer what) const noexcept {
+  if (!shows_.has_value()) {
+    return;
+  }
+  const auto held = out_.lock();
+  shows_->text("    ");
+  what(*shows_);
+  shows_->text("\n");
+}
+RELOCO_API void context::tell_value(place where, writer value) const noexcept {
+  const auto line = [&](const output &out) noexcept {
+    const detail::first_argument said(where.said);
+    out.text(said.text);
+    out.text(" = ");
+    value(out);
+  };
+  tell(line);
+}
 RELOCO_API void context::report_one(place where, string_view what, writer why, writer notes) const noexcept {
   const auto held = out_.lock();
   const output &out = *held;

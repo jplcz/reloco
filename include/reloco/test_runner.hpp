@@ -27,6 +27,7 @@
 #include "function_ref.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
+#include "span.hpp"
 #include "string_view.hpp"
 #include "test.hpp"
 
@@ -70,8 +71,10 @@ struct RELOCO_POINTER run_options {
   bool verbose{false};             ///< Also says which one runs, before it does.
   optional<fault_range> fault{};   ///< The only round of a `RELOCO_TEST_EVERY_FAULT`, after the one without a fault.
   optional<std::uint64_t> round{}; ///< The only round of a test with variants, from 1 on, after the one without.
-  bool update{false};              ///< `RELOCO_TEST_FILES` writes its expected answers again.
-  child_plan again{};              ///< For a program that can start itself again.
+  span<const std::uint64_t> choices{}; ///< The only input of a random test, as a failure of it has printed them.
+  std::size_t most_choices{2048};      ///< So many may one random input have. Needs memory for twice as many.
+  bool update{false};                  ///< `RELOCO_TEST_FILES` writes its expected answers again.
+  child_plan again{};                  ///< For a program that can start itself again.
   /** Runs a test in place of `run`, as `--each-alone` does. */
   optional<function_ref<outcome(const test_case &test, optional<std::size_t> row, const output &out)>> instead{};
   optional<function_ref<void(const test_report &)>> report{}; ///< Is told of each test. Needs memory for its output.
@@ -98,6 +101,22 @@ struct summary {
  * is, except in a kernel (`RELOCO_KERNEL`), which has a handler of its own. Only one run at a time.
  */
 [[nodiscard]] RELOCO_EXPORT RELOCO_API summary run(const run_options &options) noexcept;
+
+/**
+ * @brief Runs the random tests (test_random.hpp) that @p options choose once, with the input that @p bytes stand for.
+ * True if none failed. A program for a fuzzer needs no more than this:
+ *
+ * @code
+ * extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
+ *   const auto put = [](reloco::string_view s) noexcept { std::fwrite(s.data(), 1, s.size(), stderr); };
+ *   reloco::test::run_options options(put, reloco::default_allocator());
+ *   options.only = "list.like_a_model";
+ *   if (!reloco::test::fuzz(options, reloco::span(data, size).as_bytes())) { std::abort(); }
+ *   return 0;
+ * }
+ * @endcode
+ */
+[[nodiscard]] RELOCO_EXPORT RELOCO_API bool fuzz(const run_options &options, span<const std::byte> bytes) noexcept;
 
 /** @brief Gives `suite.name` of each test that @p options choose, a line each, and runs none. With `verbose`, also what
  * the rows are, behind a `#`. */

@@ -271,7 +271,69 @@ FAILED notices.fails_anyway
   samples_negative.cpp:117: twice(2) == 5
     left:  4
     right: 5
-reloco-test: 6 passed, 51 failed, 3 skipped
+FAILED random.a_large_number_behind_another
+  a random input (--seed 16294208416658607535)
+  samples_random.cpp:97: v.size() < 2 || v.back() < 100 is false
+  with this input:
+    v = [0, 100]
+    v.size() = 2 numbers
+  only this input: --choices 1,0,1,199
+FAILED random.loses_memory
+  a random input (--seed 16294208416658607535)
+  not freed: 1 block with 10 bytes
+  only this input: --choices 51
+FAILED random.without_a_choice
+  a random input (--seed 0)
+  samples_random.cpp:104: failed
+    note: always
+  only this input: --choices 0
+FAILED random.refuses_all
+  only 0 of 10 inputs were of use: the others were refused by any.assume(), or asked for too much
+FAILED random.fails_only_once
+  it failed with --seed 487617019471545679, but not with the same input again, so something else has a part in it. It said:
+    FAILED random.fails_only_once
+      a random input (--seed 487617019471545679)
+      samples_random.cpp:108: call != 3U
+        left:  3
+        right: 3
+FAILED random.gets_nothing
+  it gets no input, so it tests nothing
+skipped random.is_skipped: no luck today
+FAILED random.wants_a_process
+  a random input (--seed 0)
+  samples_random.cpp:115: std::abort() cannot be in a random test: each input would need a process
+  only this input: --choices 0
+FAILED steps.go_over_the_end
+  a random input (--seed 0)
+  samples_random.cpp:46: count <= numbers.size()
+    left:  4
+    right: 3
+  with this input:
+    step 1: push
+    step 2: push
+    step 3: push
+    step 4: push
+  only this input: --choices 1,1,0,1,1,0,1,1,0,1,1
+FAILED steps.with_faults_too
+  a random input (--seed 16294208416658607535)
+  with fault 1: memory, error::allocation_failed
+  samples_random.cpp:60: numbers.size() == count
+    left:  0
+    right: 1
+  with this input:
+    step 1: add
+  only this input: --choices 1,0,0,0,1,1
+FAILED steps.without_a_fixture
+  a random input (--seed 0)
+  samples_random.cpp:125: cannot_be_made failed: error::not_found
+  only this input: --choices 0
+FAILED steps.wrong_at_once
+  a random input (--seed 0)
+  samples_random.cpp:69: failed
+    note: already
+  only this input: --choices 0
+skipped steps.skip_the_rest: this step needs a printer
+reloco-test: 7 passed, 62 failed, 5 skipped
 ==== --only numbers.*,ranges.* --except *.all*
 FAILED ranges.the_first_difference
   samples.cpp:86: a == b, but not in element 2
@@ -448,6 +510,9 @@ must_fail.says_something_else
 crash.of_a_damaged_one
 stops.before_it
 alone.stops_at_an_assertion
+random.loses_memory
+random.is_skipped
+steps.without_a_fixture
 ==== --list --part 5/5
 results.which_error
 memory.is_not_freed
@@ -465,6 +530,9 @@ notices.one_is_not_reached
 stops.never
 alone.fails
 alone.never_ends
+random.fails_only_once
+steps.go_over_the_end
+crash.behind_a_fuzz
 ==== --only god.*
 reloco-test: 0 passed, 0 failed, 0 skipped
 ==== --part 3/2
@@ -489,10 +557,11 @@ Options:
   -p, --part K/N              Run only the part K of N
   -r, --repeat N              Run all of it N times
   -s, --shuffle               Run them in a random order
-      --seed N                The order of --shuffle, as it was printed
+      --seed N                The order of --shuffle, and the first random input, as they were printed
   -f, --fault N               Of the tests with every fault, only the round with fault N, or from it on: N-
       --round N               Of the tests with damaged inputs or mistakes, only round N
-      --rounds N              At most N rounds of such a test
+      --rounds N              At most N rounds of such a test, or inputs of a random one
+      --choices N,N           Of the random tests, only the input that a failure printed in this way
       --update                Write the expected answers of the tests over folders again
   -e, --each-alone            Run each test in a process of its own, so that a crash ends only one
       --limit SECONDS         Such a process is ended after that time: 300
@@ -646,3 +715,139 @@ FAILED crash.of_a_damaged_one
   round 4 of 4 (--round 4): only the first 3 bytes
   vector_base.hpp: assertion failed: index < this->size_
     note: inline_vector index out of bounds
+==== --only crash.behind_a_fuzz
+FAILED crash.behind_a_fuzz
+  samples_random.cpp:135: assertion failed: t.failed()
+    note: the runner still knows which test this is
+==== --only crash.of_a_random_one --seed 5
+FAILED crash.of_a_random_one
+  a random input (--seed 5)
+  samples_random.cpp:140: assertion failed: number < 500
+    note: it is too large
+==== --only crash.of_a_random_one --seed 5 --verbose --rounds 2
+crash.of_a_random_one: only 2 of 50 inputs
+runs crash.of_a_random_one, seed 5
+    number = 819
+FAILED crash.of_a_random_one
+  a random input (--seed 5)
+  samples_random.cpp:140: assertion failed: number < 500
+    note: it is too large
+==== --only random.*,steps.* --seed 7
+FAILED random.a_large_number_behind_another
+  a random input (--seed 6051947643683389182)
+  samples_random.cpp:97: v.size() < 2 || v.back() < 100 is false
+  with this input:
+    v = [0, 100]
+    v.size() = 2 numbers
+  only this input: --choices 1,0,1,199
+FAILED random.loses_memory
+  a random input (--seed 7)
+  not freed: 1 block with 10 bytes
+  only this input: --choices 51
+FAILED random.without_a_choice
+  a random input (--seed 7)
+  samples_random.cpp:104: failed
+    note: always
+  only this input: --choices 0
+FAILED random.refuses_all
+  only 0 of 10 inputs were of use: the others were refused by any.assume(), or asked for too much
+FAILED random.fails_only_once
+  it failed with --seed 16616101746815609346, but not with the same input again, so something else has a part in it. It said:
+    FAILED random.fails_only_once
+      a random input (--seed 16616101746815609346)
+      samples_random.cpp:108: call != 3U
+        left:  3
+        right: 3
+FAILED random.gets_nothing
+  it gets no input, so it tests nothing
+skipped random.is_skipped: no luck today
+FAILED random.wants_a_process
+  a random input (--seed 7)
+  samples_random.cpp:115: std::abort() cannot be in a random test: each input would need a process
+  only this input: --choices 0
+FAILED steps.go_over_the_end
+  a random input (--seed 10753165928301472203)
+  samples_random.cpp:46: count <= numbers.size()
+    left:  4
+    right: 3
+  with this input:
+    step 1: push
+    step 2: push
+    step 3: push
+    step 4: push
+  only this input: --choices 1,1,0,1,1,0,1,1,0,1,1
+FAILED steps.with_faults_too
+  a random input (--seed 4601199455465548305)
+  with fault 1: memory, error::allocation_failed
+  samples_random.cpp:60: numbers.size() == count
+    left:  0
+    right: 1
+  with this input:
+    step 1: add
+  only this input: --choices 1,0,0,0,1,1
+FAILED steps.without_a_fixture
+  a random input (--seed 7)
+  samples_random.cpp:125: cannot_be_made failed: error::not_found
+  only this input: --choices 0
+FAILED steps.wrong_at_once
+  a random input (--seed 7)
+  samples_random.cpp:69: failed
+    note: already
+  only this input: --choices 0
+skipped steps.skip_the_rest: this step needs a printer
+reloco-test: 1 passed, 11 failed, 2 skipped
+==== --only random.good --rounds 2 --verbose
+random.good: only 2 of 30 inputs
+runs random.good, seed 0
+    number = 4
+runs random.good, seed 16294208416658607535
+    number = 7
+reloco-test: 1 passed, 0 failed, 0 skipped
+==== --only random.good --rounds 2 --verbose --repeat 2
+random.good: only 2 of 30 inputs
+runs random.good, seed 0
+    number = 4
+runs random.good, seed 16294208416658607535
+    number = 7
+random.good: only 2 of 30 inputs
+runs random.good, seed 1
+    number = 7
+runs random.good, seed 10451216379200822465
+    number = 1
+reloco-test: 2 passed, 0 failed, 0 skipped
+==== --only random.good --choices 3 --verbose
+runs random.good
+    number = 3
+reloco-test: 1 passed, 0 failed, 0 skipped
+==== --only random.a_large_number_behind_another --choices 1,0,1,399
+FAILED random.a_large_number_behind_another
+  samples_random.cpp:97: v.size() < 2 || v.back() < 100 is false
+  with this input:
+    v = [0, 200]
+    v.size() = 2 numbers
+  only this input: --choices 1,0,1,399
+reloco-test: 0 passed, 1 failed, 0 skipped
+==== --only random.a_large_number_behind_another --choices 1,0,1,399 --each-alone
+FAILED random.a_large_number_behind_another
+  samples_random.cpp:97: v.size() < 2 || v.back() < 100 is false
+  with this input:
+    v = [0, 200]
+    v.size() = 2 numbers
+  only this input: --choices 1,0,1,399
+reloco-test: 0 passed, 1 failed, 0 skipped
+==== --only random.a_large_number_behind_another --choices 0
+reloco-test: 1 passed, 0 failed, 0 skipped
+==== --only steps.with_faults_too --choices 1,0,0,0,1,1
+FAILED steps.with_faults_too
+  with fault 1: memory, error::allocation_failed
+  samples_random.cpp:60: numbers.size() == count
+    left:  0
+    right: 1
+  with this input:
+    step 1: add
+  only this input: --choices 1,0,0,0,1,1
+reloco-test: 0 passed, 1 failed, 0 skipped
+==== --choices 1,,2
+--choices needs numbers with commas between them
+==== --choices x
+--choices needs numbers with commas between them

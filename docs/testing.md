@@ -16,6 +16,7 @@ exceptions and no RTTI, takes its memory from you, and knows `result`, `optional
 | `reloco/test_cases.hpp` | [one body for several tests](#one-body-for-several-tests): rows, types, fixtures |
 | `reloco/test_faults.hpp` | [tests of what goes wrong](#every-failure-once) |
 | `reloco/test_negative.hpp` | [what has to be refused](#what-has-to-be-refused): tables, damaged inputs; [tests of tests](#tests-of-tests) |
+| `reloco/test_random.hpp` | [random inputs](#random-inputs), and steps in a random order |
 | `reloco/test_files.hpp` | [a folder of files](#a-folder-of-files) and the answers to them |
 | `reloco/test_runner.hpp` | `test::run(options)`, for a target without a command line |
 | `reloco/test_main.hpp` | `RELOCO_TEST_MAIN()`, for a program with one |
@@ -529,6 +530,155 @@ needs its `====` line there first. A `\r` before the end of a line counts neithe
 there nor in an answer. If the tests count bytes, keep git from changing the ends of lines
 (`broken_toml/* -text` in `.gitattributes`).
 
+## Random inputs
+
+Nobody thinks of all inputs. `reloco/test_random.hpp` runs a test with many random ones, and what you check is what
+should hold for all of them: the output is in order, reading gives what was written, two ways give the same.
+
+```cpp
+#include <reloco/span.hpp>
+#include <reloco/test.hpp>
+#include <reloco/test_random.hpp>
+#include <reloco/vector.hpp>
+
+/** Gives the largest number. It has a mistake: it takes 0 for the largest if all are below. */
+int largest(reloco::span<const int> numbers) noexcept {
+  int most = 0;
+  for (const int n : numbers) {
+    most = n > most ? n : most;
+  }
+  return most;
+}
+
+RELOCO_TEST_RANDOM(largest, is_one_of_them, 1000) {        // with 1000 inputs
+  reloco::vector<int> v(t.allocator());
+  while (any.more()) {                                     // about eight numbers
+    RELOCO_REQUIRE_OK(v.try_push_back(any.in(-100, 100)));
+  }
+  RELOCO_SHOW(v);
+  if (!any.assume(!v.empty())) {
+    return;                                                // this input is of no use
+  }
+  const int found = largest(reloco::span<const int>(v));
+  bool is_there = false;
+  for (const int n : v) {
+    is_there = is_there || n == found;
+  }
+  RELOCO_CHECK(is_there);
+}
+```
+
+`any` gives the input: `any.in(low, high)`, `any.up_to(most)`, `any.boolean()`, `any.chance(1, 20)`, `any.pick(items)`,
+`any.fill(bytes)`, and `any.more()` for lists. Numbers are often small or at the ends of their range, where most
+mistakes are.
+
+After a failure, the runner looks for a smaller input that fails too, and prints only the smallest:
+
+```
+FAILED largest.is_one_of_them
+  a random input (--seed 7960286522194355700)
+  numbers.cpp:29: is_there is false
+  with this input:
+    v = [-1]
+  only this input: --choices 1,2
+```
+
+- **`RELOCO_SHOW(value)`** prints the value for this input, and with `--verbose` for all. Otherwise it does nothing.
+- **Each input is a round of its own**, with a new `t`: memory that is not freed is found with the input that lost it.
+- **`--choices`** runs the test with this one input, for a debugger. To keep it as a test, write the values into an
+  ordinary one: the numbers of `--choices` mean something else as soon as the test asks for something else.
+- **The same inputs each time**, so a CI system does not fail by chance. `--seed 7` gives other ones, and with
+  `--repeat 100` each time is different. `--seed` with the number of a failure begins with the input that led to it.
+- The test has to do the same with the same input. If a failure does not come again, this is said.
+- After a failed assertion or a crash nothing is made smaller, as the program ends. `--seed N --rounds 1 --verbose`,
+  with the printed number, shows the input.
+- `RELOCO_CHECK_STOPS` cannot be in it, as each input would need a process.
+
+### Steps in a random order
+
+For an object with a state, the order of the calls matters. `RELOCO_TEST_STEPS` makes a
+[fixture](#the-same-preparation-fixtures) and calls its steps in a random order. The fixture often has the object and a
+simple model of it, does the same with both, and compares them in `check`, which is called after each step:
+
+```cpp
+#include <reloco/array.hpp>
+#include <reloco/test.hpp>
+#include <reloco/test_faults.hpp>
+#include <reloco/test_random.hpp>
+#include <reloco/vector.hpp>
+
+/** A vector, and the same numbers in an array that is always large enough. */
+struct vector_and_model {
+  explicit vector_and_model(const reloco::test::context &t RELOCO_LIFETIMEBOUND) noexcept : real(t.allocator()) {}
+
+  void push(const reloco::test::context &t, reloco::property::source &any) noexcept {
+    const int value = any.in(-9, 9);
+    if (count == model.size()) {
+      return;
+    }
+    RELOCO_FAULT_EXPECT(real.try_push_back(value));        // after a fault this returns, and nothing may have changed
+    model[count++] = value;
+  }
+  void pop(const reloco::test::context &) noexcept {       // a step that needs no `any`
+    if (count != 0) {
+      real.pop_back();
+      --count;
+    }
+  }
+  void check(const reloco::test::context &t) const noexcept { RELOCO_CHECK_RANGE_EQ(real, model.as_span().first(count)); }
+
+  reloco::vector<int> real;
+  reloco::array<int, 64> model{};
+  std::size_t count{0};
+};
+
+RELOCO_TEST_STEPS(vector_and_model, vector, is_like_a_model, with_faults(1000), &vector_and_model::push,
+                  &vector_and_model::pop);
+```
+
+The steps of the smallest failure are printed:
+
+```
+FAILED vector.is_like_a_model
+  a random input (--seed 0)
+  with fault 1: memory, error::allocation_failed
+  ...
+  with this input:
+    step 1: push
+    step 2: pop
+```
+
+`with_faults(1000)` works in `RELOCO_TEST_RANDOM`, too. With three inputs out of four, a
+[step that can fail](#what-can-fail) does, alone or with all behind it; which one is a part of the input, and is made
+smaller with it. So a fault comes in the middle of a long story, which `RELOCO_TEST_EVERY_FAULT` has only if you write
+one. Put the simplest steps first: a smaller input prefers them.
+
+### With a fuzzer
+
+The same test takes the bytes of a fuzzer, which looks for inputs that reach new code:
+
+```cpp
+#include <reloco/allocator.hpp>
+#include <reloco/span.hpp>
+#include <reloco/test_runner.hpp>
+
+#include <cstdio>
+#include <cstdlib>
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
+  const auto put = [](reloco::string_view s) noexcept { std::fwrite(s.data(), 1, s.size(), stderr); };
+  reloco::test::run_options options(put, reloco::default_allocator());
+  options.only = "vector.is_like_a_model";
+  if (!reloco::test::fuzz(options, reloco::span<const std::uint8_t>(data, size).as_bytes())) {
+    std::abort();
+  }
+  return 0;
+}
+```
+
+Build it with the files of the tests, without `RELOCO_TEST_MAIN()`, and with `-fsanitize=fuzzer,address`. What fails is
+printed as above, and its `--choices` work in the program of the tests.
+
 ## What has to stop the program
 
 A `RELOCO_ASSERT` that fails does not return. `reloco/test_process.hpp` checks that it does fail:
@@ -693,6 +843,8 @@ my_tests --part 2/8                             the second of eight parts, to ru
 my_tests --repeat 100 --shuffle --seed 42
 my_tests --only store.is_old_or_new --fault 7   one round of a test with every fault; 7- for all from it on
 my_tests --only toml.survives --round 44        one round of a test with damaged inputs or planted mistakes
+my_tests --only sort.gives_an_order --seed 42   other random inputs, or those from a failure on
+my_tests --only sort.gives_an_order --choices 1,0,1,199   one input of a random test, as a failure prints it
 my_tests --update                               write the expected answers of the tests over folders again
 my_tests --verbose                              the name of each, before it runs
 my_tests --each-alone --limit 60                each in a process of its own, for a minute at most
@@ -739,4 +891,4 @@ memory.
 ## Beside another framework
 
 Nothing here has to replace anything. A program of these tests can stand beside one with GoogleTest, in the same build.
-For random inputs, `property.hpp` works in these tests.
+`property.hpp`, on which the [random tests](#random-inputs) are built, works in those of another framework, too.

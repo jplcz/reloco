@@ -12,11 +12,14 @@
 #include "inline_string.hpp"
 #include "instant.hpp"
 #include "int_ops.hpp"
+#include "property.hpp"
 #include "random.hpp"
 #include "string.hpp"
 #include "sync_atomic.hpp"
 #include "value_ref.hpp"
 #include "vector.hpp"
+
+#include <algorithm>
 
 namespace reloco::test {
 
@@ -157,19 +160,20 @@ class RELOCO_POINTER running_guard {
 public:
   explicit running_guard(const running_test &now RELOCO_LIFETIMEBOUND) noexcept : now_(now) {
     RELOCO_UNSAFE("the destructor takes it out again, and `now` outlives this") {
-      running_slot().store(&now, std::memory_order_release);
+      before_ = running_slot().exchange(&now, std::memory_order_acq_rel);
     }
     set_assert_handler(&failed_in_test);
   }
   ~running_guard() {
     set_assert_handler(now_.below);
-    running_slot().store(nullptr, std::memory_order_release);
+    RELOCO_UNSAFE("a test that calls fuzz() waits for it") { running_slot().store(before_, std::memory_order_release); }
   }
   running_guard(const running_guard &) = delete;
   running_guard &operator=(const running_guard &) = delete;
 
 private:
   const running_test &now_;
+  const running_test *before_{nullptr}; ///< The test that calls `fuzz`, if one does.
 };
 #endif
 
@@ -187,9 +191,11 @@ struct round_result {
   outcome end;
   std::uint64_t steps;
 };
-/** @param out where a failed assertion goes, which ends the program. @param report where all else goes. */
+/** @param out where a failed assertion goes, which ends the program. @param report where all else goes.
+ * @param any the input of a random test. @param shows where a `RELOCO_SHOW` goes, if not to @p out with `verbose`. */
 inline round_result run_round(const chosen_test &one, const run_options &options, const output &out,
-                              const output &report, const test_round &wanted) noexcept {
+                              const output &report, const test_round &wanted, optional<property::source &> any = {},
+                              optional<output> shows = {}) noexcept {
   test_round round = wanted;
   if (round.again.is_child && !is_asked_for(round, options)) {
     round.again.stops_at.reset(); // the rounds before the one in which the other process is
@@ -205,16 +211,27 @@ inline round_result run_round(const chosen_test &one, const run_options &options
       out.text(", round ");
       out.number(std::uint64_t{*round.variant} + 1);
     }
+    if (round.drawn) {
+      out.text(", seed ");
+      out.number(round.seed);
+    }
     out.text("\n");
   }
-  const context t(*one.test, report, options.allocator, round);
+  if (options.verbose) {
+    shows = out;
+  }
+  const context t(*one.test, report, options.allocator, round, shows);
   {
 #if !defined(RELOCO_KERNEL)
     const running_test now{t, out, ::reloco::detail::get_handler_ptr()};
     const running_guard guard(now);
 #endif
     [[maybe_unused]] const auto armed = t.faults().on_this_thread();
-    one.test->run(t);
+    if (any.has_value()) {
+      one.test->random()->body(t, *any);
+    } else {
+      one.test->run(t);
+    }
   }
   t.check_memory();
   if (!t.failed()) {
@@ -322,6 +339,14 @@ struct RELOCO_OWNER captured_round {
   outcome end{outcome::passed};
 };
 
+/** @brief Writes @p text, which has lines of its own, further to the right. */
+inline void write_indented(const output &out, string_view text) noexcept {
+  while (!text.empty()) {
+    out.text("    ");
+    out.text(::reloco::detail::take_line(text));
+  }
+}
+
 /** @brief Runs a `RELOCO_TEST_MUST_FAIL`: a failure if it passes, or fails and says something else. */
 inline outcome run_must_fail(const chosen_test &one, const run_options &options, const output &out) noexcept {
   test_round round = plain_round(one, options);
@@ -344,12 +369,194 @@ inline outcome run_must_fail(const chosen_test &one, const run_options &options,
                         : string_view("not enough memory for all it said; missing is "));
   out.quoted(wanted);
   out.text(" but:\n");
-  string_view rest = got.said.view();
-  while (!rest.empty()) {
-    out.text("    ");
-    out.text(::reloco::detail::take_line(rest));
-  }
+  write_indented(out, got.said.view());
   return outcome::failed;
+}
+
+/** @brief What the rounds of a random test leave behind for its end. */
+struct RELOCO_OWNER random_findings {
+  explicit random_findings(allocator_ref memory RELOCO_LIFETIMEBOUND) noexcept : said(memory), shown(memory) {}
+  string said;                       ///< By the last input that was drawn.
+  optional<std::uint64_t> said_by{}; ///< Its seed.
+  string shown;                      ///< By `RELOCO_SHOW`, for the smallest failure.
+  bool complete{true};               ///< There was memory for all of it.
+  bool skipped{false};
+  bool drawn{true}; ///< The inputs come from a seed.
+};
+
+/**
+ * @brief Draws which steps fail. With one input in four it is none, and otherwise the first steps are more likely, as
+ * nobody knows how many there are. As this is a part of the input, it gets smaller with it: no fault if it fails
+ * without one, otherwise an early one.
+ */
+inline fault_range draw_fault(property::source &any) noexcept {
+  if (!any.chance(3, 4)) {
+    return {};
+  }
+  const std::uint64_t from = std::uint64_t{1} << any.up_to(9); // 1, 2, 4, ..., 512
+  const std::uint64_t first = from + any.up_to(from - 1);
+  return any.boolean() ? fault_range{first, fault_range::all} : fault_range{first, 1};
+}
+
+/**
+ * @brief Runs a random test with one input, and says whether it passed.
+ *
+ * Each input is a round with a context of its own, so memory that is lost is found with the input that loses it. Most
+ * rounds print nothing. What the first failure says is kept, in case that it does not come again, and the last round,
+ * with the smallest input, prints.
+ */
+inline bool run_input(const chosen_test &one, const run_options &options, const output &out, property::source &any,
+                      random_findings &found) noexcept {
+  if (found.skipped) {
+    return true;
+  }
+  const bool last = any.last();
+  const bool is_new = !found.said_by.has_value() || *found.said_by != any.seed();
+  if (is_new) {
+    found.said_by = any.seed();
+    found.said.clear();
+  }
+  test_round round = plain_round(one, options);
+  round.seed = any.seed();
+  round.drawn = found.drawn;
+  if (one.test->random()->plan.with_faults) {
+    round.failing = draw_fault(any);
+  }
+  outcome end = outcome::passed;
+  {
+    string &said = found.said;
+    string &shown = found.shown;
+    bool &complete = found.complete;
+    auto keep = [&](string_view s) noexcept {
+      if (last) {
+        out.text(s);
+      } else if (is_new) {
+        complete = said.try_append(s).has_value() && complete;
+      }
+    };
+    bool all_shown = true;
+    auto show = [&](string_view s) noexcept { all_shown = shown.try_append(s).has_value() && all_shown; };
+    const optional<output> shows = last ? optional<output>(output(show)) : optional<output>();
+    end = run_round(one, options, out, output(keep), round, optional<property::source &>(any), shows).end;
+    found.complete = found.complete && all_shown;
+  }
+  if (end == outcome::skipped) {
+    found.skipped = true;
+    if (!last) {
+      out.text(found.said.view());
+    }
+  }
+  return end != outcome::failed;
+}
+
+/** @brief Writes `3,0,7`. */
+inline void write_numbers(const output &out, span<const std::uint64_t> numbers) noexcept {
+  string_view between;
+  for (const std::uint64_t number : numbers) {
+    out.text(between);
+    out.number(number);
+    between = ",";
+  }
+}
+
+/** @brief Says with what input a random test failed, behind what its last round printed. */
+inline void write_input(const output &out, const random_findings &found, span<const std::uint64_t> choices) noexcept {
+  if (!found.complete) {
+    out.text("  not enough memory for all it said\n");
+  }
+  if (!found.shown.empty()) {
+    out.text("  with this input:\n");
+    out.text(found.shown.view());
+  }
+  while (!choices.empty() && choices.back() == 0) { // what is missing is 0
+    choices = choices.first(choices.size() - 1);
+  }
+  out.text("  only this input: --choices ");
+  write_numbers(out, choices);
+  out.text(choices.empty() ? string_view("0\n") : string_view("\n"));
+}
+
+/** @brief Tells of what `property::check` found. */
+inline outcome end_random(const chosen_test &one, const output &out, const random_findings &found,
+                          const property::report &got, std::uint32_t runs) noexcept {
+  if (found.skipped) {
+    return outcome::skipped;
+  }
+  switch (got.what) {
+  case property::outcome::held:
+    return outcome::passed;
+  case property::outcome::failed:
+    write_input(out, found, got.choices);
+    return outcome::failed;
+  case property::outcome::gave_up:
+    begin_failure(out, one);
+    out.text("only ");
+    out.number(std::uint64_t{got.runs});
+    out.text(" of ");
+    out.number(std::uint64_t{runs});
+    out.text(" inputs were of use: the others were refused by any.assume(), or asked for too much\n");
+    return outcome::failed;
+  case property::outcome::unstable:
+    break;
+  }
+  begin_failure(out, one);
+  out.text("it failed with --seed ");
+  out.number(got.seed);
+  out.text(", but not with the same input again, so something else has a part in it. It said:\n");
+  write_indented(out, found.said.view());
+  return outcome::failed;
+}
+
+/**
+ * @brief Runs a `RELOCO_TEST_RANDOM`: with many inputs, or with the one of `--choices` or of @p bytes.
+ *
+ * `property::check` draws the inputs, and after a failure tries smaller ones. All choices that lead to an input are
+ * numbers in one list, so it does not have to know what the test makes of them.
+ */
+inline outcome run_random(const chosen_test &one, const run_options &options, const output &out,
+                          optional<span<const std::byte>> bytes = {}) noexcept {
+  const random_plan plan = one.test->random()->plan;
+  const auto runs = static_cast<std::uint32_t>(std::min(std::uint64_t{plan.runs}, options.most_rounds));
+  if (runs == 0) {
+    begin_failure(out, one);
+    out.text("it gets no input, so it tests nothing\n");
+    return outcome::failed;
+  }
+  vector<std::uint64_t> memory(options.allocator);
+  const std::size_t most = std::max(options.most_choices, options.choices.size());
+  if (!memory.try_resize(saturating_mul(most, std::size_t{2}))) {
+    begin_failure(out, one);
+    out.text("no memory for its input\n");
+    return outcome::failed;
+  }
+  const bool drawn = !bytes.has_value() && options.choices.empty();
+  if (drawn && runs != plan.runs) {
+    write_name(out, one);
+    out.text(": only ");
+    out.number(std::uint64_t{runs});
+    out.text(" of ");
+    out.number(std::uint64_t{plan.runs});
+    out.text(" inputs\n");
+  }
+  const span<std::uint64_t> room(memory);
+  random_findings found(options.allocator);
+  found.drawn = drawn;
+  property::report got;
+  {
+    auto body = [&](property::source &any) noexcept { return run_input(one, options, out, any, found); };
+    if (bytes.has_value()) {
+      got = property::check_bytes(*bytes, room, body, property::options{}.shrinks);
+    } else if (!options.choices.empty()) {
+      got.what = property::replay(options.choices, room, body) ? property::outcome::held : property::outcome::failed;
+      got.choices = options.choices;
+    } else {
+      property::options how;
+      how.seed = options.seed;
+      how.runs = runs;
+      got = property::check(room, body, how);
+    }
+  }
+  return end_random(one, out, found, got, runs);
 }
 
 /**
@@ -409,6 +616,8 @@ inline outcome run_rounds(const chosen_test &one, const run_options &options, co
     return run_variants(one, options, out);
   case test_rounds::must_fail:
     return run_must_fail(one, options, out);
+  case test_rounds::random:
+    return run_random(one, options, out);
   }
   return run_round(one, options, out, plain_round(one, options)).end;
 }
@@ -484,6 +693,17 @@ inline bool run_shuffled(const run_options &options, xoshiro256ss &rng, const ou
 
 } // namespace detail
 
+RELOCO_API bool fuzz(const run_options &options, span<const std::byte> bytes) noexcept {
+  const output out(options.out);
+  bool good = true;
+  detail::for_each_chosen(options, [&](const detail::chosen_test &one) noexcept {
+    if (one.test->rounds() == test_rounds::random) {
+      good = detail::run_random(one, options, out, bytes) != outcome::failed && good;
+    }
+  });
+  return good;
+}
+
 RELOCO_API summary list(const run_options &options) noexcept {
   const output out(options.out);
   summary sum;
@@ -512,11 +732,13 @@ RELOCO_API summary run(const run_options &options) noexcept {
     out.number(options.seed);
     out.text("\n");
   }
+  run_options again = options;
   for (std::uint32_t round = 0; round < options.repeat; ++round) {
+    again.seed = wrapping_add(options.seed, std::uint64_t{round}); // or random tests would get the same inputs
     if (!options.shuffle) {
-      detail::for_each_chosen(
-          options, [&](const detail::chosen_test &one) noexcept { detail::run_one(one, options, out, sum); });
-    } else if (!detail::run_shuffled(options, rng, out, sum)) {
+      detail::for_each_chosen(again,
+                              [&](const detail::chosen_test &one) noexcept { detail::run_one(one, again, out, sum); });
+    } else if (!detail::run_shuffled(again, rng, out, sum)) {
       out.text("no memory for the list of tests\n");
       sum.broken = true;
       break;

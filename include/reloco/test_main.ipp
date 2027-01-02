@@ -14,7 +14,9 @@
 #include "optional.hpp"
 #include "test_junit.hpp"
 #include "test_process.hpp"
+#include "vector.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 
@@ -23,17 +25,18 @@ namespace reloco::test {
 namespace detail {
 
 /** @brief The options of a program of tests. */
-inline constexpr array<command_option, 20> program_options{{
+inline constexpr array<command_option, 21> program_options{{
     {"--list", "-l", "", "Only print the names of the tests"},
     {"--only", "-o", "PATTERNS", "Run those that fit one of these, such as \"vector.*,list.grows\""},
     {"--except", "-x", "PATTERNS", "Do not run those that fit one of these"},
     {"--part", "-p", "K/N", "Run only the part K of N"},
     {"--repeat", "-r", "N", "Run all of it N times"},
     {"--shuffle", "-s", "", "Run them in a random order"},
-    {"--seed", "", "N", "The order of --shuffle, as it was printed"},
+    {"--seed", "", "N", "The order of --shuffle, and the first random input, as they were printed"},
     {"--fault", "-f", "N", "Of the tests with every fault, only the round with fault N, or from it on: N-"},
     {"--round", "", "N", "Of the tests with damaged inputs or mistakes, only round N"},
-    {"--rounds", "", "N", "At most N rounds of such a test"},
+    {"--rounds", "", "N", "At most N rounds of such a test, or inputs of a random one"},
+    {"--choices", "", "N,N", "Of the random tests, only the input that a failure printed in this way"},
     {"--update", "", "", "Write the expected answers of the tests over folders again"},
     {"--each-alone", "-e", "", "Run each test in a process of its own, so that a crash ends only one"},
     {"--limit", "", "SECONDS", "Such a process is ended after that time: 300"},
@@ -80,6 +83,21 @@ inline optional<fault_range> take_fault(string_view text) noexcept {
     return nullopt;
   }
   return fault_range{*first, all_after ? fault_range::all : 1};
+}
+
+/** @brief Reads `3,0,7`. False if it is no such list, or there is no memory for it. */
+inline bool take_choices(string_view text, vector<std::uint64_t> &choices) noexcept {
+  for (bool more = true; more;) {
+    const std::size_t end = std::min(text.find(','), text.size());
+    const auto number = text.substr(0, end).try_parse<std::uint64_t>();
+    if (!number || !choices.try_push_back(*number)) {
+      return false;
+    }
+    const string_view rest = text.substr(end);
+    more = !rest.empty();
+    text = more ? rest.substr(1) : rest;
+  }
+  return true;
 }
 
 } // namespace detail
@@ -173,6 +191,14 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
       return wrong_usage;
     }
     options.most_rounds = *most;
+  }
+  vector<std::uint64_t> choices(memory);
+  if (const auto list = given.value_of("--choices")) {
+    if (!detail::take_choices(*list, choices)) {
+      detail::put_text("--choices needs numbers with commas between them\n");
+      return wrong_usage;
+    }
+    options.choices = span<const std::uint64_t>(choices);
   }
   if (given.has("--seed")) {
     const auto seed = given.integer_of<std::uint64_t>("--seed");
