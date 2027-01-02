@@ -28,7 +28,7 @@ TEST(BitOpsTest, CountingFunctions) {
 template <typename U> static unsigned int ones_one_by_one(U bits) noexcept {
   unsigned int count = 0;
   for (unsigned int i = 0; i < std::numeric_limits<U>::digits; ++i) {
-    count += ((bits >> i) & 1u) != 0 ? 1u : 0u;
+    count += (static_cast<U>(bits >> i) & U{1}) != 0 ? 1u : 0u;
   }
   return count;
 }
