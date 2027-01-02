@@ -10,10 +10,11 @@
 #include <reloco/array.hpp>
 #include <reloco/c_file.hpp>
 #include <reloco/detail/assert.hpp>
+#include <reloco/duration.hpp>
+#include <reloco/park.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/test_process.hpp>
 
-#include <atomic>
 #include <cstdlib>
 
 namespace {
@@ -26,10 +27,10 @@ int small(int n) noexcept {
   return n;
 }
 
-/** Never returns. */
+/** Never returns. It sleeps, as a compiler may leave out a loop that does nothing. */
 void wait_for_ever() noexcept {
-  const std::atomic<bool> done{false};
-  while (!done.load(std::memory_order_relaxed)) {
+  for (;;) {
+    reloco::this_thread::sleep_for(reloco::duration::from_secs(1));
   }
 }
 

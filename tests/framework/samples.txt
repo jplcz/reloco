@@ -505,20 +505,20 @@ Options:
   -h, --help                  Print this text
 ==== --only stops.* --except stops.never
 FAILED stops.not_at_all
-  samples_process.cpp:39: small(9) did not stop
+  samples_process.cpp:40: small(9) did not stop
 FAILED stops.with_another_text
-  samples_process.cpp:41: small(10) stopped, but did not say "too small" but:
+  samples_process.cpp:42: small(10) stopped, but did not say "too small" but:
       FAILED stops.with_another_text
-        samples_process.cpp:25: assertion failed: n < 10
+        samples_process.cpp:26: assertion failed: n < 10
           note: too large
       [RELOCO ASSERT] Failure: n < 10
       At: PLACE
       Message: too large
 FAILED stops.where_it_does_not_come
-  samples_process.cpp:47: small(10) was not reached when the test ran again, but it has to do the same each time:
+  samples_process.cpp:48: small(10) was not reached when the test ran again, but it has to do the same each time:
       reloco-test: 1 passed, 0 failed, 0 skipped
 FAILED stops.before_it
-  samples_process.cpp:61: small(10) was not reached when the test ran again, but it has to do the same each time:
+  samples_process.cpp:62: small(10) was not reached when the test ran again, but it has to do the same each time:
       e
       f
       g
@@ -532,9 +532,9 @@ FAILED stops.before_it
       o
       too large, but too early
 FAILED stops.with_a_text_from_before
-  samples_process.cpp:69: small(10) stopped, but did not say "too small" but:
+  samples_process.cpp:70: small(10) stopped, but did not say "too small" but:
       FAILED stops.with_a_text_from_before
-        samples_process.cpp:25: assertion failed: n < 10
+        samples_process.cpp:26: assertion failed: n < 10
           note: too large
       [RELOCO ASSERT] Failure: n < 10
       At: PLACE
@@ -542,16 +542,16 @@ FAILED stops.with_a_text_from_before
 reloco-test: 0 passed, 5 failed, 0 skipped
 ==== --only stops.never --limit 1
 FAILED stops.never
-  samples_process.cpp:43: wait_for_ever() did not end in time (--limit):
+  samples_process.cpp:44: wait_for_ever() did not end in time (--limit):
 reloco-test: 0 passed, 1 failed, 0 skipped
 ==== --only alone.* --each-alone --limit 1
 FAILED alone.fails
-  samples_process.cpp:73: small(1) == 2
+  samples_process.cpp:74: small(1) == 2
     left:  1
     right: 2
 skipped alone.skips: no disk
 FAILED alone.stops_at_an_assertion
-  samples_process.cpp:25: assertion failed: n < 10
+  samples_process.cpp:26: assertion failed: n < 10
     note: too large
 [RELOCO ASSERT] Failure: n < 10
 At: PLACE
@@ -595,7 +595,7 @@ FAILED every_row.with_a_fault/2
 reloco-test: 0 passed, 2 failed, 0 skipped
 ==== --only stops.never --each-alone --limit 2
 FAILED stops.never
-  samples_process.cpp:43: wait_for_ever() did not end in time (--limit):
+  samples_process.cpp:44: wait_for_ever() did not end in time (--limit):
 reloco-test: 0 passed, 1 failed, 0 skipped
 ==== --only good_faults.* --each-alone --fault 5
 FAILED good_faults.are_all_survived
@@ -620,7 +620,7 @@ cannot write the report: not_found
 --child needs a number
 ==== --only stops.with_another_text --child 2
 FAILED stops.with_another_text
-  samples_process.cpp:41: starting this program again failed: error::capacity_exceeded
+  samples_process.cpp:42: starting this program again failed: error::capacity_exceeded
 reloco-test: 0 passed, 1 failed, 0 skipped
 ==== --only crash.an_*
 FAILED crash.an_assertion
