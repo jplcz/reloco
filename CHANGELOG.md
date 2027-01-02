@@ -41,6 +41,9 @@
 
 ### Fixed
 
+- `bit_ops.hpp`: `count_ones` in a kernel (`RELOCO_KERNEL`) calls no library of the compiler. That of GCC for AArch64
+  uses a floating-point register, which ends a kernel that has them off.
+- `measured_allocator.hpp` needs no 64-bit atomics, which many CPUs with 32 bits do not have.
 - `quic.hpp`: three ways in which a connection could hang until the idle timeout: a damaged or made-up first packet kept
   the real client out; a server hello was lost while the window was full; the server changed keys while its last word of
   the handshake was lost.

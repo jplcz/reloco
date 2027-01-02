@@ -63,14 +63,32 @@ template <typename T> using bits_of = std::make_unsigned_t<T>;
 template <typename U> using promoted_t = std::common_type_t<U, unsigned int>;
 
 // Portable fallbacks; also used for integers wider than the compiler builtins support.
+//
+// Counts in place: each pair of bits becomes their sum, then each four, then each byte. Then the bytes are added by
+// halves into the lowest one, which has room for 255. The masks are 0101..., 00110011... and 00001111...
 template <typename U> constexpr unsigned int popcount_portable(U bits) noexcept {
-  unsigned int count = 0;
-  while (bits != 0) {
-    bits = static_cast<U>(bits & (bits - 1));
-    ++count;
+  using wide = promoted_t<U>;
+  constexpr wide ones = static_cast<wide>(~wide{0});
+  auto sums = static_cast<wide>(bits);
+  sums = static_cast<wide>(sums - ((sums >> 1) & (ones / 3)));
+  sums = static_cast<wide>((sums & (ones / 5)) + ((sums >> 2) & (ones / 5)));
+  sums = static_cast<wide>((sums + (sums >> 4)) & (ones / 17));
+  for (unsigned int by = 8; by < std::numeric_limits<wide>::digits; by *= 2) {
+    sums = static_cast<wide>(sums + (sums >> by));
   }
-  return count;
+  return static_cast<unsigned int>(sums & 0xFF);
 }
+
+// Without an instruction for it compilers call their library. A kernel may have none, and that of GCC for AArch64
+// counts in a floating-point register, which a kernel has switched off.
+#if !(defined(__GNUC__) || defined(__clang__))
+#define RELOCO_DETAIL_POPCOUNT_BUILTIN 0
+#elif !defined(RELOCO_KERNEL) || defined(__POPCNT__) || defined(__riscv_zbb) || defined(__ARM_FEATURE_CSSC) ||         \
+    (defined(__aarch64__) && defined(__ARM_NEON))
+#define RELOCO_DETAIL_POPCOUNT_BUILTIN 1
+#else
+#define RELOCO_DETAIL_POPCOUNT_BUILTIN 0
+#endif
 
 template <typename U> constexpr unsigned int clz_portable(U bits) noexcept {
   unsigned int count = 0;
@@ -113,7 +131,7 @@ template <typename U> constexpr U bitreverse_portable(U bits) noexcept {
 
 // Dispatchers: pick the narrowest builtin that covers U, else fall back to the portable loop.
 template <typename U> constexpr unsigned int popcount_of(U bits) noexcept {
-#if defined(__GNUC__) || defined(__clang__)
+#if RELOCO_DETAIL_POPCOUNT_BUILTIN
   if constexpr (sizeof(U) <= sizeof(unsigned int)) {
     return static_cast<unsigned int>(__builtin_popcount(static_cast<unsigned int>(bits)));
   } else if constexpr (sizeof(U) <= sizeof(unsigned long)) {
@@ -213,6 +231,7 @@ template <typename U> constexpr U bitreverse_of(U bits) noexcept {
 #endif
 }
 #undef RELOCO_HAS_BITREVERSE_BUILTIN
+#undef RELOCO_DETAIL_POPCOUNT_BUILTIN
 
 } // namespace detail
 

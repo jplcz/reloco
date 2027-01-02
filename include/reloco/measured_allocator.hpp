@@ -40,7 +40,8 @@ struct memory_stats {
   std::size_t live{0};          ///< Bytes that are in use.
   std::size_t peak{0};          ///< The most that were at one time, since the last `reset_peak`.
   std::size_t blocks{0};        ///< Blocks that are in use.
-  std::uint64_t allocations{0}; ///< Blocks that were given in all; one that grew or shrank counts once.
+  std::uint64_t allocations{0}; ///< Blocks that were given in all; one that grew or shrank counts once. On a CPU
+                                ///< with 32 bits this and `failures` begin at 0 again after 2^32.
   std::uint64_t failures{0};    ///< Requests that failed, for the limit or below.
 };
 
@@ -175,8 +176,9 @@ private:
   mutable sync_atomic<std::size_t> live_{0};
   mutable sync_atomic<std::size_t> peak_{0};
   mutable sync_atomic<std::size_t> blocks_{0};
-  mutable sync_atomic<std::uint64_t> allocations_{0};
-  mutable sync_atomic<std::uint64_t> failures_{0};
+  // As wide as an address: many CPUs with 32 bits have no larger atomics.
+  mutable sync_atomic<std::size_t> allocations_{0};
+  mutable sync_atomic<std::size_t> failures_{0};
 };
 
 /** @brief Names the backend of `measured_allocator`. */
