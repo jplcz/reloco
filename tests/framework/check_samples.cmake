@@ -13,7 +13,7 @@ cmake_policy(SET CMP0007 NEW) # empty elements of a list count
 set(all "")
 # what it returns, and the command line
 foreach(run IN ITEMS
-        "1;--except;crash.*,update.*"
+        "1;--except;crash.*,update.*,stops.*,alone.*"
         "1;--only;numbers.*,ranges.*;--except;*.all*"
         "0;--only;good.*,skips.*;--verbose"
         "0;--only;good.*;--repeat;3"
@@ -47,6 +47,21 @@ foreach(run IN ITEMS
         "2;--colour"
         "2;good.passes"
         "0;--help"
+        "1;--only;stops.*;--except;stops.never"
+        "1;--only;stops.never;--limit;1"
+        "1;--only;alone.*;--each-alone;--limit;1"
+        "0;--only;good.*,skips.*;--each-alone;--verbose"
+        "1;--only;every_row.*,damaged.one_is_accepted;--each-alone"
+        "1;--only;every_row.*;--each-alone;--fault;1"
+        "1;--only;stops.never;--each-alone;--limit;2"
+        "1;--only;good_faults.*;--each-alone;--fault;5"
+        "1;--only;damaged.one_is_accepted;--each-alone;--round;5"
+        "0;--only;damaged.a_check_fails;--each-alone;--rounds;3;--seed;1"
+        "2;--junit;no_such_folder/report.xml;--only;good.passes"
+        "2;--limit;0"
+        "2;--stops-at;x"
+        "2;--child;x"
+        "1;--only;stops.with_another_text;--child;2"
         "assertion;--only;crash.an_*"
         "assertion;--only;crash.in_*"
         "assertion;--only;crash.of_a_row/2"
@@ -57,6 +72,9 @@ foreach(run IN ITEMS
     string(REGEX REPLACE " [^ \n]*[/\\](samples[a-z_]*)\\.cpp:" " \\1.cpp:" out "${out}")
     string(REGEX REPLACE "  [^ \n]*[/\\]([a-z_]+\\.hpp):[0-9]+:" "  \\1:" out "${out}")
     string(REPLACE "\r\n" "\n" out "${out}")
+    string(REGEX REPLACE "the signal [0-9]+ ended it|it returned (3|0x[0-9a-f]+)\n" "it crashed\n" out "${out}")
+    string(REGEX REPLACE "it crashed\n*" "it crashed\n" out "${out}")
+    string(REGEX REPLACE "At: [^\n]*" "At: PLACE" out "${out}")
     string(REGEX REPLACE "Usage: [^ ]+" "Usage: PROGRAM" out "${out}")
     # An assertion ends the program in a way that depends on the system, but never with one of our numbers.
     if(wanted STREQUAL "assertion")
@@ -76,7 +94,7 @@ endforeach()
 # One seed gives one order, and another seed another one.
 foreach(run IN ITEMS 1a 1b 2a)
     string(SUBSTRING ${run} 0 1 seed)
-    execute_process(COMMAND "${PROGRAM}" --except "crash.*,*faults.*,every_*,files.*,update.*,damaged.*,notices.*,rejects.*,must_fail.*" --shuffle --verbose --seed ${seed}
+    execute_process(COMMAND "${PROGRAM}" --except "crash.*,*faults.*,every_*,files.*,update.*,damaged.*,notices.*,rejects.*,must_fail.*,stops.*,alone.*" --shuffle --verbose --seed ${seed}
         OUTPUT_VARIABLE out ERROR_QUIET)
     string(REGEX MATCHALL "runs [a-z_./0-9]+" order_${run} "${out}")
     list(LENGTH order_${run} count)
@@ -104,8 +122,13 @@ foreach(run IN ITEMS
         "1;old;--only;update.writes_the_answers"
         "0;old;--only;update.leaves_what_has_to_fail;--update"
         "0;one;--only;update.writes_the_answers;--update"
-        "0;one;--only;update.*")
+        "0;one;--only;update.*"
+        "0;one;--only;update.writes_the_answers;--update;--each-alone;again")
     list(POP_FRONT run wanted answer)
+    if(run MATCHES ";again$")
+        list(POP_BACK run)
+        file(WRITE "${folder}/expected.txt" "==== a.txt\nold\n")
+    endif()
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env "RELOCO_SAMPLES_FOLDER=${folder}" "${PROGRAM}" ${run}
                     OUTPUT_VARIABLE out RESULT_VARIABLE status)
     file(READ "${folder}/expected.txt" now)
@@ -114,6 +137,16 @@ foreach(run IN ITEMS
     endif()
 endforeach()
 file(REMOVE_RECURSE "${folder}")
+
+# The report for a CI system. Times are in it, so only some of it is compared.
+execute_process(COMMAND "${PROGRAM}" --only "good.passes,skips.this_one,numbers.*" --junit "${ACTUAL}.xml"
+                OUTPUT_VARIABLE out RESULT_VARIABLE status)
+file(READ "${ACTUAL}.xml" report)
+file(REMOVE "${ACTUAL}.xml")
+if(NOT status STREQUAL "1" OR NOT out MATCHES "FAILED numbers.*skipped skips.this_one" OR NOT report MATCHES "^<\\?xml.*<failure message=\".*</testsuites>\r?\n$"
+   OR NOT report MATCHES "<testcase classname=\"good\" name=\"passes\" time=\"[0-9]+\\.[0-9][0-9][0-9]\"/>")
+    message(SEND_ERROR "the report: ${status} ${out} ${report}")
+endif()
 
 file(WRITE "${ACTUAL}" "${all}")
 if(UPDATE)

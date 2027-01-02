@@ -419,6 +419,19 @@ RELOCO_API void context::report_element(place where, std::uint64_t index, writer
   detail::write_notes(out, notes);
 }
 
+RELOCO_API void context::not_checked(place where, string_view why) const noexcept {
+  const auto held = out_.lock();
+  const output &out = *held;
+  out.text("not checked in ");
+  which_.write_name(out, round_.row);
+  out.text(": ");
+  out.text(why);
+  out.text("\n");
+  detail::write_place(out, where);
+  out.text(where.said);
+  out.text("\n");
+}
+
 RELOCO_API void context::check_memory() const noexcept {
   const memory_stats left = memory_.stats();
   if (left.blocks == 0) {

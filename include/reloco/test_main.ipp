@@ -12,6 +12,8 @@
 #include "detail/system_random.hpp"
 #include "instant.hpp"
 #include "optional.hpp"
+#include "test_junit.hpp"
+#include "test_process.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -21,7 +23,7 @@ namespace reloco::test {
 namespace detail {
 
 /** @brief The options of a program of tests. */
-inline constexpr array<command_option, 13> program_options{{
+inline constexpr array<command_option, 18> program_options{{
     {"--list", "-l", "", "Only print the names of the tests"},
     {"--only", "-o", "PATTERNS", "Run those that fit one of these, such as \"vector.*,list.grows\""},
     {"--except", "-x", "PATTERNS", "Do not run those that fit one of these"},
@@ -33,6 +35,11 @@ inline constexpr array<command_option, 13> program_options{{
     {"--round", "", "N", "Of the tests with damaged inputs or mistakes, only round N"},
     {"--rounds", "", "N", "At most N rounds of such a test"},
     {"--update", "", "", "Write the expected answers of the tests over folders again"},
+    {"--each-alone", "-e", "", "Run each test in a process of its own, so that a crash ends only one"},
+    {"--limit", "", "SECONDS", "Such a process is ended after that time: 300"},
+    {"--junit", "-j", "FILE", "Write a report for a CI system"},
+    {"--child", "", "N", "Given to the processes that a program of tests starts: no window waits for an answer there"},
+    {"--stops-at", "", "N", "Given to those of RELOCO_CHECK_STOPS"},
     {"--verbose", "-v", "", "Print the name of each test before it runs"},
     {"--help", "-h", "", "Print this text"},
 }};
@@ -130,6 +137,33 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
     }
     options.round = *round;
   }
+  if (given.has("--child")) {
+    const auto generation = given.integer_of<std::uint32_t>("--child");
+    if (!generation) {
+      detail::put_text("--child needs a number\n");
+      return wrong_usage;
+    }
+    detail::generation.store(*generation, std::memory_order_relaxed);
+    detail::ask_nobody();
+  }
+  options.again.possible = RELOCO_TEST_HAS_PROCESSES != 0;
+  if (given.has("--limit")) {
+    const auto seconds = given.integer_of<std::uint32_t>("--limit");
+    if (!seconds || *seconds == 0) {
+      detail::put_text("--limit needs a number of seconds\n");
+      return wrong_usage;
+    }
+    options.again.seconds = *seconds;
+  }
+  if (given.has("--stops-at")) {
+    const auto stop = given.integer_of<std::size_t>("--stops-at");
+    if (!stop) {
+      detail::put_text("--stops-at needs a number\n");
+      return wrong_usage;
+    }
+    options.again.is_child = true;
+    options.again.stops_at = *stop;
+  }
   if (given.has("--rounds")) {
     const auto most = given.integer_of<std::uint64_t>("--rounds");
     if (!most || *most == 0) {
@@ -151,7 +185,35 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
 #endif
     options.seed = ::reloco::detail::mix_system_random(options.seed);
   }
-  return given.has("--list") ? list(options).exit_code() : run(options).exit_code();
+  if (given.has("--list")) {
+    return list(options).exit_code();
+  }
+  const auto alone = [&options](const test_case &test, optional<std::size_t> row, const output &out) noexcept {
+    return detail::run_alone(test, row, options, out);
+  };
+  run_options all = options;
+  if (given.has("--each-alone")) {
+    if (!options.again.possible) {
+      detail::put_text("this system has no processes for --each-alone\n");
+      return wrong_usage;
+    }
+    all.instead = alone;
+  }
+  const auto file = given.value_of("--junit");
+  if (!file) {
+    return run(all).exit_code();
+  }
+  junit_report junit(memory);
+  auto add = [&junit](const test_report &one) noexcept { junit.add(one); };
+  all.report = add;
+  const int code = run(all).exit_code();
+  if (const auto written = junit.write(*file); !written) {
+    detail::put_text("cannot write the report: ");
+    detail::put_text(error_name(written.error()));
+    detail::put_text("\n");
+    return wrong_usage;
+  }
+  return code;
 }
 
 } // namespace reloco::test

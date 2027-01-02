@@ -19,6 +19,9 @@ exceptions and no RTTI, takes its memory from you, and knows `result`, `optional
 | `reloco/test_files.hpp` | [a folder of files](#a-folder-of-files) and the answers to them |
 | `reloco/test_runner.hpp` | `test::run(options)`, for a target without a command line |
 | `reloco/test_main.hpp` | `RELOCO_TEST_MAIN()`, for a program with one |
+| `reloco/test_process.hpp` | [what has to stop the program](#what-has-to-stop-the-program), and a process for each test |
+| `reloco/test_compile.hpp` | [what must not compile](#what-must-not-compile) |
+| `reloco/test_junit.hpp` | the report of `--junit` |
 
 ## A first test
 
@@ -473,6 +476,94 @@ needs its `====` line there first. A `\r` before the end of a line counts neithe
 there nor in an answer. If the tests count bytes, keep git from changing the ends of lines
 (`broken_toml/* -text` in `.gitattributes`).
 
+## What has to stop the program
+
+A `RELOCO_ASSERT` that fails does not return. `reloco/test_process.hpp` checks that it does fail:
+
+```cpp
+#include <reloco/test_process.hpp>
+
+RELOCO_TEST(vector, has_an_end) {
+  const reloco::vector<int> v(t.allocator());
+  RELOCO_CHECK_STOPS("RELOCO ASSERT", v[3]);
+}
+```
+
+The program **starts itself again**. The new process runs only this test, as far as this line, and does the expression
+there. Then it has to end, and the text has to be in what it has printed since. `""` is for an end without words, such as
+`std::abort()`. Otherwise:
+
+```
+FAILED numbers.are_small
+  numbers.cpp:37: small(10) stopped, but did not say "too small" but:
+      [RELOCO ASSERT] Failure: n < 10
+      At: numbers.cpp:21
+      Message: too large
+```
+
+- Nothing that the expression changes is seen in the test, as it happens in the other process.
+- The test has to do the same each time: what stands before the check runs in the other process again. If that one never
+  comes to the check, it is a failure.
+- It works with rows, with every fault and with threads, and on Windows. Call it on the thread of the test.
+- A process that takes too long is ended: after 300 seconds, or as `--limit` says.
+- The program needs `RELOCO_TEST_MAIN()` or `run_program`. Where there are no processes, as in a kernel, the check prints
+  `not checked in vector.has_an_end`, and the test goes on.
+
+Each check takes the time of a process, some milliseconds, so do not put it into a loop over thousands.
+
+## What must not compile
+
+A `= delete`, a `static_assert` or a missing overload is also a promise. Write what is forbidden into a file of its own:
+
+```cpp
+// no_compile.cpp
+#include <reloco/test_compile.hpp>
+#include <reloco/unique_ptr.hpp>
+
+void copies(const reloco::unique_ptr<int> &a) {
+#if RELOCO_CASE(copies_a_unique_ptr)        // error: deleted | delete
+  auto b = a;
+#endif
+#if RELOCO_CASE(makes_it_from_a_number)     // error: no matching | no viable | cannot convert | conversion from
+  reloco::unique_ptr<int> c = 7;
+#endif
+}
+```
+
+```cmake
+reloco_test_must_not_compile(FILE no_compile.cpp LIBRARIES jplcz_reloco::reloco)
+```
+
+That makes three tests. `no_compile` compiles the file without any case, which has to work: if the whole file were wrong,
+each case would be refused for that. `no_compile.copies_a_unique_ptr` compiles it with this case. It passes if the
+compiler refuses it **and the text is in one of its messages**, so a slip of the pen does not count. Compilers use
+different words; of several texts with ` | ` between them, one is enough.
+
+`OPTIONS` gives more options to the compiler, `TEST_PREFIX` goes before the names. Nothing is linked or written.
+
+**With `TIDY`, `reloco-tidy` has to report the case**, and the code has to compile. So you can test that your
+annotations do what you want:
+
+```cpp
+// no_tidy.cpp
+#include <reloco/span.hpp>
+#include <reloco/test_compile.hpp>
+#include <reloco/vector.hpp>
+
+int first(reloco::vector<int> &v) noexcept {
+  const reloco::span<const int> all(v);
+#if RELOCO_CASE(grows_what_is_borrowed)     // error: while it is borrowed
+  (void)v.try_push_back(1);
+#endif
+  return all[0];
+}
+```
+
+```cmake
+include(<reloco>/reloco-tidy/RelocoTidy.cmake)      # says where reloco-tidy is
+reloco_test_must_not_compile(FILE no_tidy.cpp TIDY LIBRARIES jplcz_reloco::reloco)
+```
+
 ## Tests of tests
 
 **A check that has to fail.** For functions that check something themselves:
@@ -551,13 +642,25 @@ my_tests --only store.is_old_or_new --fault 7   one round of a test with every f
 my_tests --only toml.survives --round 44        one round of a test with damaged inputs or planted mistakes
 my_tests --update                               write the expected answers of the tests over folders again
 my_tests --verbose                              the name of each, before it runs
+my_tests --each-alone --limit 60                each in a process of its own, for a minute at most
+my_tests --junit report.xml                     a report that CI systems read
 ```
 
 It returns 0 if all is well, 1 after a failure, and **2 if nothing ran**: a name that is spelled wrong does not look
 like success. Two tests with the same name are a mistake, too.
 
 If a `RELOCO_ASSERT` fails in a test, the program says in which one before it ends. For a crash of another kind,
-`--verbose` shows the last one that began, and its round. With `reloco_discover_tests` each test is a process, so the others still run.
+`--verbose` shows the last one that began, and its round. With
+`reloco_discover_tests` each test is a process, so the others still run.
+
+`--each-alone` does this without CTest: a crash or an endless loop ends one test, and the others still run.
+
+```
+FAILED alone.crashes
+  the signal 6 ended it
+FAILED alone.never_ends
+  it was ended after 60 seconds (--limit)
+```
 
 **Tests in a static library are lost**, because the linker leaves out objects that nobody asks for. Give the files to the
 program, or use an object library.

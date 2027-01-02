@@ -403,6 +403,14 @@ private:
   optional<test_case &> next_;
 };
 
+/** @brief What a program of tests needs to start itself again, see test_process.hpp. */
+struct child_plan {
+  bool possible{false};             ///< Its command line is that of test_main.hpp.
+  std::uint32_t seconds{300};       ///< So long may such a process run.
+  bool is_child{false};             ///< This is a process for a `RELOCO_CHECK_STOPS`.
+  optional<std::size_t> stops_at{}; ///< For this one of them, from 0 on; none in the rounds before it.
+};
+
 /** @brief One of the rounds of a test. */
 struct test_round {
   fault_range failing{};           ///< None in the first one.
@@ -411,6 +419,7 @@ struct test_round {
   optional<std::size_t> variant{}; ///< Of a test with variants, from 0 on; none in the first round.
   optional<std::size_t> row{};     ///< Of a test with rows, from 0 on.
   bool update{false};              ///< Files with expected answers are written again, see test_files.hpp.
+  child_plan again{};
 };
 
 /** @brief The test that runs: its checks and its memory. Threads may share it. */
@@ -441,6 +450,16 @@ public:
   RELOCO_EXPORT RELOCO_API void skip(string_view why) const noexcept;
 
   // The rest is what the macros call.
+
+  /** @brief The number of this `RELOCO_CHECK_STOPS` in the round. */
+  [[nodiscard]] std::size_t next_stop() const noexcept { return stops_.fetch_add(1, std::memory_order_relaxed); }
+  /** @brief A failure of the expression in @p where: @p what comes behind it, and then what @p why writes. */
+  void fail_with(place where, string_view what, writer why) const noexcept {
+    const auto nothing = [](const output &) noexcept {};
+    report_one(where, what, why, nothing);
+  }
+  /** @brief Says that a check could not be done here. That is no failure. */
+  RELOCO_EXPORT RELOCO_API void not_checked(place where, string_view why) const noexcept;
 
   template <typename Printer, typename Op, typename A, typename B, typename... Notes>
   bool compare(place where, const A &a, const B &b, const Notes &...notes) const noexcept {
@@ -601,6 +620,7 @@ private:
   measured_allocator memory_;
   mutable sync_atomic<std::uint32_t> failures_{0};
   mutable sync_atomic<bool> skipped_{false};
+  mutable sync_atomic<std::size_t> stops_{0};
 };
 
 namespace detail {

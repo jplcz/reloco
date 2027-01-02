@@ -62,6 +62,7 @@ for required in \
   "share/cmake/jplcz_reloco/jplcz_relocoTargets.cmake" \
   "share/cmake/jplcz_reloco/RelocoTest.cmake" \
   "share/cmake/jplcz_reloco/RelocoTestDiscover.cmake" \
+  "share/cmake/jplcz_reloco/RelocoTestCompile.cmake" \
   "share/doc/jplcz_reloco/README.md" \
   "share/doc/jplcz_reloco/LICENSE" \
   "share/doc/jplcz_reloco/docs/hardened-containers.md"; do

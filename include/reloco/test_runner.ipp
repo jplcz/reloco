@@ -10,6 +10,7 @@
 #include "detail/assert.hpp"
 #include "glob.hpp"
 #include "inline_string.hpp"
+#include "instant.hpp"
 #include "int_ops.hpp"
 #include "random.hpp"
 #include "string.hpp"
@@ -172,8 +173,14 @@ private:
 };
 #endif
 
-/** @brief How a test ended. */
-enum class outcome : std::uint8_t { passed, failed, skipped };
+/** @brief Whether @p round is the one that `--fault` and `--round` choose, and not one before it. */
+inline bool is_asked_for(const test_round &round, const run_options &options) noexcept {
+  const fault_range fault = options.fault.value_or(fault_range{});
+  const bool same_variant = options.round.has_value()
+                                ? round.variant.has_value() && std::uint64_t{*round.variant} + 1 == *options.round
+                                : !round.variant.has_value();
+  return same_variant && round.failing.first == fault.first && round.failing.count == fault.count;
+}
 
 /** @brief Runs a test once. The result has the number of its steps that could have failed. */
 struct round_result {
@@ -182,7 +189,11 @@ struct round_result {
 };
 /** @param out where a failed assertion goes, which ends the program. @param report where all else goes. */
 inline round_result run_round(const chosen_test &one, const run_options &options, const output &out,
-                              const output &report, const test_round &round) noexcept {
+                              const output &report, const test_round &wanted) noexcept {
+  test_round round = wanted;
+  if (round.again.is_child && !is_asked_for(round, options)) {
+    round.again.stops_at.reset(); // the rounds before the one in which the other process is
+  }
   if (options.verbose) {
     out.text("runs ");
     write_name(out, one);
@@ -223,6 +234,7 @@ inline test_round plain_round(const chosen_test &one, const run_options &options
   round.seed = options.seed;
   round.row = one.row;
   round.update = options.update;
+  round.again = options.again;
   return round;
 }
 
@@ -401,6 +413,37 @@ inline outcome run_rounds(const chosen_test &one, const run_options &options, co
   return run_round(one, options, out, plain_round(one, options)).end;
 }
 
+/** @brief The time now, for how long a test takes. */
+inline std::uint64_t now_in_millis() noexcept {
+#if defined(RELOCO_INSTANT_CLOCK_TAG)
+  return instant_clock_traits<RELOCO_INSTANT_CLOCK_TAG>::now().as_nanos() / 1'000'000;
+#else
+  return 0;
+#endif
+}
+
+/** @brief Runs a test, in this process or as `instead` does it, and tells `report` of it. */
+inline outcome run_and_report(const chosen_test &one, const run_options &options, const output &out) noexcept {
+  const auto run_it = [&](const output &to) noexcept {
+    return options.instead.has_value() ? (*options.instead)(*one.test, one.row, to) : run_rounds(one, options, to);
+  };
+  if (!options.report.has_value()) {
+    return run_it(out);
+  }
+  string said(options.allocator);
+  bool complete = true;
+  auto both = [&](string_view s) noexcept {
+    out.text(s);
+    complete = said.try_append(s).has_value() && complete;
+  };
+  const std::uint64_t begin = now_in_millis();
+  const outcome end = run_it(output(both));
+  const std::uint64_t millis = now_in_millis() - begin;
+  (*options.report)(test_report{*one.test, one.row, end,
+                                complete ? said.view() : string_view("there was no memory for what it said"), millis});
+  return end;
+}
+
 /** @brief Runs one test and counts how it ended. */
 inline void run_one(const chosen_test &one, const run_options &options, const output &out, summary &sum) noexcept {
   if (one.test->rows().has_value() && !one.row.has_value()) {
@@ -409,7 +452,7 @@ inline void run_one(const chosen_test &one, const run_options &options, const ou
     ++sum.failed;
     return;
   }
-  const outcome end = run_rounds(one, options, out);
+  const outcome end = run_and_report(one, options, out);
   switch (end) {
   case outcome::passed:
     ++sum.passed;

@@ -35,6 +35,18 @@
 
 namespace reloco::test {
 
+/** @brief How a test ended. */
+enum class outcome : std::uint8_t { passed, failed, skipped };
+
+/** @brief One test that has ended, for a report such as test_junit.hpp. */
+struct RELOCO_POINTER test_report {
+  const test_case &test;
+  optional<std::size_t> row; ///< From 0 on.
+  outcome end;
+  string_view said;     ///< All that was printed.
+  std::uint64_t millis; ///< How long it took; 0 without a clock.
+};
+
 /** @brief Which tests run, and how. */
 struct RELOCO_POINTER run_options {
   /**
@@ -59,6 +71,10 @@ struct RELOCO_POINTER run_options {
   optional<fault_range> fault{};   ///< The only round of a `RELOCO_TEST_EVERY_FAULT`, after the one without a fault.
   optional<std::uint64_t> round{}; ///< The only round of a test with variants, from 1 on, after the one without.
   bool update{false};              ///< `RELOCO_TEST_FILES` writes its expected answers again.
+  child_plan again{};              ///< For a program that can start itself again.
+  /** Runs a test in place of `run`, as `--each-alone` does. */
+  optional<function_ref<outcome(const test_case &test, optional<std::size_t> row, const output &out)>> instead{};
+  optional<function_ref<void(const test_report &)>> report{}; ///< Is told of each test. Needs memory for its output.
   std::uint64_t most_rounds{4000}; ///< Of one test. If more are needed, so many are chosen by chance, with `seed`.
 };
 

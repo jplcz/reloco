@@ -28,6 +28,11 @@
   kind of damage; folders of files with their expected answers; tests that have to fail, and `RELOCO_PLANTED` for a
   mistake that a test has to notice.
 - `posix::command::create` and `child::wait_with_output` take an allocator.
+- `test_process.hpp`: `RELOCO_CHECK_STOPS` for what has to fail an assertion; `--each-alone` runs each test in a process
+  of its own. Also on Windows.
+- `test_junit.hpp`: `--junit report.xml` for CI systems.
+- `test_compile.hpp`, `reloco_test_must_not_compile()` for CMake: code that the compiler has to refuse, or `reloco-tidy`
+  to report.
 
 ### Fixed
 

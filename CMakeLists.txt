@@ -864,7 +864,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     # compared with samples.txt. That one is not checked by the framework itself, which could be wrong in both.
     add_executable(jplcz_reloco_framework_tests
         tests/framework/test_cases.cpp tests/framework/test_checks.cpp tests/framework/test_faults.cpp
-        tests/framework/test_negative.cpp tests/framework/test_short.cpp tests/framework/main.cpp)
+        tests/framework/test_negative.cpp tests/framework/test_process.cpp tests/framework/test_short.cpp tests/framework/main.cpp)
     target_link_libraries(jplcz_reloco_framework_tests PRIVATE jplcz_reloco ${CMAKE_DL_LIBS})
     jplcz_reloco_enable_warnings(jplcz_reloco_framework_tests)
     if(TARGET Threads::Threads)
@@ -873,7 +873,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     reloco_discover_tests(jplcz_reloco_framework_tests FAULTS TEST_PREFIX "Framework.")
     add_executable(jplcz_reloco_framework_samples
         tests/framework/samples.cpp tests/framework/samples_cases.cpp tests/framework/samples_faults.cpp
-        tests/framework/samples_negative.cpp tests/framework/main.cpp)
+        tests/framework/samples_negative.cpp tests/framework/samples_process.cpp tests/framework/main.cpp)
     target_link_libraries(jplcz_reloco_framework_samples PRIVATE jplcz_reloco)
     target_compile_definitions(jplcz_reloco_framework_samples PRIVATE RELOCO_ENABLE_FAULT_INJECTION)
     jplcz_reloco_enable_warnings(jplcz_reloco_framework_samples)
@@ -887,6 +887,19 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         "-DTWINS=$<TARGET_FILE:jplcz_reloco_framework_twins>"
         "-DACTUAL=${CMAKE_CURRENT_BINARY_DIR}/framework_samples.txt"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/framework/check_samples.cmake")
+
+    # What must not compile; and cases whose own tests have to fail, with what these have to say.
+    reloco_test_must_not_compile(FILE tests/framework/no_compile.cpp LIBRARIES jplcz_reloco TEST_PREFIX "Framework.")
+    reloco_test_must_not_compile(FILE tests/framework/samples_compile.cpp LIBRARIES jplcz_reloco TEST_PREFIX "Framework.")
+    reloco_test_must_not_compile(FILE tests/framework/samples_compile_broken.cpp LIBRARIES jplcz_reloco
+        TEST_PREFIX "Framework.")
+    # Wrong on purpose, so tools that read every file of the build leave it out.
+    set_target_properties(Framework_samples_compile_broken_must_not_compile PROPERTIES EXPORT_COMPILE_COMMANDS OFF)
+    set_tests_properties(Framework.samples_compile.is_right PROPERTIES PASS_REGULAR_EXPRESSION "nobody refuses is_right")
+    set_tests_properties(Framework.samples_compile.says_something_else PROPERTIES
+        PASS_REGULAR_EXPRESSION "is refused, but nothing says 'seven dwarfs")
+    set_tests_properties(Framework.samples_compile_broken PROPERTIES
+        PASS_REGULAR_EXPRESSION "without any case it has to be right")
 
     # inflate.hpp/lz4.hpp against the reference libraries, when installed: its own optional
     # target, like the Boost adapter tests, so hosts without zlib/liblz4 still build everything else.
@@ -1596,6 +1609,7 @@ if(JPLCZ_RELOCO_INSTALL)
                 "${CMAKE_CURRENT_BINARY_DIR}/jplcz_relocoConfig.cmake"
                 "${CMAKE_CURRENT_BINARY_DIR}/jplcz_relocoConfigVersion.cmake"
                 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RelocoTest.cmake"
+                "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RelocoTestCompile.cmake"
                 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RelocoTestDiscover.cmake"
             DESTINATION "${JPLCZ_RELOCO_INSTALL_CMAKEDIR}"
             COMPONENT Development
@@ -1666,6 +1680,10 @@ if(JPLCZ_RELOCO_BUILD_TIDY)
     reloco_tidy_add_target(jplcz_reloco_tidy
         FILES "${CMAKE_CURRENT_SOURCE_DIR}/tests/compile_all_headers.cpp"
         EXTRA_ARGS -std=c++20 "-I${CMAKE_CURRENT_SOURCE_DIR}/include")
+    if(JPLCZ_RELOCO_BUILD_TESTS)
+        reloco_test_must_not_compile(FILE tests/framework/no_tidy.cpp TIDY LIBRARIES jplcz_reloco
+            TEST_PREFIX "Framework.")
+    endif()
 endif()
 
 if(JPLCZ_RELOCO_BUILD_BENCHMARKS)

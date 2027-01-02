@@ -1,4 +1,4 @@
-==== --except crash.*,update.*
+==== --except crash.*,update.*,stops.*,alone.*
 FAILED numbers.all_comparisons
   samples.cpp:51: 1 == 2
     left:  1
@@ -425,6 +425,8 @@ damaged.one_is_accepted
 files.have_other_answers
 must_fail.says_something_else
 crash.of_a_damaged_one
+stops.before_it
+alone.stops_at_an_assertion
 ==== --list --part 5/5
 results.which_error
 memory.is_not_freed
@@ -439,6 +441,9 @@ rejects.without_a_place/1
 damaged.parts_are_swapped
 files.without_a_folder
 notices.one_is_not_reached
+stops.never
+alone.fails
+alone.never_ends
 ==== --only god.*
 reloco-test: 0 passed, 0 failed, 0 skipped
 ==== --part 3/2
@@ -468,8 +473,132 @@ Options:
       --round N          Of the tests with damaged inputs or mistakes, only round N
       --rounds N         At most N rounds of such a test
       --update           Write the expected answers of the tests over folders again
+  -e, --each-alone       Run each test in a process of its own, so that a crash ends only one
+      --limit SECONDS    Such a process is ended after that time: 300
+  -j, --junit FILE       Write a report for a CI system
+      --child N          Given to the processes that a program of tests starts: no window waits for an answer there
+      --stops-at N       Given to those of RELOCO_CHECK_STOPS
   -v, --verbose          Print the name of each test before it runs
   -h, --help             Print this text
+==== --only stops.* --except stops.never
+FAILED stops.not_at_all
+  samples_process.cpp:39: small(9) did not stop
+FAILED stops.with_another_text
+  samples_process.cpp:41: small(10) stopped, but did not say "too small" but:
+      FAILED stops.with_another_text
+        samples_process.cpp:25: assertion failed: n < 10
+          note: too large
+      [RELOCO ASSERT] Failure: n < 10
+      At: PLACE
+      Message: too large
+FAILED stops.where_it_does_not_come
+  samples_process.cpp:47: small(10) was not reached when the test ran again, but it has to do the same each time:
+      reloco-test: 1 passed, 0 failed, 0 skipped
+FAILED stops.before_it
+  samples_process.cpp:61: small(10) was not reached when the test ran again, but it has to do the same each time:
+      e
+      f
+      g
+      h
+      i
+      j
+      k
+      l
+      m
+      n
+      o
+      too large, but too early
+FAILED stops.with_a_text_from_before
+  samples_process.cpp:69: small(10) stopped, but did not say "too small" but:
+      FAILED stops.with_a_text_from_before
+        samples_process.cpp:25: assertion failed: n < 10
+          note: too large
+      [RELOCO ASSERT] Failure: n < 10
+      At: PLACE
+      Message: too large
+reloco-test: 0 passed, 5 failed, 0 skipped
+==== --only stops.never --limit 1
+FAILED stops.never
+  samples_process.cpp:43: wait_for_ever() did not end in time (--limit):
+reloco-test: 0 passed, 1 failed, 0 skipped
+==== --only alone.* --each-alone --limit 1
+FAILED alone.fails
+  samples_process.cpp:73: small(1) == 2
+    left:  1
+    right: 2
+skipped alone.skips: no disk
+FAILED alone.stops_at_an_assertion
+  samples_process.cpp:25: assertion failed: n < 10
+    note: too large
+[RELOCO ASSERT] Failure: n < 10
+At: PLACE
+Message: too large
+  it crashed
+FAILED alone.crashes
+  it crashed
+FAILED alone.returns
+  it returned 0
+FAILED alone.never_ends
+  it was ended after 1 seconds (--limit)
+reloco-test: 1 passed, 5 failed, 1 skipped
+==== --only good.*,skips.* --each-alone --verbose
+runs skips.this_one
+skipped skips.this_one: needs the moon
+runs good.passes
+reloco-test: 1 passed, 0 failed, 1 skipped
+==== --only every_row.*,damaged.one_is_accepted --each-alone
+FAILED every_row.with_a_fault/1
+  row 1 is 7
+  with fault 1 of 1 (--fault 1): a step, error::io_error, samples_cases.cpp:75
+  samples_cases.cpp:75: t.faults().step("a step") failed: error::io_error
+FAILED every_row.with_a_fault/2
+  row 2 is 8
+  with fault 1 of 1 (--fault 1): a step, error::io_error, samples_cases.cpp:75
+  samples_cases.cpp:75: t.faults().step("a step") failed: error::io_error
+FAILED damaged.one_is_accepted
+  round 3 of 4 (--round 3): only the first 2 bytes
+  samples_negative.cpp:73: failed
+    note: this damage was accepted
+reloco-test: 0 passed, 3 failed, 0 skipped
+==== --only every_row.* --each-alone --fault 1
+FAILED every_row.with_a_fault/1
+  row 1 is 7
+  with fault 1 of 1 (--fault 1): a step, error::io_error, samples_cases.cpp:75
+  samples_cases.cpp:75: t.faults().step("a step") failed: error::io_error
+FAILED every_row.with_a_fault/2
+  row 2 is 8
+  with fault 1 of 1 (--fault 1): a step, error::io_error, samples_cases.cpp:75
+  samples_cases.cpp:75: t.faults().step("a step") failed: error::io_error
+reloco-test: 0 passed, 2 failed, 0 skipped
+==== --only stops.never --each-alone --limit 2
+FAILED stops.never
+  samples_process.cpp:43: wait_for_ever() did not end in time (--limit):
+reloco-test: 0 passed, 1 failed, 0 skipped
+==== --only good_faults.* --each-alone --fault 5
+FAILED good_faults.are_all_survived
+  with fault 5 of 2 (--fault 5), which has not happened yet
+  this step was not reached: a test has to do the same in each round
+reloco-test: 0 passed, 1 failed, 0 skipped
+==== --only damaged.one_is_accepted --each-alone --round 5
+FAILED damaged.one_is_accepted
+  it has only 4 rounds
+reloco-test: 0 passed, 1 failed, 0 skipped
+==== --only damaged.a_check_fails --each-alone --rounds 3 --seed 1
+damaged.a_check_fails: only 3 of 52 rounds, chosen with the seed 1
+reloco-test: 1 passed, 0 failed, 0 skipped
+==== --junit no_such_folder/report.xml --only good.passes
+reloco-test: 1 passed, 0 failed, 0 skipped
+cannot write the report: not_found
+==== --limit 0
+--limit needs a number of seconds
+==== --stops-at x
+--stops-at needs a number
+==== --child x
+--child needs a number
+==== --only stops.with_another_text --child 2
+FAILED stops.with_another_text
+  samples_process.cpp:41: starting this program again failed: error::capacity_exceeded
+reloco-test: 0 passed, 1 failed, 0 skipped
 ==== --only crash.an_*
 FAILED crash.an_assertion
   vector_base.hpp: assertion failed: index < this->size_
