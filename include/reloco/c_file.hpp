@@ -17,6 +17,7 @@
 #include "detail/read_to_end.hpp"
 #include "error.hpp"
 #include "error_errno.hpp"
+#include "fault_points.hpp"
 #include "fmt.hpp"
 #include "lifetime.hpp"
 #include "span.hpp"
@@ -63,6 +64,7 @@ public:
 
   /** @brief Writes all of @p bytes; `error::io_error` when the stream takes fewer. */
   result<void> write(span<const std::byte> bytes) const noexcept {
+    RELOCO_FAULT_FAIL(fault::file_write, error::no_space);
     std::size_t written = 0;
     RELOCO_UNSAFE("the stream is open (out, err or from_raw), and fwrite reads bytes.size() bytes of bytes") {
       written = std::fwrite(bytes.data(), 1, bytes.size(), file_.get());
@@ -93,6 +95,7 @@ public:
    * stream. `error::io_error` when the stream reports an error.
    */
   result<std::size_t> read(span<std::byte> out) const noexcept {
+    RELOCO_FAULT_FAIL(fault::file_read, error::io_error);
     std::size_t got = 0;
     bool failed = false;
     RELOCO_UNSAFE("the stream is open (out, err or from_raw), and fread writes at most out.size() bytes of out") {
@@ -120,6 +123,7 @@ public:
 
   /** @brief Flushes buffered output; `error::io_error` when that fails. */
   result<void> flush() const noexcept {
+    RELOCO_FAULT_FAIL(fault::file_flush, error::no_space);
     int status = 0;
     RELOCO_UNSAFE("the stream is open (out, err or from_raw)") { status = std::fflush(file_.get()); }
     if (status != 0) {
@@ -178,6 +182,7 @@ public:
         return reloco::unexpected(error::invalid_argument); // C would see a shorter path
       }
     }
+    RELOCO_FAULT_FAIL(fault::file_open, error::permission_denied);
     std::FILE *file = nullptr;
     errno = 0;
     RELOCO_UNSAFE("unsafe_c_str is NUL-terminated and path outlives the call; the mode is a literal") {
@@ -193,6 +198,7 @@ public:
 
   /** @brief A temporary file, removed once closed (`std::tmpfile`). */
   [[nodiscard]] static result<owned_c_file> temporary() noexcept {
+    RELOCO_FAULT_FAIL(fault::file_open, error::permission_denied);
     std::FILE *file = nullptr;
     errno = 0;
     RELOCO_UNSAFE("tmpfile returns a stream the caller owns, or null") { file = std::tmpfile(); }
@@ -216,14 +222,14 @@ public:
   owned_c_file(owned_c_file &&other) noexcept : file_(std::exchange(other.file_, nullptr)) {}
   owned_c_file &operator=(owned_c_file &&other) noexcept {
     if (this != &other) {
-      (void)close();
+      (void)release();
       file_ = std::exchange(other.file_, nullptr);
     }
     return *this;
   }
   owned_c_file(const owned_c_file &) = delete;
   owned_c_file &operator=(const owned_c_file &) = delete;
-  ~owned_c_file() { (void)close(); }
+  ~owned_c_file() { (void)release(); }
 
   /** @brief Whether it still owns a stream (not moved from, closed or released). */
   [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(file_); }
@@ -238,6 +244,14 @@ public:
 
   /** @brief Closes the stream, reporting what `fclose` reports; a no-op without one. */
   result<void> close() noexcept {
+    const result<void> closed = release();
+    RELOCO_FAULT_FAIL(fault::file_close, error::no_space);
+    return closed;
+  }
+
+private:
+  /** Closes it. What ends without `close` has nobody to tell of an error, so there is no fault point here. */
+  result<void> release() noexcept {
     std::FILE *const file = std::exchange(file_, nullptr).get();
     if (file == nullptr) {
       return {};
@@ -251,7 +265,6 @@ public:
     return {};
   }
 
-private:
   RELOCO_UNSAFE("adopts file: callers pass an open FILE that nothing else closes")
   explicit owned_c_file(std::FILE *file) noexcept : file_(file) {}
 

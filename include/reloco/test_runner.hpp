@@ -103,6 +103,21 @@ struct summary {
  * the rows are, behind a `#`. */
 RELOCO_EXPORT RELOCO_API summary list(const run_options &options) noexcept;
 
+/** @brief How many fault points there are of those that `write_fault_points` was asked for. */
+struct fault_point_counts {
+  std::size_t failed{0}; ///< In one test at least.
+  std::size_t never{0};
+};
+
+/**
+ * @brief Prints each `RELOCO_FAULT_FAIL` of the program whose name fits one of @p patterns, such as
+ * `fault::*,my::*`, with how often it was reached and how often tests let it fail; at the end those that never
+ * failed. Nothing fits without `RELOCO_ENABLE_FAULT_INJECTION`.
+ *
+ * Call it after `run`. The names are as they stand in the code.
+ */
+RELOCO_EXPORT RELOCO_API fault_point_counts write_fault_points(const output &out, string_view patterns) noexcept;
+
 } // namespace reloco::test
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS

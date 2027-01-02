@@ -44,6 +44,7 @@ namespace detail {
   if (!is_c_text(path.view())) {
     return reloco::unexpected(error::invalid_argument);
   }
+  RELOCO_FAULT_FAIL(fault::path_open, error::permission_denied);
   RELOCO_UNSAFE("the path is NUL-terminated and outlives the call, and the descriptor is new") {
     return adopt(retry([&]() noexcept {
       return ::openat(dir, path.unsafe_c_str(), flags | O_CLOEXEC, static_cast<mode_t>(permissions));
@@ -55,6 +56,7 @@ namespace detail {
   if (!is_c_text(path.view())) {
     return reloco::unexpected(error::invalid_argument);
   }
+  RELOCO_FAULT_FAIL(fault::path_metadata, error::permission_denied);
   struct stat info = {};
   RELOCO_UNSAFE("the path is NUL-terminated and outlives the call, which fills info") {
     if (::fstatat(dir, path.unsafe_c_str(), &info, flags) != 0) {
@@ -68,6 +70,7 @@ inline result<void> create_directory_from(int dir, const string &path, unsigned 
   if (!is_c_text(path.view())) {
     return reloco::unexpected(error::invalid_argument);
   }
+  RELOCO_FAULT_FAIL(fault::path_create, error::no_space);
   RELOCO_UNSAFE("the path is NUL-terminated and outlives the call") {
     return check(::mkdirat(dir, path.unsafe_c_str(), static_cast<mode_t>(permissions)));
   }
@@ -77,6 +80,7 @@ inline result<void> remove_from(int dir, const string &path, int flags) noexcept
   if (!is_c_text(path.view())) {
     return reloco::unexpected(error::invalid_argument);
   }
+  RELOCO_FAULT_FAIL(fault::path_remove, error::permission_denied);
   RELOCO_UNSAFE("the path is NUL-terminated and outlives the call") {
     return check(::unlinkat(dir, path.unsafe_c_str(), flags));
   }
@@ -86,6 +90,7 @@ inline result<void> rename_from(int from_dir, const string &from, int to_dir, co
   if (!is_c_text(from.view()) || !is_c_text(to.view())) {
     return reloco::unexpected(error::invalid_argument);
   }
+  RELOCO_FAULT_FAIL(fault::path_rename, error::no_space);
   RELOCO_UNSAFE("both paths are NUL-terminated and outlive the call") {
     return check(::renameat(from_dir, from.unsafe_c_str(), to_dir, to.unsafe_c_str()));
   }
@@ -227,6 +232,7 @@ private:
     if (!fd) {
       return reloco::unexpected(fd.error());
     }
+    RELOCO_FAULT_FAIL(fault::fd_duplicate, error::too_many_open_files);
     // fdopendir takes over a descriptor, but only when it succeeds; it gets a copy, so fd always closes itself.
     const result<int> copy = posix_fd_system::duplicate(fd->borrow().as_raw());
     if (!copy) {

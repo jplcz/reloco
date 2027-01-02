@@ -864,13 +864,15 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     # compared with samples.txt. That one is not checked by the framework itself, which could be wrong in both.
     add_executable(jplcz_reloco_framework_tests
         tests/framework/test_cases.cpp tests/framework/test_checks.cpp tests/framework/test_faults.cpp
-        tests/framework/test_negative.cpp tests/framework/test_process.cpp tests/framework/test_short.cpp tests/framework/main.cpp)
+        tests/framework/test_fault_points.cpp tests/framework/test_negative.cpp tests/framework/test_process.cpp tests/framework/test_short.cpp tests/framework/main.cpp)
     target_link_libraries(jplcz_reloco_framework_tests PRIVATE jplcz_reloco ${CMAKE_DL_LIBS})
     jplcz_reloco_enable_warnings(jplcz_reloco_framework_tests)
     if(TARGET Threads::Threads)
         target_link_libraries(jplcz_reloco_framework_tests PRIVATE Threads::Threads)
     endif()
     reloco_discover_tests(jplcz_reloco_framework_tests FAULTS TEST_PREFIX "Framework.")
+    # Each fault point of the library fails in one of them, or this fails.
+    add_test(NAME Framework.FaultPoints COMMAND jplcz_reloco_framework_tests --only "points.*" --need-faults "fault::*")
     add_executable(jplcz_reloco_framework_samples
         tests/framework/samples.cpp tests/framework/samples_cases.cpp tests/framework/samples_faults.cpp
         tests/framework/samples_negative.cpp tests/framework/samples_process.cpp tests/framework/main.cpp)

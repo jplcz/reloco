@@ -65,6 +65,7 @@
 #include "detail/compat.hpp"
 #include "detail/shared_bytes.hpp"
 #include "error.hpp"
+#include "fault_points.hpp"
 #include "lifetime.hpp"
 #include "span.hpp"
 #include <atomic>
@@ -110,6 +111,7 @@ public:
     if (size > max_size) {
       return reloco::unexpected(error::allocation_failed);
     }
+    RELOCO_FAULT_FAIL(fault::memory_map, error::allocation_failed);
     const result<std::byte *> base = System::map_anonymous(size, map_protection::read_write, sharing);
     if (!base) {
       return reloco::unexpected(base.error());
@@ -236,6 +238,7 @@ private:
     if (size == 0) {
       return mapped_region(nullptr, 0, 0);
     }
+    RELOCO_FAULT_FAIL(fault::memory_map, error::allocation_failed);
     const auto lead = static_cast<std::size_t>(offset % System::page_size());
     const result<std::byte *> base = System::map_file(fd, offset - lead, lead + size, protection, sharing);
     if (!base) {

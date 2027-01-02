@@ -228,6 +228,7 @@ private:
       return reloco::unexpected(error::invalid_argument);
     }
     text.as_span().first(path.size()).copy_from(span<const char>(path));
+    RELOCO_FAULT_FAIL(fault::serial_open, error::permission_denied);
     RELOCO_UNSAFE("text ends with a NUL, as path is shorter than it; open returns a new descriptor") {
       return detail::adopt(
           detail::retry([&]() noexcept { return ::open(text.data(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC); }));

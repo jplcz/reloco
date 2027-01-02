@@ -138,9 +138,9 @@ RELOCO_TEST_EVERY_FAULT(threads, need_to_be_armed) {
     const auto started = threads.spawn([&t]() noexcept {
       RELOCO_CHECK_OK(send()); // this thread does not know the plan yet
       const auto armed = t.faults().on_this_thread();
-      RELOCO_CHECK_EQ(send().has_value(), t.round().failing.count == 0);
+      RELOCO_CHECK_EQ(send().has_value(), !t.round().failing.has(2));
     });
-    RELOCO_CHECK_OK(started);
+    RELOCO_CHECK_EQ(started.has_value(), !t.round().failing.has(1)); // to start it is a step as well
   });
   RELOCO_CHECK_OK(done);
 }
@@ -160,6 +160,15 @@ RELOCO_TEST(inject, the_call_with_a_number) {
   RELOCO_CHECK_ERROR(send(), error::connection_reset);
   RELOCO_CHECK_OK(send());
   RELOCO_CHECK_OK(receive());
+}
+
+RELOCO_TEST(inject, not_in_a_pause) {
+  RELOCO_INJECT(point::send, once());
+  {
+    const auto calm = t.faults().pause();
+    RELOCO_CHECK_OK(send());
+  }
+  RELOCO_CHECK_ERROR(send(), error::connection_reset, "and the call in the pause did not count");
 }
 
 RELOCO_TEST(inject, until_the_end_of_the_block) {

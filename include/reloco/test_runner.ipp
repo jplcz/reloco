@@ -532,4 +532,88 @@ RELOCO_API summary run(const run_options &options) noexcept {
   return sum;
 }
 
+namespace detail {
+
+#if defined(RELOCO_ENABLE_FAULT_INJECTION)
+
+/** @brief Whether @p a comes before @p b: by the file, the line and then the name. */
+inline bool is_before(const fault_site &a, const fault_site &b) noexcept {
+  const string_view file(a.file);
+  const string_view other_file(b.file);
+  if (file != other_file) {
+    return file < other_file;
+  }
+  return a.line != b.line ? a.line < b.line : string_view(a.tag) < string_view(b.tag);
+}
+
+/** @brief All records of one place together, as a template has one for each of its instances. */
+struct fault_counts {
+  fault_site site;
+  std::uint64_t reached{0};
+  std::uint64_t failed{0};
+};
+
+/** @brief The next place behind @p before in the order of `is_before`: needs no memory, as a sorted list would. */
+inline optional<fault_counts> next_fault_point(const optional<fault_counts> &before, string_view patterns) noexcept {
+  optional<fault_counts> best;
+  for (auto at = fault_record::first(); at.has_value(); at = at->next()) {
+    const fault_site &site = at->site();
+    if (!fits_one(patterns, site.tag) || (before.has_value() && !is_before(before->site, site))) {
+      continue;
+    }
+    if (!best.has_value() || is_before(site, best->site)) {
+      best = fault_counts{site};
+    }
+    if (!is_before(best->site, site)) { // the same place
+      best->reached += at->reached();
+      best->failed += at->failed();
+    }
+  }
+  return best;
+}
+
+/** @brief Prints those that failed, or those that did not. Gives their number. */
+inline std::size_t write_points(const output &out, string_view patterns, bool which_failed) noexcept {
+  std::size_t count = 0;
+  for (auto one = next_fault_point(nullopt, patterns); one.has_value(); one = next_fault_point(one, patterns)) {
+    if ((one->failed != 0) != which_failed) {
+      continue;
+    }
+    if (++count == 1) {
+      out.text(which_failed ? string_view("fault points that failed in a test:\n")
+                            : string_view("fault points that never failed:\n"));
+    }
+    write_place(out, place{one->site.file, one->site.line, {}});
+    out.text(one->site.tag);
+    if (one->reached == 0) {
+      out.text(", never reached\n");
+      continue;
+    }
+    out.text(", reached ");
+    out.number(one->reached);
+    if (which_failed) {
+      out.text(", failed ");
+      out.number(one->failed);
+    }
+    out.text("\n");
+  }
+  return count;
+}
+
+#endif
+
+} // namespace detail
+
+RELOCO_API fault_point_counts write_fault_points([[maybe_unused]] const output &out,
+                                                 [[maybe_unused]] string_view patterns) noexcept {
+#if defined(RELOCO_ENABLE_FAULT_INJECTION)
+  fault_point_counts counts;
+  counts.failed = detail::write_points(out, patterns, true);
+  counts.never = detail::write_points(out, patterns, false);
+  return counts;
+#else
+  return {};
+#endif
+}
+
 } // namespace reloco::test

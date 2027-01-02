@@ -69,6 +69,7 @@
 
 #include "../c_fd.hpp"
 #include "../error_errno.hpp"
+#include "../fault_points.hpp"
 #include "../inplace_function.hpp"
 #include "../lifetime.hpp"
 #include "../optional.hpp"
@@ -187,11 +188,13 @@ public:
       }
       ssize_t n = 0;
       if constexpr (Step::reads) {
+        RELOCO_FAULT_FAIL_AS(fault::async_read, result<value_type>, error::connection_reset);
         const span<std::byte> room = step_.room();
         RELOCO_UNSAFE("room is memory borrowed for the operation, and read writes at most room.size() bytes") {
           n = ::read(writer_.fd(), room.data(), room.size());
         }
       } else {
+        RELOCO_FAULT_FAIL_AS(fault::async_write, result<value_type>, error::connection_reset);
         n = writer_.write(step_.data());
       }
       if (n >= 0) {
@@ -220,6 +223,7 @@ public:
   explicit accept_op(int fd) noexcept : fd_(fd) {}
 
   [[nodiscard]] optional<result<owned_c_fd>> attempt() noexcept {
+    RELOCO_FAULT_FAIL_AS(fault::async_accept, result<value_type>, error::too_many_open_files);
     for (;;) {
       int c = -1;
       RELOCO_UNSAFE("accept with null address arguments writes nothing") {
@@ -268,6 +272,7 @@ public:
   [[nodiscard]] optional<result<void>> attempt() noexcept {
     if (!started_) {
       started_ = true;
+      RELOCO_FAULT_FAIL_AS(fault::async_connect, result<value_type>, error::connection_refused);
       int rc = 0;
       // addr_ holds a socket address of len_ bytes, one of the families async_connect accepts
 

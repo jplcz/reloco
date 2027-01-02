@@ -41,6 +41,7 @@ public:
       return reloco::unexpected(map.error());
     }
     if (!map->empty()) {
+      RELOCO_FAULT_FAIL(fault::memory_lock, error::allocation_failed);
       const span<std::byte> bytes = map->as_span();
       RELOCO_UNSAFE("bytes are pages of the live mapping; neither call changes them") {
         if (::mlock(bytes.data(), bytes.size()) != 0) {

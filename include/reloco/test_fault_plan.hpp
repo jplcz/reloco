@@ -80,6 +80,7 @@ public:
   [[nodiscard]] RELOCO_EXPORT RELOCO_API optional<fault> first_fault() const noexcept;
   [[nodiscard]] fault_range failing() const noexcept { return failing_; }
 
+  [[nodiscard]] bool is_paused() const noexcept { return pauses_.load(std::memory_order_acquire) != 0; }
   class pause_guard;
   /** @brief `const auto calm = t.faults().pause();`: until it is destroyed no step is counted, and none fails. For what
    * looks at the result of a test, and not for what is tested. */

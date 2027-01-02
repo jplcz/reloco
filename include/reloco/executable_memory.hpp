@@ -44,6 +44,7 @@
 #include "detail/compat.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "fault_points.hpp"
 #include "int_ops.hpp"
 #include "lifetime.hpp"
 #include "send_sync.hpp"
@@ -92,6 +93,7 @@ RELOCO_UNSAFE("const members change nothing, and the pages are lent out as the o
 public:
   [[nodiscard]] static result<code_mapping> try_create(std::size_t size) noexcept {
     RELOCO_ASSIGN_OR_RETURN(const std::size_t whole, code_pages<System>(size));
+    RELOCO_FAULT_FAIL(fault::code_map, error::allocation_failed);
     const result<std::byte *> at = System::map(whole);
     if (!at) {
       return reloco::unexpected(at.error());
@@ -220,6 +222,7 @@ public:
   /** @brief At least @p size zeroed bytes. `unsupported_operation` where the system cannot do this. */
   [[nodiscard]] static result<basic_live_code> try_create(std::size_t size) noexcept {
     RELOCO_ASSIGN_OR_RETURN(const std::size_t whole, detail::code_pages<System>(size));
+    RELOCO_FAULT_FAIL(fault::code_map, error::allocation_failed);
     const result<code_views> at = System::map_twice(whole);
     if (!at) {
       return reloco::unexpected(at.error());

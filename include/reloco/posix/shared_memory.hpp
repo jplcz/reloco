@@ -58,6 +58,7 @@ inline result<void> unlink_shared_memory(const string &name) noexcept {
   if (!detail::is_shared_memory_name(name.view())) {
     return reloco::unexpected(error::invalid_argument);
   }
+  RELOCO_FAULT_FAIL(fault::shared_memory_open, error::too_many_open_files);
   int fd = -1;
   RELOCO_UNSAFE("the name is NUL-terminated and outlives the call") {
     fd = ::shm_open(name.unsafe_c_str(), O_RDWR | O_CREAT | O_EXCL, static_cast<mode_t>(permissions));
@@ -80,6 +81,7 @@ inline result<void> unlink_shared_memory(const string &name) noexcept {
   if (!detail::is_shared_memory_name(name.view())) {
     return reloco::unexpected(error::invalid_argument);
   }
+  RELOCO_FAULT_FAIL(fault::shared_memory_open, error::too_many_open_files);
   RELOCO_UNSAFE("the name is NUL-terminated and outlives the call, and the descriptor is new") {
     return detail::adopt(::shm_open(name.unsafe_c_str(), writable ? O_RDWR : O_RDONLY, 0));
   }
@@ -97,6 +99,7 @@ inline result<void> unlink_shared_memory(const string &name) noexcept {
   if (!detail::is_c_text(label.view())) {
     return reloco::unexpected(error::invalid_argument);
   }
+  RELOCO_FAULT_FAIL(fault::shared_memory_open, error::too_many_open_files);
   int fd = -1;
   RELOCO_UNSAFE("the label is NUL-terminated and outlives the call") {
     fd = ::memfd_create(label.unsafe_c_str(), MFD_CLOEXEC | MFD_ALLOW_SEALING);

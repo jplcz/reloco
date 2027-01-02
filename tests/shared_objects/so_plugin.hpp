@@ -36,6 +36,7 @@
   attr void p##_current_thread(reloco::optional<reloco::thread_handle> *out) noexcept;                                 \
   attr bool p##_park_for(std::int64_t millis) noexcept;                                                                \
   attr int p##_fire_fault(int value) noexcept;                                                                         \
+  attr bool p##_can_fail() noexcept;                                                                                   \
   attr void p##_type_ids(reloco::type_id *shared, reloco::type_id *module_local,                                       \
                          reloco::type_id *module_local_ref) noexcept
 

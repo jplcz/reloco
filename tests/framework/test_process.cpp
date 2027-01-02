@@ -145,7 +145,7 @@ RELOCO_TEST(stops, with_threads) {
   RELOCO_CHECK(done);
 }
 
-/** Without memory nothing is started, and least of all with some of the arguments. */
+/** Without memory nothing is started, and least of all with some of the arguments. Nor if the system refuses it. */
 RELOCO_TEST_EVERY_FAULT(alone, needs_memory) {
   reloco::string said(t.calm_allocator());
   auto keep = [&said](string_view s) noexcept { (void)said.try_append(s); };
@@ -159,7 +159,13 @@ RELOCO_TEST_EVERY_FAULT(alone, needs_memory) {
   }
   if (t.faults().happened()) {
     RELOCO_CHECK(end == reloco::test::outcome::failed);
-    RELOCO_CHECK_EQ(said, "FAILED stops.says_lines\n  cannot start this program again: allocation_failed\n");
+    const auto fault = t.faults().first_fault();
+    RELOCO_REQUIRE(fault.has_value());
+    const string_view why = reloco::error_name(fault->why);
+    reloco::string wanted(t.calm_allocator());
+    RELOCO_REQUIRE_OK(wanted.try_append_all(string_view("FAILED stops.says_lines\n  cannot start this program again: "),
+                                            why, string_view("\n")));
+    RELOCO_CHECK_EQ(said, wanted);
   } else {
     RELOCO_CHECK(end == reloco::test::outcome::passed, said);
   }

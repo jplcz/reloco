@@ -8,17 +8,56 @@
  * signature comparison detail::fault_signature_matches (see
  * fault_injection.hpp). Included from fault_injection.hpp itself, inside
  * namespace reloco, only when RELOCO_ENABLE_FAULT_INJECTION is defined,
- * the shared-stack design is in effect (RELOCO_FAULT_INJECTION_UNLIMITED_TLS
- * == 0, always the case under RELOCO_SHARED) and
- * RELOCO_SHARED_PROVIDE_DEFINITIONS is 1 (see reloco/detail/compat.hpp).
+ * and RELOCO_SHARED_PROVIDE_DEFINITIONS is 1 (see reloco/detail/compat.hpp).
  * Never included directly.
  *
- * Under RELOCO_SHARED the root slot below is therefore instantiated only in
+ * The root slot is for the shared-stack design (RELOCO_FAULT_INJECTION_UNLIMITED_TLS
+ * == 0, always the case under RELOCO_SHARED). Under RELOCO_SHARED it is therefore instantiated only in
  * the RELOCO_SHARED_BUILD translation unit: every module of the program
  * reaches the one per-thread stack through these two exported functions,
  * instead of each shared object getting its own private copy of the slot.
  */
 
+namespace detail {
+
+/** @brief The list of all fault points: it only grows, at its beginning. */
+struct RELOCO_SYNC RELOCO_UNSAFE("its one member is atomic") fault_record_list {
+  mutable std::atomic<const fault_record *> first{nullptr};
+};
+
+inline const fault_record_list &all_fault_records() noexcept {
+  static const fault_record_list all{};
+  return all;
+}
+
+/** @brief What @p at points to. */
+inline optional<const fault_record &> to_fault_record(const std::atomic<const fault_record *> &at) noexcept {
+  const fault_record *const record = at.load(std::memory_order_acquire);
+  if (record == nullptr) {
+    return nullopt;
+  }
+  RELOCO_UNSAFE("only add() puts something there: a static object") { return *record; }
+}
+
+} // namespace detail
+
+RELOCO_API optional<const fault_record &> fault_record::first() noexcept {
+  return detail::to_fault_record(detail::all_fault_records().first);
+}
+RELOCO_API optional<const fault_record &> fault_record::next() const noexcept { return detail::to_fault_record(next_); }
+
+RELOCO_UNSAFE("callers give a static object, and only once")
+RELOCO_API bool fault_record::add(const fault_record &record) noexcept {
+  std::atomic<const fault_record *> &first = detail::all_fault_records().first;
+  const fault_record *before = first.load(std::memory_order_relaxed);
+  do {
+    record.next_.store(before, std::memory_order_relaxed);
+  } while (!first.compare_exchange_weak(before, std::addressof(record), std::memory_order_release,
+                                        std::memory_order_relaxed));
+  return true;
+}
+
+#if !RELOCO_FAULT_INJECTION_UNLIMITED_TLS
 namespace detail {
 
 /** @brief Tag identifying the single, program-wide thread-local slot
@@ -59,3 +98,4 @@ RELOCO_API bool fault_signature_matches(span<const type_id> have, span<const typ
 }
 
 } // namespace detail
+#endif

@@ -102,6 +102,7 @@
 #include "detail/compat.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "fault_points.hpp"
 #include "function.hpp"
 #include "hint.hpp"
 #include "inline_string.hpp"
@@ -614,17 +615,16 @@ result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc RELOCO_LIFETIM
   auto slot = try_allocate_combined_shared<thread_result_slot<R>>(alloc);
   if (!slot)
     return reloco::unexpected(slot.error());
-  auto entry =
-      function<void()>::try_allocate(alloc, [out = *slot, captured_f = std::forward<F>(f)]() mutable noexcept {
-        if constexpr (std::is_void_v<R>) {
-          captured_f();
-        } else {
-          RELOCO_UNSAFE("only this thread writes the value, before it sets finished; join() reads it after joining") {
-            out->value.get().emplace(captured_f());
-          }
-        }
-        out->finished.store(true, std::memory_order_release);
-      });
+  auto entry = function<void()>::try_allocate(alloc, [out = *slot, captured_f = std::forward<F>(f)]() mutable noexcept {
+    if constexpr (std::is_void_v<R>) {
+      captured_f();
+    } else {
+      RELOCO_UNSAFE("only this thread writes the value, before it sets finished; join() reads it after joining") {
+        out->value.get().emplace(captured_f());
+      }
+    }
+    out->finished.store(true, std::memory_order_release);
+  });
   if (!entry)
     return reloco::unexpected(entry.error());
   auto spawned = start(std::move(*entry));

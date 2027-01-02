@@ -19,6 +19,7 @@
 
 #include "../array.hpp"
 #include "../expected.hpp"
+#include "../fault_points.hpp"
 #include "../lifetime.hpp"
 #include "../markers.hpp"
 #include "../optional.hpp"
@@ -109,6 +110,7 @@ public:
     if (!given) {
       return reloco::unexpected(given.error());
     }
+    RELOCO_FAULT_FAIL(fault::library_open, error::not_found);
     const bool has_directory = path.view().find_first_of("/\\") != string_view::npos;
     HMODULE handle = nullptr;
     RELOCO_UNSAFE("the names end with a NUL, and buffers go with their sizes; the caller trusts the library") {

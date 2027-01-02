@@ -143,6 +143,16 @@ SO_PLUGIN_EXPORT void SO_FN(type_ids)(reloco::type_id *shared, reloco::type_id *
   }
 }
 
+namespace {
+reloco::result<void> may_fail() noexcept {
+  RELOCO_FAULT_FAIL(so_test::cross_module_failure, reloco::error::io_error);
+  return {};
+}
+} // namespace
+
+/** Whether the fault point in this module let it pass. */
+SO_PLUGIN_EXPORT bool SO_FN(can_fail)() noexcept { return may_fail().has_value(); }
+
 SO_PLUGIN_EXPORT int SO_FN(fire_fault)(int value) noexcept {
   RELOCO_FAULT_POINT_ARGS(so_test::cross_module_fault, value);
   return value;

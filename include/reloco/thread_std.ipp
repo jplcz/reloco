@@ -20,6 +20,7 @@
 // becomes a terminating call anyway, so there is nothing left for reloco
 // to translate.
 RELOCO_API result<thread> thread::try_spawn(function<void()> &&entry, allocator_ref alloc) noexcept {
+  RELOCO_FAULT_FAIL(fault::thread_start, error::resource_exhausted);
   (void)alloc; // Unused: std::thread manages its own internal storage.
 #if RELOCO_HAS_EXCEPTIONS
   try {
@@ -61,6 +62,7 @@ inline void apply_thread_name_std(RELOCO_MAYBE_UNUSED thread &t,
 
 RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allocator_ref alloc,
                                                   optional<std::size_t> stack_size, inline_string<15> name) noexcept {
+  RELOCO_FAULT_FAIL(fault::thread_start, error::resource_exhausted);
   (void)alloc; // Unused: std::thread manages its own internal storage.
   if (stack_size.has_value())
     return reloco::unexpected(error::unsupported_operation);

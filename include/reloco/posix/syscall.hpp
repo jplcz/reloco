@@ -11,6 +11,7 @@
 #include "../c_fd.hpp"
 #include "../detail/compat.hpp"
 #include "../error.hpp"
+#include "../fault_points.hpp"
 #include "../lifetime.hpp"
 #include "../string.hpp"
 #include "../string_view.hpp"

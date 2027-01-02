@@ -62,6 +62,7 @@ private:
   explicit file_lock(owned_c_fd &file RELOCO_LIFETIMEBOUND) noexcept : file_(file) {}
 
   static result<file_lock> lock(owned_c_fd &file RELOCO_LIFETIMEBOUND, int operation) noexcept {
+    RELOCO_FAULT_FAIL(fault::file_lock, error::resource_exhausted);
     const int fd = file.borrow().as_raw();
     if (const result<void> r = detail::check(detail::retry([&]() noexcept { return ::flock(fd, operation); })); !r) {
       return reloco::unexpected(r.error());

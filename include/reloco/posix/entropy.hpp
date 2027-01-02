@@ -24,6 +24,7 @@ namespace reloco::posix {
 /** @brief Fills @p out from the system's generator, waiting early in boot until it is seeded (`getentropy`). */
 [[nodiscard]] inline result<void> fill_random(span<std::byte> out) noexcept {
   constexpr std::size_t most = 256; // what one getentropy call gives
+  RELOCO_FAULT_FAIL(fault::random_fill, error::io_error);
   while (!out.empty()) {
     const span<std::byte> part = out.first(out.size() < most ? out.size() : most);
     RELOCO_UNSAFE("getentropy writes part.size() bytes to part") {

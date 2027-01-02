@@ -36,6 +36,7 @@
 #include "../duration.hpp"
 #include "../error.hpp"
 #include "../expected.hpp"
+#include "../fault_points.hpp"
 #include "../lifetime.hpp"
 #include "../net/address.hpp"
 #include "../net/detail/raw_address.hpp"
@@ -146,6 +147,7 @@ template <typename Value>
 
 /** @brief A new socket for overlapped I/O, which child processes do not inherit. */
 [[nodiscard]] inline result<owned_socket> make_socket(int family, int type) noexcept {
+  RELOCO_FAULT_FAIL(fault::socket_create, error::too_many_open_files);
   if (auto r = start_winsock(); !r) {
     return reloco::unexpected(r.error());
   }
@@ -159,11 +161,13 @@ template <typename Value>
 }
 
 [[nodiscard]] inline result<void> bind_to(socket_ref s, const raw_address &address) noexcept {
+  RELOCO_FAULT_FAIL(fault::socket_bind, error::address_in_use);
   return check(address.pass([&](const struct sockaddr *to, socklen_t length) noexcept {
     RELOCO_UNSAFE("to is an address of length bytes") { return ::bind(s.as_raw(), to, length); }
   }));
 }
 [[nodiscard]] inline result<void> connect_to(socket_ref s, const raw_address &address) noexcept {
+  RELOCO_FAULT_FAIL(fault::socket_connect, error::connection_refused);
   return check(address.pass([&](const struct sockaddr *to, socklen_t length) noexcept {
     RELOCO_UNSAFE("to is an address of length bytes") { return ::connect(s.as_raw(), to, length); }
   }));
@@ -257,6 +261,7 @@ class stream_socket : public socket_base {
 public:
   /** @brief Reads up to `out.size()` bytes; 0 once the peer has finished writing. */
   result<std::size_t> read(span<std::byte> out) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_read, error::connection_reset);
     RELOCO_UNSAFE("recv writes at most out.size() bytes of out") {
       return byte_count(::recv(borrow().as_raw(), reinterpret_cast<char *>(out.data()), clamp(out.size()), 0));
     }
@@ -279,6 +284,7 @@ public:
 
   /** @brief Writes up to `bytes.size()` bytes; returns how many. */
   result<std::size_t> write(span<const std::byte> bytes) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_write, error::connection_reset);
     RELOCO_UNSAFE("send reads at most bytes.size() bytes of bytes") {
       return byte_count(
           ::send(borrow().as_raw(), reinterpret_cast<const char *>(bytes.data()), clamp(bytes.size()), 0));
@@ -328,6 +334,7 @@ protected:
   if (auto r = detail::start_winsock(); !r) {
     return reloco::unexpected(r.error());
   }
+  RELOCO_FAULT_FAIL(fault::name_resolve, error::try_again);
   struct addrinfo hints = {};
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM; // or every address comes once for each type
@@ -466,6 +473,7 @@ public:
 
   /** @brief Waits for a connection. */
   [[nodiscard]] result<tcp_connection> accept() const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_accept, error::too_many_open_files);
     detail::raw_address raw;
     const SOCKET s = raw.receive([&](struct sockaddr *from, socklen_t *length) noexcept {
       RELOCO_UNSAFE("accept writes at most *length bytes of from") { return ::accept(borrow().as_raw(), from, length); }
@@ -511,6 +519,7 @@ public:
 
   /** @brief Sends @p bytes as one datagram; `error::message_too_large` if they do not fit. */
   result<std::size_t> send_to(span<const std::byte> bytes, const socket_address &to) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_write, error::connection_reset);
     const detail::raw_address raw(to);
     return detail::byte_count(raw.pass([&](const struct sockaddr *address, socklen_t length) noexcept {
       RELOCO_UNSAFE("sendto reads bytes.size() bytes of bytes and length bytes of address") {
@@ -522,6 +531,7 @@ public:
 
   /** @brief Receives one datagram; what does not fit in @p out is lost. */
   [[nodiscard]] result<datagram> receive_from(span<std::byte> out) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_read, error::connection_reset);
     detail::raw_address raw;
     int n = raw.receive([&](struct sockaddr *address, socklen_t *length) noexcept {
       RELOCO_UNSAFE("recvfrom writes at most out.size() bytes of out and *length bytes of address") {

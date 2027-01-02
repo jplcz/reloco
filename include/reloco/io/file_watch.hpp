@@ -56,6 +56,7 @@
 #include "../array.hpp"
 #include "../error.hpp"
 #include "../expected.hpp"
+#include "../fault_points.hpp"
 #include "../lifetime.hpp"
 #include "../optional.hpp"
 #include "../send_sync.hpp"

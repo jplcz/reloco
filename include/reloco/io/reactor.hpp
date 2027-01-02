@@ -92,6 +92,7 @@
 #include "../detail/assert.hpp"
 #include "../duration.hpp"
 #include "../error.hpp"
+#include "../fault_points.hpp"
 #include "../inplace_function.hpp"
 #include "../instant.hpp"
 #include "../intrusive_rbtree.hpp"
@@ -1500,6 +1501,7 @@ public:
     if (open_) {
       return reloco::unexpected(error::busy);
     }
+    RELOCO_FAULT_FAIL(fault::reactor_open, error::too_many_open_files);
     RELOCO_RETURN_IF_ERROR(Platform::open(backend_));
     open_ = true;
     return {};
@@ -1970,6 +1972,13 @@ private:
     }
   }
 
+  /** @brief `Platform::attach`, which a test may let fail. */
+  result<void> attach_watch(watch &w, typename Platform::source_type source, interest what,
+                            trigger how) const noexcept {
+    RELOCO_FAULT_FAIL(fault::reactor_watch, error::resource_exhausted);
+    return Platform::attach(backend_, w, source, what, how);
+  }
+
   result<void> arm_watch(watch &w, typename Platform::source_type source, interest what, trigger how) const noexcept {
     guard g(lock_);
     if (w.attached_) {
@@ -1996,7 +2005,7 @@ private:
     w.attached_ = true;
     w.armed_ = true;
     core_.add_work();
-    if (auto r = Platform::attach(backend_, w, source, what, how); !r) {
+    if (auto r = attach_watch(w, source, what, how); !r) {
       RELOCO_UNSAFE("w is a watch of this reactor (bound just above), so remove_node may take it out of the queues") {
         (void)remove_node(w);
       }
@@ -2027,6 +2036,7 @@ private:
       core_.add_work();
       trace_wait_begin(w);
     }
+    RELOCO_FAULT_FAIL(fault::reactor_watch, error::resource_exhausted);
     return Platform::modify(backend_, w, what, w.trigger_);
   }
 
@@ -2481,11 +2491,17 @@ private:
     }
   }
 
+  /** @brief `Platform::wait`, which a test may let fail. */
+  result<void> wait_for_events(const optional<reloco::instant> &deadline) const noexcept {
+    RELOCO_FAULT_FAIL(fault::reactor_wait, error::io_error);
+    return Platform::wait(backend_, deadline);
+  }
+
   /** @brief Sleeps in the platform with the lock released; this thread is the one in `wait`. */
   [[nodiscard]] result<void> platform_wait(guard &g, const optional<reloco::instant> &deadline) const noexcept {
     polling_ = true;
     g.unlock();
-    auto r = Platform::wait(backend_, deadline);
+    auto r = wait_for_events(deadline);
     g.lock();
     polling_ = false;
     ++wait_cycle_;

@@ -26,6 +26,7 @@
 #include "../array.hpp"
 #include "../error.hpp"
 #include "../expected.hpp"
+#include "../fault_points.hpp"
 #include "../lifetime.hpp"
 #include "../serial_settings.hpp"
 #include "../span.hpp"
@@ -50,6 +51,7 @@ public:
     }
     text.as_span().first(devices.size()).copy_from(span<const char>(devices));
     text.as_span().subspan(devices.size(), name.size()).copy_from(span<const char>(name));
+    RELOCO_FAULT_FAIL(fault::serial_open, error::permission_denied);
     RELOCO_UNSAFE("text ends with a NUL, as it is longer than what was copied; the handle is new") {
       const HANDLE h = ::CreateFileA(text.data(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                                      FILE_FLAG_OVERLAPPED, nullptr);

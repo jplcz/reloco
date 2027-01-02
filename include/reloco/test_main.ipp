@@ -23,7 +23,7 @@ namespace reloco::test {
 namespace detail {
 
 /** @brief The options of a program of tests. */
-inline constexpr array<command_option, 18> program_options{{
+inline constexpr array<command_option, 20> program_options{{
     {"--list", "-l", "", "Only print the names of the tests"},
     {"--only", "-o", "PATTERNS", "Run those that fit one of these, such as \"vector.*,list.grows\""},
     {"--except", "-x", "PATTERNS", "Do not run those that fit one of these"},
@@ -37,6 +37,8 @@ inline constexpr array<command_option, 18> program_options{{
     {"--update", "", "", "Write the expected answers of the tests over folders again"},
     {"--each-alone", "-e", "", "Run each test in a process of its own, so that a crash ends only one"},
     {"--limit", "", "SECONDS", "Such a process is ended after that time: 300"},
+    {"--faults", "", "PATTERNS", "Print what tests did with the fault points that fit one of these, such as \"my::*\""},
+    {"--need-faults", "", "PATTERNS", "The same, and it is a failure if one of them never failed"},
     {"--junit", "-j", "FILE", "Write a report for a CI system"},
     {"--child", "", "N", "Given to the processes that a program of tests starts: no window waits for an answer there"},
     {"--stops-at", "", "N", "Given to those of RELOCO_CHECK_STOPS"},
@@ -191,6 +193,12 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   const auto alone = [&options](const test_case &test, optional<std::size_t> row, const output &out) noexcept {
     return detail::run_alone(test, row, options, out);
   };
+  const bool needs_faults = given.has("--need-faults");
+  const auto patterns = given.value_of(needs_faults ? string_view("--need-faults") : string_view("--faults"));
+  if (patterns && given.has("--each-alone")) {
+    detail::put_text("with --each-alone nobody knows what the other processes reached, so there are no --faults\n");
+    return wrong_usage;
+  }
   run_options all = options;
   if (given.has("--each-alone")) {
     if (!options.again.possible) {
@@ -199,14 +207,31 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
     }
     all.instead = alone;
   }
+  const auto finish = [&](int code) noexcept {
+    if (!patterns) {
+      return code;
+    }
+    const output out(options.out);
+#if defined(RELOCO_ENABLE_FAULT_INJECTION)
+    const fault_point_counts points = write_fault_points(out, *patterns);
+    if (points.failed == 0 && points.never == 0) {
+      out.text("no fault point fits --faults or --need-faults\n");
+      return wrong_usage;
+    }
+    return code == 0 && needs_faults && points.never != 0 ? 1 : code;
+#else
+    out.text("this program has no fault points: it was built without RELOCO_ENABLE_FAULT_INJECTION\n");
+    return wrong_usage;
+#endif
+  };
   const auto file = given.value_of("--junit");
   if (!file) {
-    return run(all).exit_code();
+    return finish(run(all).exit_code());
   }
   junit_report junit(memory);
   auto add = [&junit](const test_report &one) noexcept { junit.add(one); };
   all.report = add;
-  const int code = run(all).exit_code();
+  const int code = finish(run(all).exit_code());
   if (const auto written = junit.write(*file); !written) {
     detail::put_text("cannot write the report: ");
     detail::put_text(error_name(written.error()));

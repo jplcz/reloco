@@ -16,6 +16,7 @@
 #include <reloco/posix/filesystem.hpp>
 #include <reloco/string.hpp>
 #include <reloco/string_view.hpp>
+#include <reloco/test_faults.hpp>
 #include <reloco/test_files.hpp>
 #include <reloco/test_negative.hpp>
 #include <reloco/toml.hpp>
@@ -108,9 +109,10 @@ RELOCO_TEST_REJECTS(toml, refuses, bad_toml) {
   return {doc, at(where.line, where.column)};
 }
 
-RELOCO_TEST_FILES(toml, says_where_it_is_wrong, "broken_toml") {
+/** Says whether @p input is a TOML document, or where it is none. */
+void say_what_is_wrong(string_view input, reloco::allocator_ref memory, const reloco::test::output &answer) noexcept {
   reloco::toml_location where;
-  const auto doc = reloco::toml_document::parse(input, t.allocator(), where);
+  const auto doc = reloco::toml_document::parse(input, memory, where);
   if (doc) {
     answer.text("accepted");
     return;
@@ -118,6 +120,18 @@ RELOCO_TEST_FILES(toml, says_where_it_is_wrong, "broken_toml") {
   reloco::test::show<reloco::test::text_place>::write(answer, at(where.line, where.column));
   answer.text(": ");
   answer.text(reloco::error_name(doc.error()));
+}
+
+RELOCO_TEST_FILES(toml, says_where_it_is_wrong, "broken_toml") { say_what_is_wrong(input, t.allocator(), answer); }
+
+/** That the framework reads the folder is no step of the test, so no fault can happen there. */
+RELOCO_TEST_EVERY_FAULT(files, are_read_in_peace) {
+  const auto body = [&t](string_view input, const reloco::test::output &answer) noexcept {
+    say_what_is_wrong(input, t.calm_allocator(), answer);
+  };
+  reloco::test::detail::check_folder(t, {__FILE__, __LINE__, {}}, "broken_toml", body);
+  RELOCO_CHECK_EQ(t.faults().steps(), 0U);
+  RELOCO_CHECK_EQ(t.faults().step("the only one").has_value(), t.round().failing.count == 0);
 }
 
 RELOCO_TEST_REJECTS(numbers, refused, bad_numbers) { return row.text.template try_parse<std::uint8_t>(); }

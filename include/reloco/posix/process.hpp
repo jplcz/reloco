@@ -416,6 +416,7 @@ public:
     }
 #endif
 
+    RELOCO_FAULT_FAIL(fault::process_start, error::resource_exhausted);
     pid_t pid = -1;
     RELOCO_UNSAFE("the pointers are to NUL-terminated strings of this object and of the environment, which outlive the "
                   "call; posix_spawnp does not write to them, and both arrays end with a null pointer") {

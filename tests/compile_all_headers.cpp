@@ -118,6 +118,7 @@
 #include <reloco/external_vector.hpp>
 #include <reloco/fault_injection.hpp>
 #include <reloco/fault_injection_patterns.hpp>
+#include <reloco/fault_points.hpp>
 #include <reloco/fft.hpp>
 #include <reloco/filter.hpp>
 #include <reloco/firmware_update.hpp>

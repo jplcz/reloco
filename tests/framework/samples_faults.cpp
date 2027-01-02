@@ -13,6 +13,8 @@
 
 #include <atomic>
 
+struct lonely_point {};
+
 namespace {
 
 using reloco::error;
@@ -47,6 +49,12 @@ result<void> save(const reloco::test::context &t, pair_of_numbers &disk, int val
 }
 
 } // namespace
+
+/** No test comes here, and --faults says so. */
+inline result<void> nobody_calls_this() noexcept {
+  RELOCO_FAULT_FAIL(lonely_point, error::connection_reset);
+  return {};
+}
 
 RELOCO_TEST_EVERY_FAULT(faults, only_if_all_fail) {
   pair_of_numbers disk;

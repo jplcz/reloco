@@ -42,6 +42,7 @@
 #include "detail/compat.hpp"
 #include "detail/read_to_end.hpp"
 #include "error.hpp"
+#include "fault_points.hpp"
 #include "fmt.hpp"
 #include "lifetime.hpp"
 #include "phantom_borrow.hpp"
@@ -191,7 +192,10 @@ public:
   [[nodiscard]] int as_raw() const noexcept { return fd_; }
 
   /** @brief Reads up to `out.size()` bytes into @p out; 0 at the end of the file. */
-  result<std::size_t> read(span<std::byte> out) const noexcept { return System::read(fd_, out); }
+  result<std::size_t> read(span<std::byte> out) const noexcept {
+    RELOCO_FAULT_FAIL(fault::fd_read, error::io_error);
+    return System::read(fd_, out);
+  }
 
   /**
    * @brief Reads to the end, appending to @p out (Rust's `Read::read_to_end`); the bytes appended. Each read goes
@@ -202,7 +206,10 @@ public:
   }
 
   /** @brief Writes up to `bytes.size()` bytes; returns how many were written. */
-  result<std::size_t> write(span<const std::byte> bytes) const noexcept { return System::write(fd_, bytes); }
+  result<std::size_t> write(span<const std::byte> bytes) const noexcept {
+    RELOCO_FAULT_FAIL(fault::fd_write, error::no_space);
+    return System::write(fd_, bytes);
+  }
 
   /**
    * @brief Writes all of @p bytes, trying again after `error::interrupted`; `error::io_error` when a write takes
@@ -210,7 +217,7 @@ public:
    */
   result<void> write_all(span<const std::byte> bytes) const noexcept {
     while (!bytes.empty()) {
-      const result<std::size_t> n = System::write(fd_, bytes);
+      const result<std::size_t> n = write(bytes);
       if (!n) {
         if (n.error() == error::interrupted) {
           continue;
@@ -233,6 +240,7 @@ public:
    * `FileExt::read_at`); 0 at the end of the file.
    */
   result<std::size_t> read_at(std::uint64_t offset, span<std::byte> out) const noexcept {
+    RELOCO_FAULT_FAIL(fault::fd_read, error::io_error);
     return uninterrupted([&]() noexcept { return System::read_at(fd_, offset, out); });
   }
 
@@ -257,6 +265,7 @@ public:
 
   /** @brief Writes up to `bytes.size()` bytes at @p offset, leaving the file position alone (`pwrite`). */
   result<std::size_t> write_at(std::uint64_t offset, span<const std::byte> bytes) const noexcept {
+    RELOCO_FAULT_FAIL(fault::fd_write, error::no_space);
     return uninterrupted([&]() noexcept { return System::write_at(fd_, offset, bytes); });
   }
 
@@ -277,31 +286,41 @@ public:
   }
 
   /** @brief Moves the file position, which duplicates of the descriptor share; the new position from the start. */
-  result<std::uint64_t> seek(seek_from position) const noexcept { return System::seek(fd_, position); }
+  result<std::uint64_t> seek(seek_from position) const noexcept {
+    RELOCO_FAULT_FAIL(fault::fd_seek, error::io_error);
+    return System::seek(fd_, position);
+  }
 
   /** @brief The size, kind, permissions, ... of the open file. */
-  [[nodiscard]] result<file_metadata> metadata() const noexcept { return System::metadata(fd_); }
+  [[nodiscard]] result<file_metadata> metadata() const noexcept {
+    RELOCO_FAULT_FAIL(fault::fd_metadata, error::io_error);
+    return System::metadata(fd_);
+  }
 
   /**
    * @brief Truncates the file to @p size bytes or extends it with zeros (Rust's `File::set_len`). Shrinking a file
    * that is mapped makes touching the lost pages raise `SIGBUS` (see memory_map.hpp).
    */
   result<void> set_size(std::uint64_t size) const noexcept {
+    RELOCO_FAULT_FAIL(fault::fd_resize, error::no_space);
     return uninterrupted([&]() noexcept { return System::set_size(fd_, size); });
   }
 
   /** @brief Waits until the file's contents and metadata are on the storage device. */
   result<void> sync_all() const noexcept {
+    RELOCO_FAULT_FAIL(fault::fd_sync, error::io_error);
     return uninterrupted([&]() noexcept { return System::sync(fd_, true); });
   }
 
   /** @brief As `sync_all`, but may skip metadata not needed to read the contents back. */
   result<void> sync_data() const noexcept {
+    RELOCO_FAULT_FAIL(fault::fd_sync, error::io_error);
     return uninterrupted([&]() noexcept { return System::sync(fd_, false); });
   }
 
   /** @brief A new descriptor for the same open file, sharing its position (Rust's `File::try_clone`). */
   [[nodiscard]] result<basic_owned_c_fd<System>> try_clone() const noexcept {
+    RELOCO_FAULT_FAIL(fault::fd_duplicate, error::too_many_open_files);
     const result<int> fd = System::duplicate(fd_);
     if (!fd) {
       return reloco::unexpected(fd.error());
@@ -377,6 +396,7 @@ public:
         return reloco::unexpected(error::invalid_argument); // the system would see a shorter path
       }
     }
+    RELOCO_FAULT_FAIL(fault::fd_open, error::permission_denied);
     result<int> fd = reloco::unexpected(error::io_error);
     RELOCO_UNSAFE("unsafe_c_str is NUL-terminated, and path outlives the call") {
       fd = System::open(path.unsafe_c_str(), options);
@@ -391,23 +411,24 @@ public:
 
   /** @brief Takes ownership of @p fd, which must not be negative. */
   RELOCO_UNSAFE("callers pass an open descriptor that nothing else closes")
-  [[nodiscard]] static basic_owned_c_fd from_raw(int fd) noexcept { RELOCO_UNSAFE("callers pass an open descriptor that nothing else closes") {
-    RELOCO_ASSERT(fd >= 0, "owned_c_fd::from_raw: negative descriptor");
-    return basic_owned_c_fd(fd);
+  [[nodiscard]] static basic_owned_c_fd from_raw(int fd) noexcept {
+    RELOCO_UNSAFE("callers pass an open descriptor that nothing else closes") {
+      RELOCO_ASSERT(fd >= 0, "owned_c_fd::from_raw: negative descriptor");
+      return basic_owned_c_fd(fd);
+    }
   }
-}
 
   basic_owned_c_fd(basic_owned_c_fd &&other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
   basic_owned_c_fd &operator=(basic_owned_c_fd &&other) noexcept {
     if (this != &other) {
-      (void)close();
+      (void)release();
       fd_ = std::exchange(other.fd_, -1);
     }
     return *this;
   }
   basic_owned_c_fd(const basic_owned_c_fd &) = delete;
   basic_owned_c_fd &operator=(const basic_owned_c_fd &) = delete;
-  ~basic_owned_c_fd() { (void)close(); }
+  ~basic_owned_c_fd() { (void)release(); }
 
   /** @brief Whether it still owns a descriptor (not moved from or closed). */
   [[nodiscard]] explicit operator bool() const noexcept { return fd_ >= 0; }
@@ -420,6 +441,14 @@ public:
 
   /** @brief Closes the descriptor, reporting what `System::close` reports; a no-op without one. */
   result<void> close() noexcept {
+    const result<void> closed = release();
+    RELOCO_FAULT_FAIL(fault::fd_close, error::io_error);
+    return closed;
+  }
+
+private:
+  /** Closes it. What ends without `close` has nobody to tell of an error, so there is no fault point here. */
+  result<void> release() noexcept {
     const int fd = std::exchange(fd_, -1);
     if (fd < 0) {
       return {};
@@ -427,7 +456,6 @@ public:
     return System::close(fd);
   }
 
-private:
   RELOCO_UNSAFE("adopts fd: callers pass an open descriptor that nothing else closes")
   explicit basic_owned_c_fd(int fd) noexcept : fd_(fd) {}
 

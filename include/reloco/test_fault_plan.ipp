@@ -11,7 +11,7 @@ namespace reloco::test {
 
 RELOCO_API result<void> fault_plan::step(const char *RELOCO_STATIC_STR what, error why,
                                          call_location_ref where) const noexcept {
-  if (pauses_.load(std::memory_order_acquire) != 0) {
+  if (is_paused()) {
     return {};
   }
   const std::uint64_t number = steps_.fetch_add(1, std::memory_order_acq_rel) + 1;

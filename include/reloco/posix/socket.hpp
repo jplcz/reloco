@@ -98,6 +98,7 @@ template <typename Value>
 }
 
 [[nodiscard]] RELOCO_NOINLINE inline result<owned_c_fd> make_socket(int family, int type) noexcept {
+  RELOCO_FAULT_FAIL(fault::socket_create, error::too_many_open_files);
 #if defined(SOCK_CLOEXEC)
   type |= SOCK_CLOEXEC;
 #endif
@@ -105,12 +106,14 @@ template <typename Value>
 }
 
 [[nodiscard]] RELOCO_NOINLINE inline result<void> bind_to(c_fd fd, const raw_address &address) noexcept {
+  RELOCO_FAULT_FAIL(fault::socket_bind, error::address_in_use);
   return check(address.pass([&](const struct sockaddr *to, socklen_t length) noexcept {
     RELOCO_UNSAFE("to is an address of length bytes") { return ::bind(fd.as_raw(), to, length); }
   }));
 }
 
 [[nodiscard]] inline result<void> connect_to(c_fd fd, const raw_address &address) noexcept {
+  RELOCO_FAULT_FAIL(fault::socket_connect, error::connection_refused);
   const int r = address.pass([&](const struct sockaddr *to, socklen_t length) noexcept {
     RELOCO_UNSAFE("to is an address of length bytes") { return ::connect(fd.as_raw(), to, length); }
   });
@@ -142,6 +145,7 @@ template <typename Value>
 
 /** @brief Begins to connect without waiting; `take_error` tells the outcome once @p fd is ready for writing. */
 [[nodiscard]] inline result<void> start_connect_to(c_fd fd, const raw_address &address) noexcept {
+  RELOCO_FAULT_FAIL(fault::socket_connect, error::connection_refused);
   const int r = address.pass([&](const struct sockaddr *to, socklen_t length) noexcept {
     RELOCO_UNSAFE("to is an address of length bytes") { return ::connect(fd.as_raw(), to, length); }
   });
@@ -153,6 +157,7 @@ template <typename Value>
 
 /** @brief Two Unix sockets of @p type connected to each other. */
 [[nodiscard]] inline result<std::pair<owned_c_fd, owned_c_fd>> make_socket_pair(int type) noexcept {
+  RELOCO_FAULT_FAIL(fault::socket_create, error::too_many_open_files);
 #if defined(SOCK_CLOEXEC)
   type |= SOCK_CLOEXEC;
 #endif
@@ -176,6 +181,7 @@ template <typename Value>
 }
 
 [[nodiscard]] inline result<owned_c_fd> accept_from(c_fd fd, raw_address &peer) noexcept {
+  RELOCO_FAULT_FAIL(fault::socket_accept, error::too_many_open_files);
   const int accepted = retry([&]() noexcept {
     return peer.receive([&](struct sockaddr *from, socklen_t *length) noexcept {
       RELOCO_UNSAFE("from has room for *length bytes") {
@@ -312,6 +318,7 @@ class stream_socket : public socket_base {
 public:
   /** @brief Reads up to `out.size()` bytes; 0 once the peer has finished writing. */
   result<std::size_t> read(span<std::byte> out) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_read, error::connection_reset);
     return byte_count(retry([&]() noexcept {
       RELOCO_UNSAFE("recv writes at most out.size() bytes of out") {
         return ::recv(borrow().as_raw(), out.data(), out.size(), 0);
@@ -336,6 +343,7 @@ public:
 
   /** @brief Writes up to `bytes.size()` bytes; returns how many. */
   result<std::size_t> write(span<const std::byte> bytes) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_write, error::connection_reset);
     return byte_count(retry([&]() noexcept {
       RELOCO_UNSAFE("send reads at most bytes.size() bytes of bytes") {
         return ::send(borrow().as_raw(), bytes.data(), bytes.size(), send_flags);
@@ -383,6 +391,7 @@ protected:
   if (!detail::is_c_text(host.view())) {
     return reloco::unexpected(error::invalid_argument);
   }
+  RELOCO_FAULT_FAIL(fault::name_resolve, error::try_again);
   struct addrinfo hints = {};
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM; // or every address comes once for each type
@@ -555,6 +564,7 @@ public:
 
   /** @brief Sends @p bytes as one datagram; `error::message_too_large` if they do not fit. */
   RELOCO_NOINLINE result<std::size_t> send_to(span<const std::byte> bytes, const socket_address &to) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_write, error::connection_reset);
     const detail::raw_address raw(to);
     return detail::byte_count(detail::retry([&]() noexcept {
       return raw.pass([&](const struct sockaddr *address, socklen_t length) noexcept {
@@ -635,6 +645,7 @@ private:
     return udp_socket(std::move(*fd));
   }
   [[nodiscard]] RELOCO_NOINLINE result<datagram> receive_from(span<std::byte> out, int flags) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_read, error::connection_reset);
     detail::raw_address raw;
     const result<std::size_t> n = detail::byte_count(detail::retry([&]() noexcept {
       return raw.receive([&](struct sockaddr *address, socklen_t *length) noexcept {
@@ -672,6 +683,7 @@ private:
   }
 
   result<std::size_t> receive_batch(span<net::incoming_datagram> out, int flags) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_read, error::connection_reset);
     array<struct mmsghdr, batch_size> headers{};
     array<struct iovec, batch_size> parts{};
     array<struct sockaddr_in6, batch_size> senders{}; // the larger of the two kinds
@@ -704,6 +716,7 @@ private:
   }
 
   result<std::size_t> send_batch(span<const net::outgoing_datagram> all) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_write, error::connection_reset);
     array<struct mmsghdr, batch_size> headers{};
     array<struct iovec, batch_size> parts{};
     array<struct sockaddr_in6, batch_size> to{};
@@ -771,6 +784,7 @@ public:
     if (fds.empty()) {
       return write(bytes);
     }
+    RELOCO_FAULT_FAIL(fault::socket_write, error::connection_reset);
     array<int, max_fds> numbers{};
     for (std::size_t i = 0; i < fds.size(); ++i) {
       numbers[i] = fds[i].as_raw();
@@ -811,6 +825,7 @@ public:
 #else
     constexpr int flags = 0;
 #endif
+    RELOCO_FAULT_FAIL(fault::socket_read, error::connection_reset);
     control_buffer control;
     struct iovec part = {};
     struct msghdr header = {};
@@ -1040,6 +1055,7 @@ public:
 
   /** @brief Sends @p bytes as one datagram to the connected socket; `error::message_too_large` if they do not fit. */
   result<std::size_t> send(span<const std::byte> bytes) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_write, error::connection_reset);
     return detail::byte_count(detail::retry([&]() noexcept {
       RELOCO_UNSAFE("send reads bytes.size() bytes of bytes") {
         return ::send(borrow().as_raw(), bytes.data(), bytes.size(), detail::send_flags);
@@ -1048,6 +1064,7 @@ public:
   }
   /** @brief Sends @p bytes as one datagram to the socket at @p path. */
   RELOCO_NOINLINE result<std::size_t> send_to(span<const std::byte> bytes, string_view path) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_write, error::connection_reset);
     const result<detail::raw_address> raw = detail::raw_address::from_path(path);
     if (!raw) {
       return reloco::unexpected(raw.error());
@@ -1062,6 +1079,7 @@ public:
   }
   /** @brief Receives one datagram; what does not fit in @p out is lost. */
   [[nodiscard]] result<std::size_t> receive(span<std::byte> out) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_read, error::connection_reset);
     return detail::byte_count(detail::retry([&]() noexcept {
       RELOCO_UNSAFE("recv writes at most out.size() bytes of out") {
         return ::recv(borrow().as_raw(), out.data(), out.size(), 0);
@@ -1070,6 +1088,7 @@ public:
   }
   /** @brief `receive`, and who sent it. */
   [[nodiscard]] result<datagram> receive_from(span<std::byte> out) const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_read, error::connection_reset);
     detail::raw_address raw;
     const result<std::size_t> n = detail::byte_count(detail::retry([&]() noexcept {
       return raw.receive([&](struct sockaddr *address, socklen_t *length) noexcept {

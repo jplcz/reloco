@@ -82,6 +82,7 @@ public:
     if (!detail::is_c_text(path.view())) {
       return reloco::unexpected(error::invalid_argument);
     }
+    RELOCO_FAULT_FAIL(fault::library_open, error::not_found);
     const int flags = (options.lazy ? RTLD_LAZY : RTLD_NOW) | (options.global ? RTLD_GLOBAL : RTLD_LOCAL);
     RELOCO_UNSAFE(
         "path is a C string (checked above), and the caller trusts the library; dlerror's text is null or a C "

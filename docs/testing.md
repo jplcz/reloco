@@ -313,6 +313,18 @@ its step is a failure.
   points ask the plan of their thread. A thread that the test starts says so first:
   `const auto armed = t.faults().on_this_thread();`.
 
+- **A call of the system in reloco:** opening, reading, writing and closing files, sockets, memory maps, threads,
+  processes, the reactor. Each has such a place already, in front of the call. With `RELOCO_ENABLE_FAULT_INJECTION`
+  they fail in turn in a test with every fault, as the others do, and you need not write anything for it.
+  [fault_points.hpp](../include/reloco/fault_points.hpp) has their names.
+
+  In a test that has to do with something else, a pause keeps them out: `const auto calm = t.faults().pause();`. Memory
+  from `default_allocator()` never fails; give the code `t.allocator()`. What io_uring or Windows does on its own after
+  it was asked has no such place yet.
+
+  `RELOCO_FAULT_FAIL_AS(send_point, reloco::result<int>, error)` is for functions of your own that return an
+  `optional<result<int>>` or something else made from a `result`.
+
 ### What the test says about it
 
 | | |
@@ -362,6 +374,47 @@ RELOCO_TEST(client, sends_again) {
 
 **A fault that never happens is a failure.** Otherwise the code changes, nothing comes to the point any more, and the test
 goes on to pass and tests nothing. `optional_fault` is for the few tests where that is right.
+
+The points of reloco itself have names in `reloco::fault`. They fail before the call, so nothing has happened; only a
+close that fails has closed:
+
+```cpp
+#include <reloco/c_file.hpp>
+#include <reloco/fault_points.hpp>
+
+RELOCO_TEST(log, says_that_the_disk_is_full) {
+  RELOCO_REQUIRE_VALUE(auto file, reloco::owned_c_file::temporary());
+  RELOCO_INJECT(reloco::fault::file_write, nth(2));
+  RELOCO_CHECK_OK(file.borrow().write(reloco::string_view("one").as_bytes()));
+  RELOCO_CHECK_ERROR(file.borrow().write(reloco::string_view("two").as_bytes()), reloco::error::no_space);
+}
+```
+
+### Which ones no test has tried
+
+`--faults` prints each fault point of the program after the tests: how often they came there, and how often they let it
+fail. Those that never failed are at the end, also those that no test has reached:
+
+```
+my_tests --faults "*"
+
+fault points that failed in a test:
+  client.cpp:27: send_point, reached 8, failed 4
+fault points that never failed:
+  client.cpp:55: receive_point, never reached
+```
+
+It takes the same patterns as `--only`, for the names as they stand in the code. `--need-faults "send_*,receive_*"`
+prints the same, and **it is a failure if one of them never failed**. So CI notices a new call of the system whose
+failure nobody has tested:
+
+```cmake
+add_test(NAME faults COMMAND my_tests --need-faults "my::*")
+```
+
+A pattern that fits no point is a mistake (2). Neither of them goes with `--each-alone`, as the counts are in the other
+processes then. A point in a template is there once the template is used. Without a command line,
+`reloco::test::write_fault_points(out, "*")` does it after `run`.
 
 The hooks of [fault_injection.hpp](fault-injection.md), which change a value for a race, work in these tests as well,
 without this rule.
@@ -644,6 +697,8 @@ my_tests --update                               write the expected answers of th
 my_tests --verbose                              the name of each, before it runs
 my_tests --each-alone --limit 60                each in a process of its own, for a minute at most
 my_tests --junit report.xml                     a report that CI systems read
+my_tests --faults "my::*"                       then, which fault points failed in a test, and which never did
+my_tests --need-faults "my::*"                  the same, and a failure if one never did
 ```
 
 It returns 0 if all is well, 1 after a failure, and **2 if nothing ran**: a name that is spelled wrong does not look

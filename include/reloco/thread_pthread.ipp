@@ -52,6 +52,7 @@ RELOCO_END_ALLOW_USE_AFTER_DESTROY
 } // namespace detail
 
 RELOCO_API result<thread> thread::try_spawn(function<void()> &&entry, allocator_ref alloc) noexcept {
+  RELOCO_FAULT_FAIL(fault::thread_start, error::resource_exhausted);
   RELOCO_UNSAFE(
       "Allocates the start record and hands it to the new thread, which frees it; a failed spawn frees it here.") {
     auto block = alloc.allocate(sizeof(detail::thread_entry_box), alignof(detail::thread_entry_box));
@@ -76,6 +77,7 @@ RELOCO_API result<thread> thread::try_spawn(function<void()> &&entry, allocator_
 
 RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allocator_ref alloc,
                                                   optional<std::size_t> stack_size, inline_string<15> name) noexcept {
+  RELOCO_FAULT_FAIL(fault::thread_start, error::resource_exhausted);
   RELOCO_UNSAFE(
       "Allocates the start record and hands it to the new thread, which frees it; a failed spawn frees it here.") {
     auto block = alloc.allocate(sizeof(detail::thread_entry_box), alignof(detail::thread_entry_box));

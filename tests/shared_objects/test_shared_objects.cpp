@@ -157,3 +157,28 @@ TEST(SO_TEST_SUITE, FaultArmedHereFiresInPlugin) {
   EXPECT_EQ(7, b_fire_fault(2));
   EXPECT_EQ(2, *fires);
 }
+
+// RELOCO_FAULT_FAIL in a plugin, and the one list of such points for the whole program.
+TEST(SO_TEST_SUITE, FaultPointsOfPluginsAreListed) {
+  const auto count = [] {
+    std::uint64_t points = 0;
+    std::uint64_t failed = 0;
+    for (auto at = reloco::fault_record::first(); at.has_value(); at = at->next()) {
+      if (reloco::string_view(at->site().tag) == "so_test::cross_module_failure") {
+        ++points;
+        failed += at->failed();
+      }
+    }
+    return std::pair(points, failed);
+  };
+  EXPECT_TRUE(a_can_fail());
+  EXPECT_EQ(std::pair(std::uint64_t{2}, std::uint64_t{0}), count());
+  {
+    auto hook = [](bool &fails, reloco::error &, const reloco::fault_site &) noexcept { fails = true; };
+    reloco::fault_injector<so_test::cross_module_failure, bool, reloco::error, const reloco::fault_site> injector(hook);
+    EXPECT_FALSE(a_can_fail());
+    EXPECT_FALSE(b_can_fail());
+  }
+  EXPECT_TRUE(b_can_fail());
+  EXPECT_EQ(std::pair(std::uint64_t{2}, std::uint64_t{2}), count());
+}

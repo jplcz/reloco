@@ -24,6 +24,9 @@
 - `test_cases.hpp`: tests for each row of a table, for each type, and with fixtures.
 - `test_faults.hpp`: repeats a test with another step that fails each time, for memory, simulated devices and the new
   fault point `RELOCO_FAULT_FAIL`.
+- `fault_points.hpp`: tests can let the calls of the system in reloco fail: files, sockets, memory maps, threads,
+  processes, the reactor. `--faults` lists the fault points that no test has let fail, and `--need-faults` makes that a
+  failure.
 - `test_negative.hpp`, `test_files.hpp`: inputs that have to be refused, each with its error; a good input with every
   kind of damage; folders of files with their expected answers; tests that have to fail, and `RELOCO_PLANTED` for a
   mistake that a test has to notice.

@@ -70,6 +70,7 @@ public:
       return reloco::unexpected(error::invalid_argument);
     }
     text.as_span().first(name.size()).copy_from(span<const char>(name.data(), name.size()));
+    RELOCO_FAULT_FAIL(fault::socket_create, error::too_many_open_files);
     struct sockaddr_can address = {};
     address.can_family = AF_CAN;
     RELOCO_UNSAFE("text ends with a NUL, as name is shorter than it") {
@@ -115,6 +116,7 @@ public:
 
   /** @brief The next frame. One of a kind that this has no form for (CAN FD) is `bad_message`. */
   [[nodiscard]] result<reloco::can_frame> receive() const noexcept {
+    RELOCO_FAULT_FAIL(fault::socket_read, error::connection_reset);
     struct ::can_frame raw = {};
     const auto n = detail::retry([&]() noexcept {
       RELOCO_UNSAFE("read writes at most the one frame") { return ::read(borrow().as_raw(), &raw, sizeof(raw)); }
@@ -145,6 +147,7 @@ public:
     if (frame.size > CAN_MAX_DLEN || frame.id > (frame.extended ? CAN_EFF_MASK : CAN_SFF_MASK)) {
       return reloco::unexpected(error::invalid_argument);
     }
+    RELOCO_FAULT_FAIL(fault::socket_write, error::resource_exhausted);
     struct ::can_frame raw = {};
     raw.can_id = frame.id | (frame.extended ? CAN_EFF_FLAG : 0U) | (frame.remote ? CAN_RTR_FLAG : 0U);
     raw.can_dlc = frame.size;

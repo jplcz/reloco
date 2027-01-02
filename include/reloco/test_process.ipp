@@ -427,10 +427,13 @@ inline void leave_no_core() noexcept {}
 #endif
 
 /** @brief Does @p statement in the process that is there for it. If it returns, the process says so with a 0. */
-[[noreturn]] inline void do_and_end(function_ref<void()> statement) noexcept {
+[[noreturn]] inline void do_and_end(const context &t, function_ref<void()> statement) noexcept {
   leave_no_core();
-  (void)c_file::out().write(stops_here);
-  (void)c_file::out().flush();
+  {
+    const auto calm = t.faults().pause();
+    (void)c_file::out().write(stops_here);
+    (void)c_file::out().flush();
+  }
   statement();
   std::_Exit(0);
 }
@@ -487,7 +490,7 @@ RELOCO_API bool check_stops(const context &t, place where, string_view text, fun
   const child_plan &again = t.round().again;
   if (again.is_child) {
     if (again.stops_at.has_value() && *again.stops_at == number) {
-      do_and_end(statement);
+      do_and_end(t, statement);
     }
     return true;
   }
@@ -495,6 +498,7 @@ RELOCO_API bool check_stops(const context &t, place where, string_view text, fun
     t.not_checked(where, "this program cannot start itself again");
     return true;
   }
+  const auto calm = t.faults().pause(); // also the system has to start this process
   arguments_again arguments(t.calm_allocator());
   arguments.add_test(t.which(), t.round().row, t.round().seed);
   arguments.add_number("--stops-at", static_cast<std::uint64_t>(number));

@@ -177,7 +177,12 @@
 #include "detail/assert.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "optional.hpp"
 #include "tls_provider.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
 
 // Under RELOCO_SHARED the shared-stack design is mandatory: its single
 // root slot is reached only through the non-template, RELOCO_API-guarded
@@ -221,14 +226,63 @@ RELOCO_DETAIL_ABI_CHECK(fault_injection);
 namespace reloco {
 
 /** @brief Where a `RELOCO_FAULT_FAIL` stands. */
-struct fault_site {
+struct RELOCO_EXPORT fault_site {
   const char *RELOCO_STATIC_STR tag; ///< As it is written there.
   const char *RELOCO_STATIC_STR file;
   int line;
 };
 
 /** @brief The tag that every `RELOCO_FAULT_FAIL` asks after its own, for who wants to let any of them fail. */
-struct any_failure {};
+struct RELOCO_EXPORT any_failure {};
+
+} // namespace reloco
+
+// The same types in each library of a program, so that what one arms fires in another.
+RELOCO_TYPE_ID_NAME(reloco::fault_site, "reloco::fault_site");
+RELOCO_TYPE_ID_NAME(reloco::any_failure, "reloco::any_failure");
+
+namespace reloco {
+
+#if defined(RELOCO_ENABLE_FAULT_INJECTION)
+/**
+ * @brief What tests did with one `RELOCO_FAULT_FAIL`. Each of them in the program has one of these from the start, also
+ * if nothing ever comes there, so a list of them shows what no test has tried.
+ *
+ * A point in a template or in an inline function of several libraries may have several, with the same place.
+ */
+class RELOCO_SYNC RELOCO_UNSAFE("all that changes is atomic") fault_record {
+public:
+  constexpr explicit fault_record(const fault_site &site) noexcept : site_(site) {}
+  fault_record(const fault_record &) = delete;
+  fault_record &operator=(const fault_record &) = delete;
+
+  [[nodiscard]] const fault_site &site() const noexcept RELOCO_LIFETIMEBOUND { return site_; }
+  /** @brief How often the program came there. */
+  [[nodiscard]] std::uint64_t reached() const noexcept { return reached_.load(std::memory_order_relaxed); }
+  /** @brief How often a test let it fail. */
+  [[nodiscard]] std::uint64_t failed() const noexcept { return failed_.load(std::memory_order_relaxed); }
+
+  /** @brief The first one of the program, in no special order. */
+  [[nodiscard]] RELOCO_EXPORT RELOCO_API static optional<const fault_record &> first() noexcept;
+  [[nodiscard]] RELOCO_EXPORT RELOCO_API optional<const fault_record &> next() const noexcept;
+
+  /** @brief Counts that the program came there. */
+  void count(bool fails) const noexcept {
+    reached_.fetch_add(1, std::memory_order_relaxed);
+    failed_.fetch_add(fails ? 1 : 0, std::memory_order_relaxed);
+  }
+  /** @brief Puts it into the list, which others may read at the same time. A library that has some must stay loaded. */
+  RELOCO_UNSAFE("callers give a static object, and only once")
+  RELOCO_EXPORT RELOCO_API static bool add(const fault_record &record) noexcept;
+
+private:
+  fault_site site_;
+  // Not sync_atomic: the model checker (model.hpp) must not try each order of these, which are no part of the code.
+  mutable std::atomic<std::uint64_t> reached_{0};
+  mutable std::atomic<std::uint64_t> failed_{0};
+  mutable std::atomic<const fault_record *> next_{nullptr};
+};
+#endif
 
 #if defined(RELOCO_ENABLE_FAULT_INJECTION)
 
@@ -302,7 +356,7 @@ RELOCO_API void fault_root_set_head(fault_node *head) noexcept;
 
 } // namespace detail
 
-#if !RELOCO_FAULT_INJECTION_UNLIMITED_TLS && RELOCO_SHARED_PROVIDE_DEFINITIONS
+#if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "fault_injection.ipp"
 #endif
 
@@ -512,14 +566,26 @@ template <typename Tag, typename... Args> inline void fault_trigger(Args &...arg
     RELOCO_UNSAFE("fault_active returns null or a live injector of this thread") { active->invoke(args...); }
 }
 
-/** @brief Whether the call at @p site has to fail, and with which error: asks who armed @p Tag, then who armed
+/** @brief The record of the fault point whose place @p Here knows, and that it is in the list. Using `listed` somewhere
+ * is enough to have both made before `main`. */
+template <typename Here> struct fault_record_of {
+  static inline const fault_record record{Here::site()};
+  static inline const bool listed = [] {
+    RELOCO_UNSAFE("a static object, and its initializer runs once") { return fault_record::add(record); }
+  }();
+};
+
+/** @brief Whether the call at @p Here has to fail, and with which error: asks who armed @p Tag, then who armed
  * `any_failure`. */
-template <typename Tag> [[nodiscard]] inline bool fault_fails(error &why, const fault_site &site) noexcept {
+template <typename Tag, typename Here> [[nodiscard]] inline bool fault_fails(error &why) noexcept {
+  const bool &listed = fault_record_of<Here>::listed; // a reference, so that the compiler keeps it
+  const fault_site &site = fault_record_of<Here>::record.site();
   bool fails = false;
   fault_trigger<Tag>(fails, why, site);
   if (!fails) {
     fault_trigger<any_failure>(fails, why, site);
   }
+  fault_record_of<Here>::record.count(fails && listed);
   return fails;
 }
 
@@ -587,16 +653,27 @@ template <typename Tag, typename... Args> [[nodiscard]] inline bool fault_armed(
  * Tests use it through `RELOCO_TEST_EVERY_FAULT` and `RELOCO_INJECT` of test_faults.hpp. A hook of your own is a
  * `fault_injector<Tag, bool, error, const fault_site>`, which sets the `bool`. Use a tag for these points only.
  */
+/**
+ * @def RELOCO_FAULT_FAIL_AS(Tag, Type, error)
+ * @brief The same for a function that returns something made from a `result`, such as an `optional<result<int>>`:
+ * @p Type is this `result`, by a name without a comma in it.
+ */
 #if defined(RELOCO_ENABLE_FAULT_INJECTION)
-#define RELOCO_FAULT_FAIL(Tag, ...)                                                                                    \
+#define RELOCO_FAULT_FAIL(Tag, ...) RELOCO_DETAIL_FAULT_RETURN(Tag, , __VA_ARGS__)
+#define RELOCO_FAULT_FAIL_AS(Tag, Type, ...) RELOCO_DETAIL_FAULT_RETURN(Tag, Type, __VA_ARGS__)
+#define RELOCO_DETAIL_FAULT_RETURN(Tag, Type, ...)                                                                     \
   do {                                                                                                                 \
+    struct reloco_here {                                                                                               \
+      static constexpr ::reloco::fault_site site() noexcept { return {#Tag, __FILE__, __LINE__}; }                     \
+    };                                                                                                                 \
     ::reloco::error reloco_why = (__VA_ARGS__);                                                                        \
-    if (::reloco::detail::fault_fails<Tag>(reloco_why, ::reloco::fault_site{#Tag, __FILE__, __LINE__})) {              \
-      return ::reloco::unexpected(reloco_why);                                                                         \
+    if (::reloco::detail::fault_fails<Tag, reloco_here>(reloco_why)) {                                                 \
+      return Type(::reloco::unexpected(reloco_why));                                                                   \
     }                                                                                                                  \
   } while (0)
 #else
 #define RELOCO_FAULT_FAIL(Tag, ...) ((void)0)
+#define RELOCO_FAULT_FAIL_AS(Tag, Type, ...) ((void)0)
 #endif
 
 /**

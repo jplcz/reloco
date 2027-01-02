@@ -65,6 +65,7 @@ struct registry {
 // A fault point fired in one plugin and armed from the test program: its
 // Tag is matched across modules by type_id, so it is registered by name.
 struct cross_module_fault {};
+struct cross_module_failure {};
 
 } // namespace so_test
 
@@ -74,6 +75,7 @@ struct so_masked_bytes {
 };
 
 RELOCO_TYPE_ID_NAME(so_test::cross_module_fault, "so_test::cross_module_fault");
+RELOCO_TYPE_ID_NAME(so_test::cross_module_failure, "so_test::cross_module_failure");
 
 RELOCO_TLS_DECLARE_API(SO_CORE_API, int *, so_test::pointer_tag);
 RELOCO_TLS_DECLARE_API(SO_CORE_API, so_test::record, so_test::record_tag);

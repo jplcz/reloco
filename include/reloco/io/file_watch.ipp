@@ -22,6 +22,7 @@ RELOCO_API directory_changes::~directory_changes() {
 }
 
 RELOCO_API result<void> directory_changes::open(const string &path, allocator_ref alloc) noexcept {
+  RELOCO_FAULT_FAIL(fault::file_watch_open, error::too_many_open_files);
   const string_view text = path.view();
   if (text.empty()) {
     return reloco::unexpected(error::invalid_argument);
@@ -219,6 +220,7 @@ RELOCO_API result<void> file_change_queue::open(allocator_ref) noexcept {
   if (is_open()) {
     return reloco::unexpected(error::busy);
   }
+  RELOCO_FAULT_FAIL(fault::file_watch_open, error::too_many_open_files);
   const int fd = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
   if (fd < 0) {
     return reloco::unexpected(detail::posix::last_error());
@@ -247,6 +249,7 @@ RELOCO_API result<file_watch_id> file_change_queue::add(const string &path, file
   if (mask == 0) {
     return reloco::unexpected(error::invalid_argument);
   }
+  RELOCO_FAULT_FAIL(fault::file_watch_add, error::no_space);
   int wd = 0;
   RELOCO_UNSAFE("the path is NUL-terminated and outlives the call") {
     wd = ::inotify_add_watch(fd(), path.unsafe_c_str(), mask);
@@ -335,6 +338,7 @@ RELOCO_API result<void> file_change_queue::open(allocator_ref alloc) noexcept {
   if (is_open()) {
     return reloco::unexpected(error::busy);
   }
+  RELOCO_FAULT_FAIL(fault::file_watch_open, error::too_many_open_files);
   const int kq = ::kqueue();
   if (kq < 0) {
     return reloco::unexpected(detail::posix::last_error());

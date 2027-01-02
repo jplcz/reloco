@@ -27,6 +27,7 @@ struct pipe_ends {
  * with no reader left raises `SIGPIPE`, or fails with `error::broken_pipe` where the program ignores that signal.
  */
 [[nodiscard]] inline result<pipe_ends> make_pipe() noexcept {
+  RELOCO_FAULT_FAIL(fault::pipe_create, error::too_many_open_files);
   array<int, 2> fds{};
   int r = 0;
   RELOCO_UNSAFE("pipe fills the two elements of fds") {

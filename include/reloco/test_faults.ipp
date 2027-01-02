@@ -12,6 +12,9 @@
 namespace reloco::test::detail {
 
 RELOCO_API void injection_state::operator()(bool &fails, error &why, const fault_site &site) const noexcept {
+  if (t_.faults().is_paused()) {
+    return;
+  }
   const std::uint64_t call = calls_.fetch_add(1, std::memory_order_acq_rel) + 1;
   if (!choice_.calls.has(call)) {
     return;

@@ -126,11 +126,17 @@ inline result<void> read_expected(string_view folder, string &to) noexcept {
                : result<void>(unexpected(bytes.error()));
 }
 
+/** @brief What @p work gives. It is the work of the framework, so no fault point in it is a step of the test. */
+template <typename Work> auto calmly(const context &t, Work &&work) noexcept {
+  const auto calm = t.faults().pause();
+  return work();
+}
+
 /** @brief Adds the name of a file and the answer for it to @p all. */
-inline result<void> add_answer(string_view folder, const string &name, string &all,
+inline result<void> add_answer(const context &t, string_view folder, const string &name, string &all,
                                function_ref<void(string_view, const output &)> body) noexcept {
   RELOCO_RETURN_IF_ERROR(all.try_append_all(file_mark, name.view(), string_view("\n")));
-  const auto bytes = read_file(folder, name.view(), all.get_allocator());
+  const auto bytes = calmly(t, [&]() noexcept { return read_file(folder, name.view(), all.get_allocator()); });
   if (!bytes) {
     const string_view why = error_name(bytes.error());
     return all.try_append_all(string_view("(cannot be read: "), why, string_view(")\n"));
@@ -180,12 +186,12 @@ RELOCO_API void check_folder(const context &t, place where, string_view folder,
     return;
   }
   string expected(memory);
-  const auto read = read_expected(path->view(), expected);
+  const auto read = calmly(t, [&]() noexcept { return read_expected(path->view(), expected); });
   if (!t.round().update && !is_ok("expected.txt (--update writes it)", read)) {
     return;
   }
   vector<string> names(memory);
-  if (!is_ok("the list of files", find_files(*path, expected.view(), names))) {
+  if (!is_ok("the list of files", calmly(t, [&]() noexcept { return find_files(*path, expected.view(), names); }))) {
     return;
   }
   if (names.empty()) {
@@ -194,7 +200,7 @@ RELOCO_API void check_folder(const context &t, place where, string_view folder,
   }
   string as_given(memory);
   for (const string &name : names) {
-    if (!is_ok("the answer", add_answer(path->view(), name, as_given, body))) {
+    if (!is_ok("the answer", add_answer(t, path->view(), name, as_given, body))) {
       return;
     }
   }
@@ -206,7 +212,7 @@ RELOCO_API void check_folder(const context &t, place where, string_view folder,
     where.said = "expected.txt, the answers";
     (void)t.compare<plain_printer, op::equal>(where, expected, all, folder);
   } else if (!t.failed() && (!read || all.view() != expected.view())) {
-    (void)is_ok("writing expected.txt", write_expected(path->view(), all));
+    (void)is_ok("writing expected.txt", calmly(t, [&]() noexcept { return write_expected(path->view(), all); }));
   }
 }
 
