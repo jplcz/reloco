@@ -5,3 +5,4 @@
 @PACKAGE_INIT@
 
 include("${CMAKE_CURRENT_LIST_DIR}/jplcz_relocoTargets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/RelocoTest.cmake")

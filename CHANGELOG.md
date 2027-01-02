@@ -19,6 +19,8 @@
 - `flatbuffers.hpp`: reads FlatBuffers where they are, without unpacking them, and writes them.
 - `lorawan.hpp`: a device in a LoRaWAN 1.0.4 network, class A or C, for nine regions; also `lorawan_region.hpp` and
   `lorawan_frame.hpp`.
+- `test.hpp`, `test_runner.hpp`, `test_main.hpp`: unit tests, also for targets without an operating system, and
+  `reloco_discover_tests()` for CMake (docs/testing.md).
 
 ### Fixed
 

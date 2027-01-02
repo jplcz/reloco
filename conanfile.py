@@ -21,7 +21,7 @@ class JplczRelocoConan(ConanFile):
     )
     topics = ("safety", "embedded", "containers", "header-only")
 
-    exports_sources = "include/**", "LICENSE"
+    exports_sources = "include/**", "cmake/RelocoTest*.cmake", "LICENSE"
     no_copy_source = True
 
     def package(self):
@@ -30,6 +30,12 @@ class JplczRelocoConan(ConanFile):
             "*",
             src=os.path.join(self.source_folder, "include"),
             dst=os.path.join(self.package_folder, "include"),
+        )
+        copy(
+            self,
+            "RelocoTest*.cmake",
+            src=os.path.join(self.source_folder, "cmake"),
+            dst=os.path.join(self.package_folder, "cmake"),
         )
         copy(
             self,
@@ -45,6 +51,9 @@ class JplczRelocoConan(ConanFile):
         self.cpp_info.bindirs = []
         self.cpp_info.libdirs = []
         self.cpp_info.set_property("cmake_file_name", "jplcz_reloco")
+        self.cpp_info.set_property(
+            "cmake_build_modules", [os.path.join("cmake", "RelocoTest.cmake")]
+        )
         self.cpp_info.set_property(
             "cmake_target_name", "jplcz_reloco::reloco"
         )

@@ -329,6 +329,10 @@
 #include <reloco/tamper.hpp>
 #include <reloco/text_map.hpp>
 #include <reloco/thread.hpp>
+#include <reloco/test.hpp>
+#include <reloco/test_main.hpp>
+#include <reloco/test_runner.hpp>
+#include <reloco/test_short_names.hpp>
 #include <reloco/time_zone.hpp>
 #include <reloco/timer_queue.hpp>
 #include <reloco/tls_provider.hpp>

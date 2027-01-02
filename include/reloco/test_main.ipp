@@ -1,0 +1,119 @@
+// SPDX-FileCopyrightText: 2027 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+/** @file test_main.ipp
+ * @brief The bodies of test_main.hpp: the command line of a program of tests, and its output. Included by test_main.hpp
+ * only, see RELOCO_SHARED_PROVIDE_DEFINITIONS in detail/compat.hpp.
+ */
+
+#include "array.hpp"
+#include "command_options.hpp"
+#include "detail/system_random.hpp"
+#include "instant.hpp"
+#include "optional.hpp"
+
+#include <cstdint>
+#include <cstdio>
+
+namespace reloco::test {
+
+namespace detail {
+
+/** @brief The options of a program of tests. */
+inline constexpr array<command_option, 9> program_options{{
+    {"--list", "-l", "", "Only print the names of the tests"},
+    {"--only", "-o", "PATTERNS", "Run those that fit one of these, such as \"vector.*,list.grows\""},
+    {"--except", "-x", "PATTERNS", "Do not run those that fit one of these"},
+    {"--part", "-p", "K/N", "Run only the part K of N"},
+    {"--repeat", "-r", "N", "Run all of it N times"},
+    {"--shuffle", "-s", "", "Run them in a random order"},
+    {"--seed", "", "N", "The order of --shuffle, as it was printed"},
+    {"--verbose", "-v", "", "Print the name of each test before it runs"},
+    {"--help", "-h", "", "Print this text"},
+}};
+
+/** @brief Writes to the standard output. Each line leaves at once, as a test may end the program. */
+inline void put_text(string_view s) noexcept {
+  RELOCO_UNSAFE("fwrite reads the characters of the text, and the standard output is always there") {
+    (void)std::fwrite(s.data(), 1, s.size(), stdout);
+    if (s.ends_with("\n")) {
+      (void)std::fflush(stdout);
+    }
+  }
+}
+
+/** @brief Reads `K/N` into the part that runs. False if it is none. */
+inline bool take_part(string_view text, run_options &options) noexcept {
+  const auto slash = text.find('/');
+  if (slash == string_view::npos) {
+    return false;
+  }
+  const auto part = text.substr(0, slash).try_parse<std::uint32_t>();
+  const auto parts = text.substr(slash + 1).try_parse<std::uint32_t>();
+  if (!part || !parts || *part == 0 || *part > *parts) {
+    return false;
+  }
+  options.part = *part;
+  options.parts = *parts;
+  return true;
+}
+
+} // namespace detail
+
+RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexcept {
+  constexpr int wrong_usage = 2;
+  const command_options given(line, detail::program_options.as_span());
+  if (const auto mistake = given.problem()) {
+    const auto text = mistake->try_message(memory);
+    detail::put_text(text ? text->view() : string_view("wrong option"));
+    detail::put_text("; --help says which ones there are\n");
+    return wrong_usage;
+  }
+  if (const auto extra = given.positional(0)) {
+    detail::put_text("what is ");
+    detail::put_text(*extra);
+    detail::put_text("? --only chooses tests\n");
+    return wrong_usage;
+  }
+  if (given.has("--help")) {
+    const auto text = given.try_help("[options]", "Runs the tests of this program.", memory);
+    detail::put_text(text ? text->view() : string_view());
+    return 0;
+  }
+
+  const auto put = [](string_view s) noexcept { detail::put_text(s); };
+  run_options options(put, memory);
+  options.only = given.value_of("--only").value_or(string_view());
+  options.except = given.value_of("--except").value_or(string_view());
+  options.shuffle = given.has("--shuffle");
+  options.verbose = given.has("--verbose");
+  if (const auto part = given.value_of("--part"); part && !detail::take_part(*part, options)) {
+    detail::put_text("--part needs two numbers such as 2/8\n");
+    return wrong_usage;
+  }
+  if (given.has("--repeat")) {
+    const auto times = given.integer_of<std::uint32_t>("--repeat");
+    if (!times) {
+      detail::put_text("--repeat needs a number\n");
+      return wrong_usage;
+    }
+    options.repeat = *times;
+  }
+  if (given.has("--seed")) {
+    const auto seed = given.integer_of<std::uint64_t>("--seed");
+    if (!seed) {
+      detail::put_text("--seed needs a number\n");
+      return wrong_usage;
+    }
+    options.seed = *seed;
+  } else if (options.shuffle) {
+#if defined(RELOCO_INSTANT_CLOCK_TAG)
+    options.seed = instant_clock_traits<RELOCO_INSTANT_CLOCK_TAG>::now().as_nanos();
+#endif
+    options.seed = ::reloco::detail::mix_system_random(options.seed);
+  }
+  return given.has("--list") ? list(options).exit_code() : run(options).exit_code();
+}
+
+} // namespace reloco::test

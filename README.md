@@ -60,6 +60,7 @@ Start with the guide that matches what you are building:
 | [Intrusive pointers](docs/intrusive-ptr.md) | `intrusive_ptr<T>` and `intrusive_ref_counted`: one-word reference-counted pointer with the count stored in the object, plus a customizable retain/release protocol |
 | [Reflection support](docs/reflection.md) | Experimental P2996/`-freflection` (GCC 16+ trunk): automatic `is_send`/`is_sync`/`is_trivially_relocatable` composition for types without an explicit specialization |
 | [Futex backend](docs/futex.md) | `futex_word`/`futex_wait`/`futex_wake_one`/`futex_wake_all`: the low-level word-wait/wake primitive behind `barrier.hpp`, its Linux/FreeBSD/custom/portable backends, and the `RELOCO_FUTEX_BACKEND_CUSTOM` FreeBSD-kernel example |
+| [Unit tests](docs/testing.md) | `RELOCO_TEST`, checks that print results with their errors, memory that is not freed, for programs and for targets without an operating system; `reloco_discover_tests()` for CMake |
 | [Fault injection](docs/fault-injection.md) | `RELOCO_FAULT_POINT`/`RELOCO_FAULT_POINT_ARGS`/`fault_injector<Tag, Args...>`: deterministically reproducing concurrency races and other "impossible timing" bugs in single-threaded tests, opt-in via `RELOCO_ENABLE_FAULT_INJECTION` |
 | [Over-alignment](docs/alignment.md) | `alignment_of<T>`: requesting SIMD-friendly over-aligned container storage without redeclaring `T` |
 | [reloco-tidy rules](docs/reloco-tidy-rules.md) | Every rule reloco-tidy enforces, with the Rust rule it follows and a reported and an accepted example, generated from the rule spec |

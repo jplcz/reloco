@@ -1,0 +1,181 @@
+==== --except crash.*
+FAILED numbers.all_comparisons
+  samples.cpp:51: 1 == 2
+    left:  1
+    right: 2
+  samples.cpp:52: 3U != 3
+    left:  3
+    right: 3
+  samples.cpp:53: 3 < -1
+    left:  3
+    right: -1
+  samples.cpp:54: 4U < -1
+    left:  4
+    right: -1
+  samples.cpp:55: 5 <= 4
+    left:  5
+    right: 4
+  samples.cpp:56: -1 > 4294967295U
+    left:  -1
+    right: 4294967295
+  samples.cpp:57: 6 >= 7
+    left:  6
+    right: 7
+  samples.cpp:58: std::int64_t{-9223372036854775807} - 1 == 18446744073709551615U
+    left:  -9223372036854775808
+    right: 18446744073709551615
+FAILED values.as_text
+  samples.cpp:62: true == false
+    left:  true
+    right: false
+  samples.cpp:63: 'a' == '\n'
+    left:  'a'
+    right: '\n'
+  samples.cpp:64: colour::red == colour::green
+    left:  0
+    right: 1
+  samples.cpp:65: (secret{1, 2}) == (secret{2, 2})
+    left:  (16 bytes)
+    right: (16 bytes)
+  samples.cpp:66: named{1} == named{2}
+    left:  number 1
+    right: number 2
+  samples.cpp:67: error::io_error == error::timed_out
+    left:  error::io_error
+    right: error::timed_out
+  samples.cpp:68: reloco::optional<int>() == reloco::optional<int>(4)
+    left:  nothing
+    right: 4
+  samples.cpp:69: std::byte{7} == std::byte{255}
+    left:  0x07
+    right: 0xff
+  samples.cpp:70: std::pair(1, 'x') == std::pair(2, 'x')
+    left:  (1, 'x')
+    right: (2, 'x')
+FAILED texts.short_and_long
+  samples.cpp:75: "a\tb\x01" == "a\"c\\"
+    left:  "a\tb\x01"
+    right: "a\"c\\"
+  samples.cpp:76: "one\ntwo\nthree\nfour\n" == "one\nthree\nfour\nfive"
+    - left, + right:
+    @@ -1,4 +1,4 @@
+     one
+    -two
+     three
+     four
+    +five
+    \ No newline at end of file
+  samples.cpp:77: "one, two" == "one, 2"
+    left:  "one, two"
+    right: "one, 2"
+  samples.cpp:78: "\", one" == "\", 1"
+    left:  "\", one"
+    right: "\", 1"
+  samples.cpp:79: "b" < "a"
+    left:  "b"
+    right: "a"
+FAILED ranges.the_first_difference
+  samples.cpp:86: a == b, but not in element 2
+    left:  3
+    right: the end
+  samples.cpp:87: b == a, but not in element 2
+    left:  the end
+    right: 3
+  samples.cpp:88: b == c, but not in element 1
+    left:  2
+    right: 9
+  samples.cpp:91: many == b
+    left:  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...]
+    right: [1, 2]
+FAILED results.which_error
+  samples.cpp:95: late() failed: error::timed_out
+  samples.cpp:96: late() failed: error::timed_out
+    note: the clock says 12 '!'
+  samples.cpp:97: reloco::optional<int>() is empty
+  samples.cpp:98: late() fails with error::bad_message
+    left:  error::timed_out
+    right: error::bad_message
+  samples.cpp:99: three() fails with error::bad_message
+    left:  no error
+    right: error::bad_message
+FAILED requirements.end_the_test
+  samples.cpp:105: three_of_them == 4
+    left:  3
+    right: 4
+  samples.cpp:106: late() failed: error::timed_out
+FAILED requirements.by_a_condition
+  samples.cpp:112: sunny is false
+    note: and it rains
+FAILED requirements.by_a_word
+  samples.cpp:116: failed
+    note: the case 7 cannot happen
+FAILED results.an_error_is_returned
+  samples.cpp:118: the test failed: error::timed_out
+FAILED memory.is_not_freed
+  not freed: 1 block with 10 bytes
+skipped skips.this_one: needs the moon
+reloco-test: 1 passed, 10 failed, 1 skipped
+==== --only numbers.*,ranges.* --except *.all*
+FAILED ranges.the_first_difference
+  samples.cpp:86: a == b, but not in element 2
+    left:  3
+    right: the end
+  samples.cpp:87: b == a, but not in element 2
+    left:  the end
+    right: 3
+  samples.cpp:88: b == c, but not in element 1
+    left:  2
+    right: 9
+  samples.cpp:91: many == b
+    left:  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...]
+    right: [1, 2]
+reloco-test: 0 passed, 1 failed, 0 skipped
+==== --only good.*,skips.* --verbose
+runs skips.this_one
+skipped skips.this_one: needs the moon
+runs good.passes
+reloco-test: 1 passed, 0 failed, 1 skipped
+==== --only good.* --repeat 3
+reloco-test: 3 passed, 0 failed, 0 skipped
+==== --list --only *.by_*,*.this_one
+requirements.by_a_condition
+requirements.by_a_word
+skips.this_one
+==== --list --part 2/5
+values.as_text
+requirements.by_a_condition
+good.passes
+==== --list --part 5/5
+results.which_error
+memory.is_not_freed
+==== --only god.*
+reloco-test: 0 passed, 0 failed, 0 skipped
+==== --part 3/2
+--part needs two numbers such as 2/8
+==== --part x
+--part needs two numbers such as 2/8
+==== --repeat often
+--repeat needs a number
+==== --colour
+unknown option --colour; --help says which ones there are
+==== good.passes
+what is good.passes? --only chooses tests
+==== --help
+Usage: PROGRAM [options]
+
+Runs the tests of this program.
+
+Options:
+  -l, --list             Only print the names of the tests
+  -o, --only PATTERNS    Run those that fit one of these, such as "vector.*,list.grows"
+  -x, --except PATTERNS  Do not run those that fit one of these
+  -p, --part K/N         Run only the part K of N
+  -r, --repeat N         Run all of it N times
+  -s, --shuffle          Run them in a random order
+      --seed N           The order of --shuffle, as it was printed
+  -v, --verbose          Print the name of each test before it runs
+  -h, --help             Print this text
+==== --only crash.*
+FAILED crash.an_assertion
+  vector_base.hpp: assertion failed: index < this->size_
+    note: inline_vector index out of bounds

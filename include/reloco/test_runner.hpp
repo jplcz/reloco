@@ -1,0 +1,88 @@
+// SPDX-FileCopyrightText: 2027 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#pragma once
+
+/** @file test_runner.hpp
+ * @brief Runs the tests of test.hpp, all or some of them, and says how they ended. Needs no operating system; for a
+ * program with a command line see test_main.hpp.
+ *
+ * @code
+ * extern "C" void kernel_main() {
+ *   const auto put = [](reloco::string_view s) noexcept { uart.write(s); };
+ *   reloco::test::run_options options(put, heap);
+ *   options.only = "vector.*,list.*";
+ *   power_off(reloco::test::run(options).exit_code());
+ * }
+ * @endcode
+ *
+ * Printed are the tests that fail or are skipped, and at the end always one line of the same form:
+ * `reloco-test: 12 passed, 0 failed, 1 skipped`. Tests run one after the other, in the order of their files and lines.
+ * The constructors of static objects have to run before, as they put the tests into the list.
+ */
+
+#include "allocator.hpp"
+#include "detail/compat.hpp"
+#include "function_ref.hpp"
+#include "lifetime.hpp"
+#include "string_view.hpp"
+#include "test.hpp"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace reloco::test {
+
+/** @brief Which tests run, and how. */
+struct RELOCO_POINTER run_options {
+  /**
+   * @param put takes the text, as `void(string_view) noexcept`: a named lambda, for example. If tests have threads, it
+   * is called by the thread that fails, but never by two at the same time.
+   * @param memory what the tests get their memory from, and the runner.
+   */
+  template <typename Put>
+  run_options(Put &put RELOCO_LIFETIMEBOUND RELOCO_REQUIRE_SEND, allocator_ref memory RELOCO_LIFETIMEBOUND) noexcept
+      : out(put), allocator(memory) {}
+
+  function_ref<void(string_view)> out; ///< Takes all text, in pieces.
+  allocator_ref allocator;             ///< Below that of each test.
+  string_view only{};                  ///< Patterns with commas between them, as `vector.*,list.grows`. Empty: all.
+  string_view except{};                ///< Those that do not run.
+  std::size_t part{1};                 ///< The tests are dealt to so many `parts`, and this one runs, from 1 on.
+  std::size_t parts{1};
+  std::uint32_t repeat{1}; ///< So often.
+  bool shuffle{false};     ///< In an order that `seed` gives. Needs memory for a list.
+  std::uint64_t seed{0};
+  bool verbose{false}; ///< Also says which one runs, before it does.
+};
+
+/** @brief How they ended. */
+struct summary {
+  std::uint32_t passed{0};
+  std::uint32_t failed{0};
+  std::uint32_t skipped{0};
+  bool broken{false}; ///< They could not be run as asked: two have one name, or there is no memory for the list.
+
+  /** @brief Whether at least one ran, and none failed. */
+  [[nodiscard]] constexpr bool success() const noexcept { return exit_code() == 0; }
+  /** @brief 0 if all is well, 1 after a failure, and 2 if nothing ran: a name that is spelled wrong is no success. */
+  [[nodiscard]] constexpr int exit_code() const noexcept {
+    return broken || (passed == 0 && failed == 0 && skipped == 0) ? 2 : failed != 0 ? 1 : 0;
+  }
+};
+
+/**
+ * @brief Runs the tests that @p options choose. While they run, a failed `RELOCO_ASSERT` also says in which test it
+ * is, except in a kernel (`RELOCO_KERNEL`), which has a handler of its own. Only one run at a time.
+ */
+[[nodiscard]] RELOCO_EXPORT RELOCO_API summary run(const run_options &options) noexcept;
+
+/** @brief Gives `suite.name` of each test that @p options choose, a line each, and runs none. */
+RELOCO_EXPORT RELOCO_API summary list(const run_options &options) noexcept;
+
+} // namespace reloco::test
+
+#if RELOCO_SHARED_PROVIDE_DEFINITIONS
+#include "test_runner.ipp"
+#endif

@@ -65,7 +65,7 @@ reported. Then pick the container or primitive you need.
   [lock discipline](lock-discipline.md)
 - [Atomic context](atomic-context.md), [futex backend](futex.md),
   [per-CPU slots](per-cpu-slot.md), [TLS slots](tls-slot.md)
-- [Fault injection](fault-injection.md), [model checking](model-checking.md), [coroutines](coroutine.md), [executor and timers](executor.md)
+- [Unit tests](testing.md), [fault injection](fault-injection.md), [model checking](model-checking.md), [coroutines](coroutine.md), [executor and timers](executor.md)
 
 ### Binary data and utilities
 - [Hashes, URLs, dates and program options](reference.md#digesthpp)

@@ -168,6 +168,9 @@ target_link_libraries(jplcz_reloco INTERFACE $<$<PLATFORM_ID:Windows>:ws2_32>)
 
 add_library(jplcz_reloco::reloco ALIAS jplcz_reloco)
 
+# reloco_discover_tests(), for programs of reloco/test_main.hpp
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/RelocoTest.cmake")
+
 # JPLCZ_RELOCO_PORTING_HEADERS: copy reloco_user_config.hpp and whichever of
 # mutex.hpp/thread.hpp/spin_lock.hpp/tls_provider.hpp/futex.hpp/time_backend.hpp/
 # per_cpu_provider.hpp exist in the given directory
@@ -856,6 +859,30 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     # where it may become a question mark; GCC and Clang store UTF-8.
     target_compile_options(jplcz_reloco_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     gtest_discover_tests(jplcz_reloco_tests)
+
+    # test.hpp: tests that pass, each of them a CTest, and a program whose tests fail on purpose, whose whole output is
+    # compared with samples.txt. That one is not checked by the framework itself, which could be wrong in both.
+    add_executable(jplcz_reloco_framework_tests
+        tests/framework/test_checks.cpp tests/framework/test_short.cpp tests/framework/main.cpp)
+    target_link_libraries(jplcz_reloco_framework_tests PRIVATE jplcz_reloco ${CMAKE_DL_LIBS})
+    jplcz_reloco_enable_warnings(jplcz_reloco_framework_tests)
+    if(TARGET Threads::Threads)
+        target_link_libraries(jplcz_reloco_framework_tests PRIVATE Threads::Threads)
+    endif()
+    reloco_discover_tests(jplcz_reloco_framework_tests TEST_PREFIX "Framework.")
+    add_executable(jplcz_reloco_framework_samples tests/framework/samples.cpp tests/framework/main.cpp)
+    target_link_libraries(jplcz_reloco_framework_samples PRIVATE jplcz_reloco)
+    jplcz_reloco_enable_warnings(jplcz_reloco_framework_samples)
+    add_executable(jplcz_reloco_framework_twins
+        tests/framework/twin_1.cpp tests/framework/twin_2.cpp tests/framework/main.cpp)
+    target_link_libraries(jplcz_reloco_framework_twins PRIVATE jplcz_reloco)
+    jplcz_reloco_enable_warnings(jplcz_reloco_framework_twins)
+    add_test(NAME Framework.Samples COMMAND "${CMAKE_COMMAND}"
+        "-DPROGRAM=$<TARGET_FILE:jplcz_reloco_framework_samples>"
+        "-DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/framework/samples.txt"
+        "-DTWINS=$<TARGET_FILE:jplcz_reloco_framework_twins>"
+        "-DACTUAL=${CMAKE_CURRENT_BINARY_DIR}/framework_samples.txt"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/framework/check_samples.cmake")
 
     # inflate.hpp/lz4.hpp against the reference libraries, when installed: its own optional
     # target, like the Boost adapter tests, so hosts without zlib/liblz4 still build everything else.
@@ -1564,6 +1591,8 @@ if(JPLCZ_RELOCO_INSTALL)
             FILES
                 "${CMAKE_CURRENT_BINARY_DIR}/jplcz_relocoConfig.cmake"
                 "${CMAKE_CURRENT_BINARY_DIR}/jplcz_relocoConfigVersion.cmake"
+                "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RelocoTest.cmake"
+                "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RelocoTestDiscover.cmake"
             DESTINATION "${JPLCZ_RELOCO_INSTALL_CMAKEDIR}"
             COMPONENT Development
         )
