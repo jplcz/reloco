@@ -28,7 +28,9 @@
 
 #if RELOCO_HAS_POSIX_OS
 
+#include "../allocator.hpp"
 #include "../array.hpp"
+#include "../default_allocator.hpp"
 #include "../optional.hpp"
 #include "../vector.hpp"
 #include <csignal>
@@ -182,11 +184,13 @@ public:
     return status_;
   }
 
-  /** @brief Reads the piped outputs to their ends, both at once so that neither blocks the child, then waits. */
-  [[nodiscard]] result<child_output> wait_with_output() && noexcept {
+  /** @brief Reads the piped outputs to their ends, both at once so that neither blocks the child, then waits.
+   * They are kept in memory of @p alloc. */
+  [[nodiscard]] result<child_output>
+  wait_with_output(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) && noexcept {
     input_ = nullopt;
-    vector<std::byte> output;
-    vector<std::byte> error_output;
+    vector<std::byte> output(alloc);
+    vector<std::byte> error_output(alloc);
     while (output_ || error_output_) {
       array<struct pollfd, 2> ready{};
       ready[0].fd = output_ ? output_->borrow().as_raw() : -1; // poll skips negative descriptors
@@ -301,12 +305,14 @@ private:
  */
 class command {
 public:
-  /** @brief Will run @p program, looked up in `PATH` unless it holds a `/`; it is also argument 0. */
-  [[nodiscard]] static result<command> create(string_view program) noexcept {
+  /** @brief Will run @p program, looked up in `PATH` unless it holds a `/`; it is also argument 0. All
+   * memory comes from @p alloc. */
+  [[nodiscard]] static result<command> create(string_view program,
+                                              allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     if (!detail::is_c_text(program)) {
       return reloco::unexpected(error::invalid_argument);
     }
-    command c;
+    command c(alloc);
     if (const result<void> added = c.add(c.arguments_, program); !added) {
       return reloco::unexpected(added.error());
     }
@@ -326,7 +332,7 @@ public:
     if (!detail::is_c_text(name) || name.contains('=') || (!value.empty() && !detail::is_c_text(value))) {
       return reloco::unexpected(error::invalid_argument);
     }
-    result<string> entry = string::try_concat(name, string_view("="), value);
+    result<string> entry = string::try_allocate_concat(arguments_.get_allocator(), name, string_view("="), value);
     if (!entry) {
       return reloco::unexpected(entry.error());
     }
@@ -354,7 +360,7 @@ public:
     if (!detail::is_c_text(path)) {
       return reloco::unexpected(error::invalid_argument);
     }
-    result<string> copy = string::try_create(path);
+    result<string> copy = string::try_allocate(arguments_.get_allocator(), path);
     if (!copy) {
       return reloco::unexpected(copy.error());
     }
@@ -379,15 +385,15 @@ public:
    */
   [[nodiscard]] result<child> spawn() const noexcept {
     stdio_ends input;
-    if (const result<void> r = open_ends(input_, true, input); !r) {
+    if (const result<void> r = open_ends(input_, true, arguments_.get_allocator(), input); !r) {
       return reloco::unexpected(r.error());
     }
     stdio_ends output;
-    if (const result<void> r = open_ends(output_, false, output); !r) {
+    if (const result<void> r = open_ends(output_, false, arguments_.get_allocator(), output); !r) {
       return reloco::unexpected(r.error());
     }
     stdio_ends error_output;
-    if (const result<void> r = open_ends(error_output_, false, error_output); !r) {
+    if (const result<void> r = open_ends(error_output_, false, arguments_.get_allocator(), error_output); !r) {
       return reloco::unexpected(r.error());
     }
 
@@ -413,7 +419,7 @@ public:
     pid_t pid = -1;
     RELOCO_UNSAFE("the pointers are to NUL-terminated strings of this object and of the environment, which outlive the "
                   "call; posix_spawnp does not write to them, and both arrays end with a null pointer") {
-      vector<char *> argv;
+      vector<char *> argv(arguments_.get_allocator());
       for (const string &argument : arguments_) {
         if (const result<void> r = argv.try_push_back(const_cast<char *>(argument.unsafe_c_str())); !r) {
           return reloco::unexpected(r.error());
@@ -423,7 +429,7 @@ public:
         return reloco::unexpected(r.error());
       }
 
-      vector<char *> envp;
+      vector<char *> envp(arguments_.get_allocator());
       if (inherit_environment_) {
         for (char **entry = current_environment(); entry != nullptr && *entry != nullptr; ++entry) {
           if (!overrides(string_view(*entry, std::strlen(*entry)))) {
@@ -513,10 +519,10 @@ private:
     int error_ = 0;
   };
 
-  command() noexcept = default;
+  explicit command(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : arguments_(alloc), environment_(alloc) {}
 
   static result<void> add(vector<string> &to, string_view text) noexcept {
-    result<string> copy = string::try_create(text);
+    result<string> copy = string::try_allocate(to.get_allocator(), text);
     if (!copy) {
       return reloco::unexpected(copy.error());
     }
@@ -545,20 +551,21 @@ private:
   [[nodiscard]] static char **current_environment() noexcept {
     RELOCO_UNSAFE("this function's contract: callers ensure no thread changes the environment while they use it") {
 #if defined(__APPLE__)
-    return *::_NSGetEnviron();
+      return *::_NSGetEnviron();
 #else
-    return ::environ;
+      return ::environ;
 #endif
     }
   }
 
   // The child's end is always 3 or higher: were it 0, 1 or 2, setting up another standard descriptor could replace it.
-  static result<void> open_ends(const child_stdio &stdio, bool is_input, stdio_ends &ends) noexcept {
+  static result<void> open_ends(const child_stdio &stdio, bool is_input, allocator_ref alloc,
+                                stdio_ends &ends) noexcept {
     switch (stdio.from_) {
     case child_stdio::source::inherit:
       break;
     case child_stdio::source::null: {
-      result<string> path = string::try_create("/dev/null");
+      result<string> path = string::try_allocate(alloc, "/dev/null");
       if (!path) {
         return reloco::unexpected(path.error());
       }

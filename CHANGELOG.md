@@ -27,6 +27,7 @@
 - `test_negative.hpp`, `test_files.hpp`: inputs that have to be refused, each with its error; a good input with every
   kind of damage; folders of files with their expected answers; tests that have to fail, and `RELOCO_PLANTED` for a
   mistake that a test has to notice.
+- `posix::command::create` and `child::wait_with_output` take an allocator.
 
 ### Fixed
 

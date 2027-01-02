@@ -3,9 +3,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include <gtest/gtest.h>
+#include <reloco/default_allocator.hpp>
+#include <reloco/measured_allocator.hpp>
 #include <reloco/posix/process.hpp>
+#include <reloco/test_fault_plan.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <utility>
@@ -80,6 +84,50 @@ TEST(PosixProcess, PipesInputAndOutput) {
   ASSERT_TRUE(got);
   EXPECT_TRUE(got->status.success());
   EXPECT_EQ(text_of(got->output), "a\nb\n");
+}
+
+/** How often a list of @p count pointers allocates while it is filled. */
+std::uint64_t allocations_for(int count) {
+  const reloco::test::fault_plan plan;
+  const reloco::test::faulty_memory counted(plan, reloco::default_allocator());
+  reloco::vector<char *> list(counted.ref());
+  for (int n = 0; n < count; ++n) {
+    EXPECT_TRUE(list.try_push_back(nullptr));
+  }
+  return plan.steps();
+}
+
+/** All of it is in the memory that is given: with each allocation failing once, nothing else helps out. */
+TEST(PosixProcess, UsesTheAllocatorThatItGets) {
+  reloco::test::fault_plan calm;
+  const auto run = [](const reloco::test::fault_plan &plan) -> reloco::result<std::size_t> {
+    const reloco::test::faulty_memory below(plan, reloco::default_allocator());
+    const reloco::measured_allocator memory("process", below.ref());
+    std::size_t size = 0;
+    {
+      RELOCO_ASSIGN_OR_RETURN(auto cmd, command::create("sh", memory.ref()));
+      RELOCO_RETURN_IF_ERROR(cmd.arg("-c"));
+      RELOCO_RETURN_IF_ERROR(cmd.arg("echo $RELOCO_TEST_WITH_A_LONG_NAME"));
+      RELOCO_RETURN_IF_ERROR(cmd.env("RELOCO_TEST_WITH_A_LONG_NAME", "and a value that is long too"));
+      cmd.set_output(child_stdio::piped());
+      cmd.clear_env();
+      const std::uint64_t before = plan.steps();
+      RELOCO_ASSIGN_OR_RETURN(auto child, cmd.spawn());
+      EXPECT_EQ(plan.steps() - before, allocations_for(4) + allocations_for(2)); // the arguments and the environment
+      const std::uint64_t after = plan.steps();
+      RELOCO_ASSIGN_OR_RETURN(const auto got, std::move(child).wait_with_output(memory.ref()));
+      size = got.output.size();
+      EXPECT_GT(plan.steps(), after); // what it said
+    }
+    EXPECT_EQ(memory.stats().blocks, 0U);
+    return size;
+  };
+  ASSERT_EQ(run(calm).value(), 29U);
+  ASSERT_GT(calm.steps(), 5U);
+  for (std::uint64_t n = 1; n <= calm.steps(); ++n) {
+    const reloco::test::fault_plan plan(reloco::test::fault_range{n, 1});
+    EXPECT_EQ(run(plan).error(), error::allocation_failed) << n;
+  }
 }
 
 TEST(PosixProcess, CollectsBothOutputsWithoutDeadlock) {
