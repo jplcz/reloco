@@ -333,3 +333,56 @@ int bad_generic_closure_in_a_generic_closure_writes(b7_nested::clock_t &c) {
     return with_value(c, [&](auto &t) { return advance(c, t); }) + s; // expect: reloco-borrow @w
   });
 }
+
+namespace b7_indirect {
+struct clock_t {
+  int time = 0;
+};
+struct table_t {
+  int (*read)(const clock_t &c) = nullptr;
+  int (*advance)(clock_t &c) = nullptr;
+};
+struct reader_t {
+  int operator()(const clock_t &c) const { return c.time; }
+};
+struct advancer_t {
+  int operator()(clock_t &c) const { return ++c.time; }
+  int by_name(clock_t &c) const { return ++c.time; }
+};
+} // namespace b7_indirect
+
+// case: good closure_reads_through_a_function_pointer
+// The type of the pointer says that the argument is only read (Rust: `fn(&Clock)`).
+int good_closure_reads_through_a_function_pointer(const b7_indirect::clock_t &c, const b7_indirect::table_t &t) {
+  const auto f = [&] { return t.read(c) + (*t.read)(c) + b7_indirect::reader_t()(c); };
+  return f() + c.time;
+}
+
+// case: bad closure_writes_through_a_function_pointer
+int bad_closure_writes_through_a_function_pointer(b7_indirect::clock_t &c, const b7_indirect::table_t &t) {
+  const auto f = [&] { return t.advance(c); };
+  return f(); // expect: reloco-borrow
+}
+
+// case: bad closure_writes_through_a_functor
+int bad_closure_writes_through_a_functor(b7_indirect::clock_t &c, const b7_indirect::advancer_t &a) {
+  const auto f = [&] { return a(c); };
+  return f(); // expect: reloco-borrow
+}
+
+// case: bad closure_writes_through_a_member_function
+int bad_closure_writes_through_a_member_function(b7_indirect::clock_t &c, const b7_indirect::advancer_t &a) {
+  const auto f = [&] { return a.by_name(c); };
+  return f(); // expect: reloco-borrow
+}
+
+// case: bad member_closure_writes_through_a_function_pointer
+namespace b7_indirect {
+struct owner_t {
+  clock_t clock;
+  int bad_call(const table_t &t) {
+    const auto f = [this, &t] { return t.advance(clock); };
+    return f(); // expect: reloco-borrow
+  }
+};
+} // namespace b7_indirect

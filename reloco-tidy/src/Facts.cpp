@@ -1174,6 +1174,19 @@ bool Facts::writesThroughBorrows(const CXXMethodDecl *md) {
   return result;
 }
 
+// Whether a call through a pointer or reference to a function may write its argument @p i: what the type of that
+// parameter says, as for a function that is only declared (Rust's `fn(&T)` against `fn(&mut T)`). Nothing where the
+// type is not known, as in a template.
+static std::optional<bool> indirectWrites(const CallExpr *c, unsigned i) {
+  QualType t = c->getCallee()->IgnoreParenImpCasts()->getType();
+  if (const auto *p = t->getAs<PointerType>())
+    t = p->getPointeeType();
+  const auto *proto = t->getAs<FunctionProtoType>();
+  if (!proto || i >= proto->getNumParams())
+    return std::nullopt;
+  return nonConstLvalueRef(proto->getParamType(i));
+}
+
 bool Facts::exprWritesObject(const Stmt *s, ASTContext &ctx) {
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
@@ -1263,6 +1276,11 @@ bool Facts::exprWritesObject(const Stmt *s, ASTContext &ctx) {
     bool VisitCallExpr(CallExpr *c) {
       if (llvm::isa<CXXMemberCallExpr>(c) || llvm::isa<CXXOperatorCallExpr>(c))
         return true;
+      if (!c->getDirectCallee()) {
+        for (unsigned i = 0; i < c->getNumArgs(); ++i)
+          found |= indirectWrites(c, i).value_or(false) && rooted(c->getArg(i));
+        return !found;
+      }
       return args(c->getDirectCallee(), llvm::ArrayRef<const Expr *>(c->getArgs(), c->getNumArgs()));
     }
     bool VisitCXXConstructExpr(CXXConstructExpr *c) {
@@ -1453,12 +1471,16 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int, llvm::ArrayR
     bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
       if (const Expr *obj = c->getImplicitObjectArgument(); obj && at(obj))
         found |= receiverWrites(c->getMethodDecl(), c);
+      for (unsigned i = 0; i < c->getNumArgs() && !found; ++i)
+        found = at(c->getArg(i)) && facts->writesParam(c->getMethodDecl(), i);
       return !found;
     }
     bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
       const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee());
       if (md && c->getNumArgs() > 0 && at(c->getArg(0)))
         found |= md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || receiverWrites(md, c);
+      for (unsigned i = 1; md && i < c->getNumArgs() && !found; ++i) // the first is the object
+        found = at(c->getArg(i)) && facts->writesParam(md, i - 1);
       return !found;
     }
     bool VisitCallExpr(CallExpr *c) {
@@ -1470,7 +1492,7 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int, llvm::ArrayR
       if (c->getNumArgs() == 1 && (isStd(fd, "forward") || isStd(fd, "move")))
         return true; // passedOn: judged where the result goes
       for (unsigned i = 0; i < c->getNumArgs(); ++i)
-        if (at(c->getArg(i)) && (!fd || facts->writesParam(fd, i)))
+        if (at(c->getArg(i)) && (fd ? facts->writesParam(fd, i) : indirectWrites(c, i).value_or(true)))
           found = true;
       return !found;
     }

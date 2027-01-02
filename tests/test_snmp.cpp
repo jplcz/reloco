@@ -476,9 +476,9 @@ TEST_F(SnmpTest, Keys) {
 
 TEST_F(SnmpTest, Version3) {
   snmp::agent agent(options);
-  const auto handle = [this](snmp::agent &to, bytes q, unsigned seconds) {
+  auto handle = [&values = things](snmp::agent &to, bytes q, unsigned seconds) {
     bytes out(1400);
-    const std::size_t n = to.handle(room(q), room(out), things, duration::from_secs(seconds));
+    const std::size_t n = to.handle(room(q), room(out), values, duration::from_secs(seconds));
     return to_bytes(view(out).first(n));
   };
   // Who are you, and what is the time?

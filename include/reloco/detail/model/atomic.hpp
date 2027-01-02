@@ -60,12 +60,14 @@ public:
   }
 
   bool compare_exchange_strong(T &expected, T value, order good, order bad) noexcept {
-    return detail::with_engine([&](detail::engine &e) { return compare(e, expected, value, good, bad, false); },
-                               [&] { return now_.compare_exchange_strong(expected, value, good, bad); });
+    const exchanged by_engine = compare_in_engine(expected, value, good, bad, false);
+    return by_engine == exchanged::no_engine ? now_.compare_exchange_strong(expected, value, good, bad)
+                                             : by_engine == exchanged::yes;
   }
   bool compare_exchange_weak(T &expected, T value, order good, order bad) noexcept {
-    return detail::with_engine([&](detail::engine &e) { return compare(e, expected, value, good, bad, true); },
-                               [&] { return now_.compare_exchange_weak(expected, value, good, bad); });
+    const exchanged by_engine = compare_in_engine(expected, value, good, bad, true);
+    return by_engine == exchanged::no_engine ? now_.compare_exchange_weak(expected, value, good, bad)
+                                             : by_engine == exchanged::yes;
   }
   bool compare_exchange_strong(T &expected, T value, order o = order::seq_cst) noexcept {
     return compare_exchange_strong(expected, value, o, when_failed(o));
@@ -147,6 +149,15 @@ private:
     }));
     now_.store(made, order::relaxed);
     return old;
+  }
+  enum class exchanged : unsigned char { no, yes, no_engine };
+  /** compare(), if an engine runs. */
+  exchanged compare_in_engine(T &expected, T value, order good, order bad, bool weak) noexcept {
+    return detail::with_engine(
+        [&](detail::engine &e) {
+          return compare(e, expected, value, good, bad, weak) ? exchanged::yes : exchanged::no;
+        },
+        [] { return exchanged::no_engine; });
   }
   bool compare(detail::engine &e, T &expected, T value, order good, order bad, bool weak) noexcept {
     detail::value_bytes seen = packed(expected);

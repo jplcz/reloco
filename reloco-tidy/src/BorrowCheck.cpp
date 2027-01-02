@@ -793,25 +793,38 @@ private:
     for (bool changed = true; changed;) {
       changed = false;
       for (unsigned l = 0; l < body_.locals.size(); ++l) {
-        if (unknown.test(l) || whole.test(l) || partOf_.count(l) || sets[l].empty())
+        if (unknown.test(l) || partOf_.count(l) || sets[l].empty())
           continue;
         std::optional<PartOf> all;
+        llvm::SmallVector<LocalId, 2> beside;
         bool one = true;
         for (const Op *op : sets[l])
           for (const Source &x : op->sources) {
             std::optional<PartOf> from;
-            if (x.kind == Source::copy && x.part && whole.test(x.id))
+            if (x.kind == Source::loan) { // a capture
+              const Place &place = body_.loans[x.id].place;
+              if (!place.deref) {
+                beside.push_back(place.root); // of another local (`[&work, &a]`), which is no part of anything
+                continue;
+              }
+              if (auto it = partOf_.find(place.root); it != partOf_.end()) // of `*a`, where `a` refers to a part
+                from = it->second;
+            }
+            if (x.kind == Source::copy && x.part && x.id != l && whole.test(x.id))
               from = PartOf{x.id, *x.part};
-            else if (auto it = partOf_.find(x.id); x.kind == Source::copy && it != partOf_.end())
+            else if (auto it = partOf_.find(x.id); x.kind == Source::copy && it != partOf_.end()) {
               from = it->second;
-            else if (x.kind == Source::deref)
+              const auto &more = beside_[x.id];
+              beside.append(more.begin(), more.end());
+            } else if (x.kind == Source::deref)
               from = partReferredTo(sets[x.id], whole); // a range-for's iterator: of what `__range` refers to
             one &= from && (!all || (all->first == from->first && all->second == from->second));
             if (from && !all)
               all = from;
           }
-        if (one && all) {
+        if (one && all && (beside.empty() || !whole.test(l))) {
           partOf_.insert({l, *all});
+          beside_[l] = std::move(beside);
           changed = true;
         }
       }
@@ -831,12 +844,18 @@ private:
     return it->second;
   }
 
-  // `r` and `l` hold different parts of what one call returned.
+  // `r` and `l` hold different parts of what one call returned, or of what was split again: with `[x, y] =
+  // s.split_at(8)` and `[z, w] = y.split_at(8)`, `x` is apart from `w`, which is a part of `y`.
   bool partsApart(unsigned r, unsigned l) const {
-    auto a = partOf_.find(r);
-    auto b = partOf_.find(l);
-    return a != partOf_.end() && b != partOf_.end() && a->second.first == b->second.first &&
-           a->second.second != b->second.second;
+    constexpr unsigned deepest = 8;
+    unsigned steps = 0;
+    for (auto a = partOf_.find(r); a != partOf_.end() && steps < deepest; a = partOf_.find(a->second.first), ++steps) {
+      unsigned more = 0;
+      for (auto b = partOf_.find(l); b != partOf_.end() && more < deepest; b = partOf_.find(b->second.first), ++more)
+        if (a->second.first == b->second.first)
+          return a->second.second != b->second.second;
+    }
+    return false;
   }
 
   // A write through `op.place.root`: everything it borrows is written.
@@ -853,7 +872,7 @@ private:
           continue; // a part of what r refers to, reborrowed through r, apart from the place written
         if (siblingsApart(r, l, target, s))
           continue; // r and l reborrowed parts of one referent apart from each other
-        if (partsApart(r, l))
+        if (partsApart(r, l) && !llvm::is_contained(beside_.lookup(l), t.place.root))
           continue; // `ys` of `y` and `xs` of `x`, in `const auto [x, y] = s.split_at(8);`
         for (auto [id, slot] : s.holds[l]) {
           const Loan &loan = body_.loans[id];
@@ -1091,6 +1110,7 @@ private:
   std::vector<State> in_;
   llvm::DenseSet<uint64_t> reported_;
   mutable llvm::DenseMap<const FieldDecl *, bool> sharedSlots_; // sharedSlot(), once found
+  llvm::DenseMap<LocalId, llvm::SmallVector<LocalId, 2>> beside_; // what these borrow beside that part: whole locals
   llvm::DenseMap<LocalId, PartOf> partOf_;                      // locals that hold only a part of what a call returned
   llvm::BitVector exclusive_; // loans written through: Rust's `&mut` borrows (rule B1)
 };

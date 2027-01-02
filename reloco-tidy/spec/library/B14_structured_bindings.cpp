@@ -183,3 +183,68 @@ void good_views_of_two_parts() {
   to[1] = 2;
   sink(from[0]);
 }
+
+// case: good part_of_a_part_is_apart run
+void good_part_of_a_part_is_apart() {
+  std::vector<int> v(64, 7);
+  const auto [a, rest] = reloco::span<int>(v).split_at(8);
+  const auto [b, c] = rest.split_at(8);
+  int &x = a[0];
+  int &y = b[0];
+  int &z = c[0];
+  x = 1;
+  y = 2;
+  z = x;
+  x = y;
+  sink(z);
+}
+
+// case: bad part_of_a_part_overlaps_it
+void bad_part_of_a_part_overlaps_it() {
+  std::vector<int> v(64, 7);
+  const auto [a, rest] = reloco::span<int>(v).split_at(8);
+  const auto [b, c] = rest.split_at(8);
+  int &x = rest[0];
+  int &y = b[0];
+  x = 1; // expect: reloco-borrow
+  sink(y);
+}
+
+// case: good closures_with_a_part_each run
+void good_closures_with_a_part_each() {
+  std::vector<int> v(64, 7);
+  const auto [a, b] = reloco::span<int>(v).split_at(8);
+  int &x = a[0];
+  int &y = b[0];
+  const int by = 2;
+  auto f = [&x, &by] { x += by; };
+  auto g = [&y, &by] { y += by; };
+  f();
+  g();
+  f();
+  y = 1;
+  f();
+  sink(x);
+}
+
+// case: bad closures_with_the_same_part
+void bad_closures_with_the_same_part() {
+  std::vector<int> v(64, 7);
+  const auto [a, b] = reloco::span<int>(v).split_at(8);
+  int &x = b[0];
+  int &y = b[1];
+  auto f = [&x] { ++x; };
+  y = 1; // expect: reloco-borrow
+  f();
+}
+
+// case: bad closure_with_a_part_and_all_of_it
+void bad_closure_with_a_part_and_all_of_it() {
+  std::vector<int> v(64, 7);
+  const auto [a, b] = reloco::span<int>(v).split_at(8); // expect: reloco-borrow @all
+  int &x = a[0];
+  int &y = b[0];
+  auto f = [&x, &v] { x = v.at(20); }; // expect: reloco-borrow @all
+  y = 1;                               // expect: reloco-borrow @all
+  f();
+}
