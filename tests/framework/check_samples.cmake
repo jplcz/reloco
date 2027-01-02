@@ -98,7 +98,7 @@ endforeach()
 # --update writes the expected answers of a folder again, but not those of a test that has to fail.
 set(folder "${ACTUAL}.folder")
 file(REMOVE_RECURSE "${folder}")
-file(WRITE "${folder}/a.txt" "one\n")
+file(WRITE "${folder}/a.txt" "one\r\n") # the answer repeats it, and its \r does not count
 file(WRITE "${folder}/expected.txt" "==== a.txt\nold\n")
 foreach(run IN ITEMS
         "1;old;--only;update.writes_the_answers"

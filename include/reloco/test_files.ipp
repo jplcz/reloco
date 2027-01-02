@@ -104,20 +104,26 @@ inline result<void> find_files([[maybe_unused]] const string &folder, [[maybe_un
   return {};
 }
 
-/** @brief Reads `expected.txt`, without the `\r` that an editor or git may have put before the ends of lines. */
-inline result<void> read_expected(string_view folder, string &to) noexcept {
-  const auto bytes = read_file(folder, expected_name, to.get_allocator());
-  if (!bytes) {
-    return unexpected(bytes.error());
-  }
-  string_view rest = string_view::from_bytes(span<const std::byte>(*bytes));
-  while (!rest.empty()) {
-    const string_view line = ::reloco::detail::take_line(rest);
-    const bool has_return = line.ends_with("\r\n");
-    RELOCO_RETURN_IF_ERROR(to.try_append(has_return ? line.substr(0, line.size() - 2) : line));
-    RELOCO_RETURN_IF_ERROR(to.try_append(has_return ? string_view("\n") : string_view()));
+/** @brief Adds @p text to @p to without the `\r` before the ends of lines, which an editor, git or the input may have
+ * put there. Both sides of the comparison go through this, so that `--update` writes what is equal the next time. */
+inline result<void> append_lines(string &to, string_view text) noexcept {
+  while (!text.empty()) {
+    string_view line = ::reloco::detail::take_line(text);
+    const bool ends = line.ends_with("\n");
+    line = ends ? line.substr(0, line.size() - 1) : line;
+    while (ends && line.ends_with("\r")) {
+      line = line.substr(0, line.size() - 1);
+    }
+    RELOCO_RETURN_IF_ERROR(to.try_append_all(line, ends ? string_view("\n") : string_view()));
   }
   return {};
+}
+
+/** @brief Reads `expected.txt`. */
+inline result<void> read_expected(string_view folder, string &to) noexcept {
+  const auto bytes = read_file(folder, expected_name, to.get_allocator());
+  return bytes ? append_lines(to, string_view::from_bytes(span<const std::byte>(*bytes)))
+               : result<void>(unexpected(bytes.error()));
 }
 
 /** @brief Adds the name of a file and the answer for it to @p all. */
@@ -186,11 +192,15 @@ RELOCO_API void check_folder(const context &t, place where, string_view folder,
     t.fail<plain_printer>(where, "there are no files in the folder", folder);
     return;
   }
-  string all(memory);
+  string as_given(memory);
   for (const string &name : names) {
-    if (!is_ok("the answer", add_answer(path->view(), name, all, body))) {
+    if (!is_ok("the answer", add_answer(path->view(), name, as_given, body))) {
       return;
     }
+  }
+  string all(memory);
+  if (!is_ok("the answers", append_lines(all, as_given.view()))) {
+    return;
   }
   if (!t.round().update) {
     where.said = "expected.txt, the answers";

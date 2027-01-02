@@ -469,7 +469,8 @@ already_exists
 
 `my_tests --update` writes it, and **you look at what has changed** before you commit it. Without that, a difference is a
 failure with a patch, and so is a file that is new or gone. On Windows the names come from `expected.txt`, so a new file
-needs its `====` line there first. If the tests count bytes, keep git from changing the ends of lines
+needs its `====` line there first. A `\r` before the end of a line counts neither
+there nor in an answer. If the tests count bytes, keep git from changing the ends of lines
 (`broken_toml/* -text` in `.gitattributes`).
 
 ## Tests of tests
