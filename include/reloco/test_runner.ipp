@@ -12,6 +12,7 @@
 #include "inline_string.hpp"
 #include "int_ops.hpp"
 #include "random.hpp"
+#include "string.hpp"
 #include "sync_atomic.hpp"
 #include "value_ref.hpp"
 #include "vector.hpp"
@@ -179,8 +180,9 @@ struct round_result {
   outcome end;
   std::uint64_t steps;
 };
+/** @param out where a failed assertion goes, which ends the program. @param report where all else goes. */
 inline round_result run_round(const chosen_test &one, const run_options &options, const output &out,
-                              const test_round &round) noexcept {
+                              const output &report, const test_round &round) noexcept {
   if (options.verbose) {
     out.text("runs ");
     write_name(out, one);
@@ -188,9 +190,13 @@ inline round_result run_round(const chosen_test &one, const run_options &options
       out.text(round.failing.count == 1 ? string_view(" with fault ") : string_view(" with every fault from "));
       out.number(round.failing.first);
     }
+    if (round.variant.has_value()) {
+      out.text(", round ");
+      out.number(std::uint64_t{*round.variant} + 1);
+    }
     out.text("\n");
   }
-  const context t(*one.test, out, options.allocator, round);
+  const context t(*one.test, report, options.allocator, round);
   {
 #if !defined(RELOCO_KERNEL)
     const running_test now{t, out, ::reloco::detail::get_handler_ptr()};
@@ -206,72 +212,204 @@ inline round_result run_round(const chosen_test &one, const run_options &options
   return {t.failed() ? outcome::failed : t.skipped() ? outcome::skipped : outcome::passed, t.faults().steps()};
 }
 
+inline round_result run_round(const chosen_test &one, const run_options &options, const output &out,
+                              const test_round &round) noexcept {
+  return run_round(one, options, out, out, round);
+}
+
+/** @brief A round of @p one without anything special. */
+inline test_round plain_round(const chosen_test &one, const run_options &options) noexcept {
+  test_round round;
+  round.seed = options.seed;
+  round.row = one.row;
+  round.update = options.update;
+  return round;
+}
+
+/** @brief `FAILED suite.name`, for a failure that no check has reported. */
+inline void begin_failure(const output &out, const chosen_test &one) noexcept {
+  out.text("FAILED ");
+  write_name(out, one);
+  out.text("\n  ");
+}
+
+/** @brief Calls @p fails with the numbers from 0 to @p count, until it says yes. If these are more than `most_rounds`,
+ * with some of them that are drawn, and it says so. Gives whether one failed. */
+template <typename Fails>
+bool any_round_fails(const chosen_test &one, const run_options &options, const output &out, std::uint64_t count,
+                     Fails &&fails) noexcept {
+  if (count <= options.most_rounds) {
+    for (std::uint64_t n = 0; n < count; ++n) {
+      if (fails(n)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  write_name(out, one);
+  out.text(": only ");
+  out.number(options.most_rounds);
+  out.text(" of ");
+  out.number(count);
+  out.text(" rounds, chosen with the seed ");
+  out.number(options.seed);
+  out.text("\n");
+  xoshiro256ss rng(options.seed);
+  for (std::uint64_t n = 0; n < options.most_rounds; ++n) {
+    if (fails(uniform_below(rng, count))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * @brief Runs a `RELOCO_TEST_EVERY_FAULT`, until a round fails.
  *
  * The first round has no fault and counts the steps that could have one. Then there are two rounds for each step: in
  * one only this step fails, as when memory is short for a moment, and in the other all from it on, as when a disk is
  * gone. Some mistakes show only in one of them. Round `2 * (n - 1)` is the first kind for step n, and the next one the
- * second. If these are too many, some are drawn, and it says so.
+ * second.
  */
 inline outcome run_every_fault(const chosen_test &one, const run_options &options, const output &out) noexcept {
-  const round_result calm = run_round(one, options, out, test_round{{}, 0, options.seed, one.row});
+  const round_result calm = run_round(one, options, out, plain_round(one, options));
   if (calm.end != outcome::passed) {
     return calm.end;
   }
   if (calm.steps == 0) {
-    out.text("FAILED ");
-    write_name(out, one);
-    out.text("\n  nothing in it can fail: does it use t.allocator() or t.faults()?\n");
+    begin_failure(out, one);
+    out.text("nothing in it can fail: does it use t.allocator() or t.faults()?\n");
     return outcome::failed;
   }
   const auto fails_with = [&](fault_range failing) noexcept {
-    return run_round(one, options, out, test_round{failing, calm.steps, options.seed, one.row}).end == outcome::failed;
+    test_round round = plain_round(one, options);
+    round.failing = failing;
+    round.steps = calm.steps;
+    return run_round(one, options, out, round).end == outcome::failed;
   };
   if (options.fault.has_value()) {
     return fails_with(*options.fault) ? outcome::failed : outcome::passed;
   }
-  const auto round_number = [](std::uint64_t n) noexcept {
-    return fault_range{n / 2 + 1, n % 2 == 0 ? 1 : fault_range::all};
+  const auto fails = [&](std::uint64_t n) noexcept {
+    return fails_with(fault_range{n / 2 + 1, n % 2 == 0 ? 1 : fault_range::all});
   };
   const std::uint64_t rounds = saturating_mul(calm.steps, std::uint64_t{2});
-  if (rounds <= options.most_rounds) {
-    for (std::uint64_t n = 0; n < rounds; ++n) {
-      if (fails_with(round_number(n))) {
-        return outcome::failed;
-      }
-    }
+  return any_round_fails(one, options, out, rounds, fails) ? outcome::failed : outcome::passed;
+}
+
+/** @brief Runs a round that has to fail and keeps what it says. */
+struct RELOCO_OWNER captured_round {
+  captured_round(const chosen_test &one, const run_options &options, const output &out,
+                 const test_round &round) noexcept
+      : said(options.allocator) {
+    auto keep = [this](string_view s) noexcept { complete = said.try_append(s).has_value() && complete; };
+    end = run_round(one, options, out, output(keep), round).end;
+  }
+  string said;
+  bool complete{true}; ///< There was memory for all of it.
+  outcome end{outcome::passed};
+};
+
+/** @brief Runs a `RELOCO_TEST_MUST_FAIL`: a failure if it passes, or fails and says something else. */
+inline outcome run_must_fail(const chosen_test &one, const run_options &options, const output &out) noexcept {
+  test_round round = plain_round(one, options);
+  round.update = false; // it would make the failure go away
+  const captured_round got(one, options, out, round);
+  if (got.end == outcome::skipped) {
+    out.text(got.said.view());
+    return outcome::skipped;
+  }
+  const string_view wanted = one.test->says();
+  if (got.end == outcome::failed && got.said.view().contains(wanted)) {
     return outcome::passed;
   }
-  write_name(out, one);
-  out.text(": only ");
-  out.number(options.most_rounds);
-  out.text(" of ");
-  out.number(rounds);
-  out.text(" rounds, chosen with the seed ");
-  out.number(options.seed);
-  out.text("\n");
-  xoshiro256ss rng(options.seed);
-  for (std::uint64_t n = 0; n < options.most_rounds; ++n) {
-    if (fails_with(round_number(uniform_below(rng, rounds)))) {
+  begin_failure(out, one);
+  if (got.end == outcome::passed) {
+    out.text("it passed, but it has to fail\n");
+    return outcome::failed;
+  }
+  out.text(got.complete ? string_view("it does not say ")
+                        : string_view("not enough memory for all it said; missing is "));
+  out.quoted(wanted);
+  out.text(" but:\n");
+  string_view rest = got.said.view();
+  while (!rest.empty()) {
+    out.text("    ");
+    out.text(::reloco::detail::take_line(rest));
+  }
+  return outcome::failed;
+}
+
+/**
+ * @brief Runs a test with variants: first without one, which has to succeed, then with each. These have to succeed too,
+ * or, for a `RELOCO_TEST_NOTICES`, to fail: each variant is a mistake then, and the test has to see it.
+ */
+inline outcome run_variants(const chosen_test &one, const run_options &options, const output &out) noexcept {
+  const optional<test_rows> variants = one.test->variants();
+  const round_result calm = run_round(one, options, out, plain_round(one, options));
+  if (calm.end != outcome::passed) {
+    return calm.end;
+  }
+  if (!variants.has_value() || variants->count == 0) {
+    begin_failure(out, one);
+    out.text("there are no variants of it\n");
+    return outcome::failed;
+  }
+  const bool has_to_fail = one.test->rounds() == test_rounds::notices;
+  const auto fails = [&](std::uint64_t n) noexcept {
+    test_round round = plain_round(one, options);
+    round.variant = static_cast<std::size_t>(n);
+    if (!has_to_fail) {
+      return run_round(one, options, out, round).end == outcome::failed;
+    }
+    const captured_round got(one, options, out, round);
+    if (got.end == outcome::failed) {
+      return false;
+    }
+    begin_failure(out, one);
+    out.text("it does not notice ");
+    variants->describe(out, static_cast<std::size_t>(n));
+    out.text(got.end == outcome::skipped ? string_view(", whose place was never reached\n") : string_view("\n"));
+    return true;
+  };
+  if (options.round.has_value()) {
+    if (*options.round == 0 || *options.round > variants->count) {
+      begin_failure(out, one);
+      out.text("it has only ");
+      out.number(static_cast<std::uint64_t>(variants->count));
+      out.text(" rounds\n");
       return outcome::failed;
     }
+    return fails(*options.round - 1) ? outcome::failed : outcome::passed;
   }
-  return outcome::passed;
+  return any_round_fails(one, options, out, std::uint64_t{variants->count}, fails) ? outcome::failed : outcome::passed;
+}
+
+/** @brief Runs a test in all its rounds. */
+inline outcome run_rounds(const chosen_test &one, const run_options &options, const output &out) noexcept {
+  switch (one.test->rounds()) {
+  case test_rounds::one:
+    break;
+  case test_rounds::every_fault:
+    return run_every_fault(one, options, out);
+  case test_rounds::variants:
+  case test_rounds::notices:
+    return run_variants(one, options, out);
+  case test_rounds::must_fail:
+    return run_must_fail(one, options, out);
+  }
+  return run_round(one, options, out, plain_round(one, options)).end;
 }
 
 /** @brief Runs one test and counts how it ended. */
 inline void run_one(const chosen_test &one, const run_options &options, const output &out, summary &sum) noexcept {
   if (one.test->rows().has_value() && !one.row.has_value()) {
-    out.text("FAILED ");
-    write_name(out, one);
-    out.text("\n  its table has no rows, so it tests nothing\n");
+    begin_failure(out, one);
+    out.text("its table has no rows, so it tests nothing\n");
     ++sum.failed;
     return;
   }
-  const outcome end = one.test->rounds() == test_rounds::every_fault
-                          ? run_every_fault(one, options, out)
-                          : run_round(one, options, out, test_round{{}, 0, options.seed, one.row}).end;
+  const outcome end = run_rounds(one, options, out);
   switch (end) {
   case outcome::passed:
     ++sum.passed;

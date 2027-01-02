@@ -333,7 +333,9 @@
 #include <reloco/test_cases.hpp>
 #include <reloco/test_fault_plan.hpp>
 #include <reloco/test_faults.hpp>
+#include <reloco/test_files.hpp>
 #include <reloco/test_main.hpp>
+#include <reloco/test_negative.hpp>
 #include <reloco/test_runner.hpp>
 #include <reloco/test_short_names.hpp>
 #include <reloco/time_zone.hpp>

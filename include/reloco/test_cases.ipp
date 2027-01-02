@@ -9,8 +9,7 @@
 
 namespace reloco::test::detail {
 
-RELOCO_API void describe_type(const output &out, string_view names, std::size_t n) noexcept {
-  out.text("T is ");
+RELOCO_API void write_part(const output &out, string_view names, std::size_t n) noexcept {
   // The name begins behind comma number n. Those within brackets belong to a type, as in `map<int, long>`.
   std::size_t depth = 0;
   std::size_t commas = 0;

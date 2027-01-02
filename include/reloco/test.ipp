@@ -174,8 +174,8 @@ RELOCO_API bool test_case::is_before(const test_case &other) const noexcept {
 
 RELOCO_API test_case::test_case(const char *RELOCO_STATIC_STR suite, const char *RELOCO_STATIC_STR name,
                                 const char *RELOCO_STATIC_STR file, int line, function body, test_rounds rounds,
-                                optional<test_rows> rows) noexcept
-    : suite_(suite), name_(name), file_(file), line_(line), run_(body), rounds_(rounds), rows_(rows) {
+                                const test_extras &extras) noexcept
+    : suite_(suite), name_(name), file_(file), line_(line), run_(body), rounds_(rounds), extras_(extras) {
   RELOCO_UNSAFE("a test is a static object, so it is there as long as the list, and does not move") {
     all_of_them &list = *all();
     optional<test_case &> before;
@@ -241,6 +241,19 @@ RELOCO_API void context::write_round(const output &out) const noexcept {
   if (rows.has_value() && round_.row.has_value()) {
     out.text("  ");
     rows->describe(out, *round_.row);
+    out.text("\n");
+  }
+  const optional<test_rows> variants = which_.variants();
+  if (variants.has_value() && round_.variant.has_value()) {
+    const std::uint64_t number = std::uint64_t{*round_.variant} + 1;
+    out.text("  round ");
+    out.number(number);
+    out.text(" of ");
+    out.number(static_cast<std::uint64_t>(variants->count));
+    out.text(" (--round ");
+    out.number(number);
+    out.text("): ");
+    variants->describe(out, *round_.variant);
     out.text("\n");
   }
   const fault_range failing = round_.failing;

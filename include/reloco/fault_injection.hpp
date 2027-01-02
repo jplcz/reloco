@@ -523,6 +523,13 @@ template <typename Tag> [[nodiscard]] inline bool fault_fails(error &why, const 
   return fails;
 }
 
+/** @brief Whether a test wants the mistake @p Tag. */
+template <typename Tag> [[nodiscard]] inline bool fault_planted() noexcept {
+  bool planted = false;
+  fault_trigger<Tag>(planted);
+  return planted;
+}
+
 } // namespace detail
 
 #endif // RELOCO_ENABLE_FAULT_INJECTION
@@ -590,6 +597,21 @@ template <typename Tag, typename... Args> [[nodiscard]] inline bool fault_armed(
   } while (0)
 #else
 #define RELOCO_FAULT_FAIL(Tag, ...) ((void)0)
+#endif
+
+/**
+ * @def RELOCO_PLANTED(Tag)
+ * @brief False, unless a test has planted the mistake @p Tag, to show that it would notice it: see
+ * `RELOCO_TEST_NOTICES` of test_negative.hpp. Always false unless `RELOCO_ENABLE_FAULT_INJECTION` is defined.
+ *
+ * @code
+ * if (!RELOCO_PLANTED(mistake::no_check)) { RELOCO_RETURN_IF_ERROR(check(header)); }
+ * @endcode
+ */
+#if defined(RELOCO_ENABLE_FAULT_INJECTION)
+#define RELOCO_PLANTED(Tag) ::reloco::detail::fault_planted<Tag>()
+#else
+#define RELOCO_PLANTED(Tag) false
 #endif
 
 /**

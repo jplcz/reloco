@@ -13,7 +13,7 @@ cmake_policy(SET CMP0007 NEW) # empty elements of a list count
 set(all "")
 # what it returns, and the command line
 foreach(run IN ITEMS
-        "1;--except;crash.*"
+        "1;--except;crash.*,update.*"
         "1;--only;numbers.*,ranges.*;--except;*.all*"
         "0;--only;good.*,skips.*;--verbose"
         "0;--only;good.*;--repeat;3"
@@ -31,6 +31,12 @@ foreach(run IN ITEMS
         "1;--only;rows.named,rows.plain,types.*;--part;2/3"
         "0;--list;--verbose;--only;rows.*,types.*,good.passes"
         "1;--only;every_row.*;--fault;1"
+        "1;--only;damaged.*;--round;2"
+        "1;--only;damaged.one_is_accepted;--round;5"
+        "0;--only;damaged.one_is_accepted;--round;1;--verbose"
+        "1;--only;notices.one_not;--round;2;--verbose"
+        "0;--only;damaged.a_check_fails;--rounds;3;--seed;1"
+        "2;--round;0"
         "0;--list;--only;*.by_*,*.this_one"
         "0;--list;--part;2/5"
         "0;--list;--part;5/5"
@@ -43,7 +49,8 @@ foreach(run IN ITEMS
         "0;--help"
         "assertion;--only;crash.an_*"
         "assertion;--only;crash.in_*"
-        "assertion;--only;crash.of_a_row/2")
+        "assertion;--only;crash.of_a_row/2"
+        "assertion;--only;crash.of_a_damaged_one")
     list(POP_FRONT run wanted)
     execute_process(COMMAND "${PROGRAM}" ${run} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status)
     # Only the names of files: where they are depends on the computer, and the lines of the library change.
@@ -69,7 +76,7 @@ endforeach()
 # One seed gives one order, and another seed another one.
 foreach(run IN ITEMS 1a 1b 2a)
     string(SUBSTRING ${run} 0 1 seed)
-    execute_process(COMMAND "${PROGRAM}" --except "crash.*,*faults.*,every_*" --shuffle --verbose --seed ${seed}
+    execute_process(COMMAND "${PROGRAM}" --except "crash.*,*faults.*,every_*,files.*,update.*,damaged.*,notices.*,rejects.*,must_fail.*" --shuffle --verbose --seed ${seed}
         OUTPUT_VARIABLE out ERROR_QUIET)
     string(REGEX MATCHALL "runs [a-z_./0-9]+" order_${run} "${out}")
     list(LENGTH order_${run} count)
@@ -87,6 +94,26 @@ foreach(how IN ITEMS "" "--list")
         message(SEND_ERROR "two tests of one name: ${status} ${out}")
     endif()
 endforeach()
+
+# --update writes the expected answers of a folder again, but not those of a test that has to fail.
+set(folder "${ACTUAL}.folder")
+file(REMOVE_RECURSE "${folder}")
+file(WRITE "${folder}/a.txt" "one\n")
+file(WRITE "${folder}/expected.txt" "==== a.txt\nold\n")
+foreach(run IN ITEMS
+        "1;old;--only;update.writes_the_answers"
+        "0;old;--only;update.leaves_what_has_to_fail;--update"
+        "0;one;--only;update.writes_the_answers;--update"
+        "0;one;--only;update.*")
+    list(POP_FRONT run wanted answer)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "RELOCO_SAMPLES_FOLDER=${folder}" "${PROGRAM}" ${run}
+                    OUTPUT_VARIABLE out RESULT_VARIABLE status)
+    file(READ "${folder}/expected.txt" now)
+    if(NOT status STREQUAL "${wanted}" OR NOT now STREQUAL "==== a.txt\n${answer}\n")
+        message(SEND_ERROR "${run}: returned ${status}, and expected.txt is now ${now}: ${out}")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${folder}")
 
 file(WRITE "${ACTUAL}" "${all}")
 if(UPDATE)

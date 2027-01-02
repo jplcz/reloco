@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2027 Jarosław Pelczar
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+# The tests count the bytes of these files, so their ends of lines stay as they are on each system.
+broken_toml/* -text
+wrong_answers/* -text
+new_and_gone/* -text

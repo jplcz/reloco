@@ -1,0 +1,8 @@
+==== no_value.toml
+line 1, column 5: bad_message
+==== open_table.toml
+line 1, column 3: bad_message
+==== right.toml
+accepted
+==== twice.toml
+line 2, column 1: already_exists

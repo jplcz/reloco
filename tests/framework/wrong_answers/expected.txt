@@ -1,0 +1,4 @@
+==== a.txt
+4 bytes
+==== b.txt
+5 bytes

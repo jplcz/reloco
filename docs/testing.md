@@ -15,6 +15,8 @@ exceptions and no RTTI, takes its memory from you, and knows `result`, `optional
 | `reloco/test_short_names.hpp` | `CHECK_EQ` for `RELOCO_CHECK_EQ` and so on, for files in which nothing else has these names |
 | `reloco/test_cases.hpp` | [one body for several tests](#one-body-for-several-tests): rows, types, fixtures |
 | `reloco/test_faults.hpp` | [tests of what goes wrong](#every-failure-once) |
+| `reloco/test_negative.hpp` | [what has to be refused](#what-has-to-be-refused): tables, damaged inputs; [tests of tests](#tests-of-tests) |
+| `reloco/test_files.hpp` | [a folder of files](#a-folder-of-files) and the answers to them |
 | `reloco/test_runner.hpp` | `test::run(options)`, for a target without a command line |
 | `reloco/test_main.hpp` | `RELOCO_TEST_MAIN()`, for a program with one |
 
@@ -96,6 +98,30 @@ A *check* goes on after a failure. A *requirement* ends the function.
 
 **A requirement ends the function with `return`**, since there are no exceptions. So the function has to return nothing,
 and who called it goes on. `if (t.failed()) { return; }` ends the caller as well.
+
+**In a lambda or a helper** the macros need `t`, so capture or pass it. A requirement ends only the lambda:
+
+```cpp
+RELOCO_TEST(numbers, are_small) {
+  const auto is_small = [&t](int n) noexcept {
+    RELOCO_REQUIRE_GE(n, 0);                              // ends the lambda, not the test
+    RELOCO_CHECK_LT(n, 10, "n", n);
+  };
+  const auto half = [&t](int n) noexcept {                // returns a value, so it has no requirements
+    if (!RELOCO_CHECK_EQ(n % 2, 0)) {
+      return 0;
+    }
+    return n / 2;
+  };
+  is_small(half(4));
+  if (t.failed()) {
+    return;
+  }
+  is_small(half(6));
+}
+```
+
+A failure shows the line in the lambda. If that does not say which call it was, give a value to print, as above.
 
 A test that returns a `result<void>` can use the macros for errors, and an error that it returns is a failure:
 
@@ -337,6 +363,159 @@ goes on to pass and tests nothing. `optional_fault` is for the few tests where t
 The hooks of [fault_injection.hpp](fault-injection.md), which change a value for a race, work in these tests as well,
 without this rule.
 
+## What has to be refused
+
+These are in `reloco/test_negative.hpp`, and those over a folder in `reloco/test_files.hpp`.
+
+### A table of wrong inputs
+
+Each row has an input, the error that it has to give, and, if you want, the place:
+
+```cpp
+#include <reloco/test_negative.hpp>
+#include <reloco/toml.hpp>
+
+using reloco::error;
+using reloco::test::at;
+using reloco::test::rejected;
+
+constexpr reloco::array<rejected, 3> broken{{
+    {"a = ", error::bad_message, at(1, 5)},
+    {"a = 1\na = 2", error::already_exists, at(2, 1)},
+    {"[a", error::bad_message},                             // wherever it is
+}};
+
+RELOCO_TEST_REJECTS(toml, refuses, broken) {
+  reloco::toml_location where;
+  const auto doc = reloco::toml_document::parse(row.text, t.allocator(), where);
+  return {doc, at(where.line, where.column)};
+}
+```
+
+The body returns any `result`, alone (`return doc;`) or with a place. **Another error is a failure as well**: a parser that
+refuses everything for the wrong reason would pass otherwise. Each row is a test of its own, as with `RELOCO_TEST_EACH`.
+A table may have rows of your own type, with a member `why` and perhaps a `where`.
+
+```
+FAILED toml.refuses/2
+  row 2 is "a = 1\na = 2"
+  test_toml.cpp:14: this row fails with what the table says
+    left:  no error
+    right: error::already_exists
+```
+
+### Damage to a good input
+
+From one good input come many bad ones. The body says what it does with each:
+
+```cpp
+constexpr reloco::string_view good = "title = 'x'\n[a.b]\nc = [1, -2]\n";
+
+RELOCO_TEST_DAMAGED(toml, survives, good, cut | flip_bits | edges) {
+  const auto doc = reloco::toml_document::parse(input, t.allocator());
+  if (doc) {
+    RELOCO_CHECK_OK(doc->to_json(t.allocator()));           // what was accepted has to work
+  }
+  return doc;
+}
+```
+
+| | |
+|---|---|
+| `cut` | it ends after each of its bytes, also before the first |
+| `flip_bits` | each bit is turned |
+| `edges` | 1, 2, 4 and 8 bytes at each place become 0, 1, all bits, the largest number with a sign and the smallest, in both byte orders |
+| `swap_parts` | two parts beside each other change places |
+| `all` | all of these |
+| `must_notice` | in addition: **each change has to be refused**, as in a format with a checksum |
+
+The first round has the good input, which has to be accepted. After that a damaged one may be refused or not, but no
+assertion may fail, no memory be lost, and all checks hold. The input lies in a block of exactly its size, so
+AddressSanitizer finds who reads behind it. `good` is a text, and `input` a `string_view` then, or an array of bytes, and
+`input` a `span<const std::byte>`.
+
+It ends with the first round that fails, and says what was done:
+
+```
+FAILED toml.survives
+  round 44 of 1052 (--round 44): bit 5 of byte 1 is turned
+  test_toml.cpp:27: doc->to_json(t.allocator()) failed: error::bad_message
+```
+
+`--round 44` repeats it. More than `--rounds` (4000) of them are chosen by chance, with `--seed`, and it says so; so take
+a small input. This is no fuzzer, which learns from what the code does, but it needs no tool and is the same each time.
+
+### A folder of files
+
+For the messages of a parser. The body gets each file, and writes what it has to say about it:
+
+```cpp
+#include <reloco/test_files.hpp>
+
+RELOCO_TEST_FILES(toml, says_what_is_wrong, "broken_toml") {
+  const auto doc = reloco::toml_document::parse(input, t.allocator());
+  answer.text(doc ? reloco::string_view("accepted") : reloco::string_view(reloco::error_name(doc.error())));
+}
+```
+
+The folder is beside the source file, or the path is absolute. Its `expected.txt` has all answers:
+
+```
+==== no_value.toml
+bad_message
+==== twice.toml
+already_exists
+```
+
+`my_tests --update` writes it, and **you look at what has changed** before you commit it. Without that, a difference is a
+failure with a patch, and so is a file that is new or gone. On Windows the names come from `expected.txt`, so a new file
+needs its `====` line there first. If the tests count bytes, keep git from changing the ends of lines
+(`broken_toml/* -text` in `.gitattributes`).
+
+## Tests of tests
+
+**A check that has to fail.** For functions that check something themselves:
+
+```cpp
+RELOCO_TEST_MUST_FAIL(helpers, want_positive_numbers, "only positive ones") {
+  const auto is_positive = [&t](int n) noexcept { RELOCO_CHECK_GT(n, 0, "only positive ones"); };
+  is_positive(-1);
+}
+```
+
+It passes only if a check fails **and this text is in what it prints**. What it prints is not shown then.
+
+**Does a test see the mistake that it was written for?** Put a place for the mistake into the code. Without
+`RELOCO_ENABLE_FAULT_INJECTION` it is just `false`:
+
+```cpp
+#include <reloco/fault_injection.hpp>
+
+struct forgets_the_last {};
+
+int sum(reloco::span<const int> numbers) noexcept {
+  int all = 0;
+  for (const int n : RELOCO_PLANTED(forgets_the_last) ? numbers.first(numbers.size() - 1) : numbers) {
+    all += n;
+  }
+  return all;
+}
+
+RELOCO_TEST_NOTICES(sum, of_numbers, forgets_the_last) {    // or several, with commas between them
+  constexpr reloco::array<int, 3> numbers{{1, 2, 3}};
+  RELOCO_CHECK_EQ(sum(numbers), 6);
+}
+```
+
+The test runs once as it is, and then once with each mistake, where it has to fail:
+
+```
+FAILED sum.of_numbers
+  it does not notice forgets_the_last
+```
+
+It also fails if it never comes to the place. The mistake is there for the thread of the test only.
+
 ## How values are printed
 
 Numbers, `bool`, characters, texts in quotes, `error` by its name, enums as numbers, pointers, pairs, and optionals,
@@ -368,6 +547,8 @@ my_tests --only parse.a_number/3                one row of a table
 my_tests --part 2/8                             the second of eight parts, to run them at the same time
 my_tests --repeat 100 --shuffle --seed 42
 my_tests --only store.is_old_or_new --fault 7   one round of a test with every fault; 7- for all from it on
+my_tests --only toml.survives --round 44        one round of a test with damaged inputs or planted mistakes
+my_tests --update                               write the expected answers of the tests over folders again
 my_tests --verbose                              the name of each, before it runs
 ```
 

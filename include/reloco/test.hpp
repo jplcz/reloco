@@ -341,6 +341,9 @@ class context;
 enum class test_rounds : std::uint8_t {
   one,
   every_fault, ///< Once more for each step that can fail, see test_faults.hpp.
+  variants,    ///< Once more for each variant, see `RELOCO_TEST_DAMAGED`.
+  notices,     ///< The same, and it has to fail with each.
+  must_fail,   ///< Once, and it has to fail.
 };
 
 /** @brief A test that runs once for each row of a table, or each type of a list; each of these is a test of its own,
@@ -350,6 +353,13 @@ struct test_rows {
   void (*describe)(const output &out, std::size_t row) noexcept; ///< Writes what the row is, which counts from 0.
 };
 
+/** @brief What only some tests have. */
+struct test_extras {
+  optional<test_rows> rows{};
+  optional<test_rows> variants{};          ///< In the same way, but these are rounds of one test.
+  const char *RELOCO_STATIC_STR says = ""; ///< What a test that has to fail must print.
+};
+
 /** @brief A test: its name, its place, and its function. Exists for the whole program, and puts itself into a list. */
 class test_case {
 public:
@@ -357,7 +367,7 @@ public:
 
   RELOCO_EXPORT RELOCO_API test_case(const char *RELOCO_STATIC_STR suite, const char *RELOCO_STATIC_STR name,
                                      const char *RELOCO_STATIC_STR file, int line, function run,
-                                     test_rounds rounds = test_rounds::one, optional<test_rows> rows = {}) noexcept;
+                                     test_rounds rounds = test_rounds::one, const test_extras &extras = {}) noexcept;
   test_case(const test_case &) = delete;
   test_case &operator=(const test_case &) = delete;
 
@@ -366,7 +376,9 @@ public:
   [[nodiscard]] string_view file() const noexcept RELOCO_LIFETIMEBOUND { return file_; }
   [[nodiscard]] int line() const noexcept { return line_; }
   [[nodiscard]] test_rounds rounds() const noexcept { return rounds_; }
-  [[nodiscard]] optional<test_rows> rows() const noexcept { return rows_; }
+  [[nodiscard]] optional<test_rows> rows() const noexcept { return extras_.rows; }
+  [[nodiscard]] optional<test_rows> variants() const noexcept { return extras_.variants; }
+  [[nodiscard]] string_view says() const noexcept RELOCO_LIFETIMEBOUND { return extras_.says; }
   void run(const context &t) const noexcept { run_(t); }
   /** @brief Writes `suite.name`, and `/1` for the row 0. */
   RELOCO_EXPORT RELOCO_API void write_name(const output &out, optional<std::size_t> row) const noexcept;
@@ -387,16 +399,18 @@ private:
   int line_;
   function run_;
   test_rounds rounds_;
-  optional<test_rows> rows_;
+  test_extras extras_;
   optional<test_case &> next_;
 };
 
 /** @brief One of the rounds of a test. */
 struct test_round {
-  fault_range failing{};       ///< None in the first one.
-  std::uint64_t steps{0};      ///< How many there were in the first one.
-  std::uint64_t seed{0};       ///< For what comes by chance.
-  optional<std::size_t> row{}; ///< Of a test with rows, from 0 on.
+  fault_range failing{};           ///< None in the first one.
+  std::uint64_t steps{0};          ///< How many there were in the first one.
+  std::uint64_t seed{0};           ///< For what comes by chance.
+  optional<std::size_t> variant{}; ///< Of a test with variants, from 0 on; none in the first round.
+  optional<std::size_t> row{};     ///< Of a test with rows, from 0 on.
+  bool update{false};              ///< Files with expected answers are written again, see test_files.hpp.
 };
 
 /** @brief The test that runs: its checks and its memory. Threads may share it. */

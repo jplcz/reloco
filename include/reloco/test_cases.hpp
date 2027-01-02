@@ -55,6 +55,14 @@ namespace reloco::test::detail {
 template <typename Table>
 using row_of = std::remove_cv_t<std::remove_reference_t<decltype(*std::begin(std::declval<const Table &>()))>>;
 
+/** @brief The extras of a test with rows. */
+[[nodiscard]] inline test_extras rows_only(std::size_t count,
+                                           void (*describe)(const output &out, std::size_t row) noexcept) noexcept {
+  test_extras extras;
+  extras.rows = test_rows{count, describe};
+  return extras;
+}
+
 template <typename Table> [[nodiscard]] std::size_t count_rows(const Table &table) noexcept {
   std::size_t n = 0;
   for ([[maybe_unused]] const auto &row : table) {
@@ -123,8 +131,14 @@ template <typename T> struct type_row {
 /** @brief How many types these are. */
 template <typename... Ts> inline constexpr std::size_t count_types = sizeof...(Ts);
 
-/** @brief `T is long`. @p names are the types as they are in the source. */
-RELOCO_EXPORT RELOCO_API void describe_type(const output &out, string_view names, std::size_t n) noexcept;
+/** @brief Writes name @p n of @p names, which have commas between them, as they are in the source. */
+RELOCO_EXPORT RELOCO_API void write_part(const output &out, string_view names, std::size_t n) noexcept;
+
+/** @brief `T is long`. */
+inline void describe_type(const output &out, string_view names, std::size_t n) noexcept {
+  out.text("T is ");
+  write_part(out, names, n);
+}
 
 /** @brief Calls @p body with the `type_row` of this test. */
 template <typename... Ts, typename Body> void with_type(const context &t, const Body &body) noexcept {
@@ -199,11 +213,11 @@ void with_fixture(const context &t, place where, void (*body)(const context &, F
   static void reloco_body_##suite##_##name(const ::reloco::test::context &t,                                           \
                                            const ::reloco::test::detail::row_of<decltype(table)> &row);                \
   RELOCO_DETAIL_TEST(suite, name, rounds,                                                                              \
-                     ::reloco::test::test_rows{::reloco::test::detail::count_rows(table),                              \
-                                               [](const ::reloco::test::output &out, std::size_t n) noexcept {         \
-                                                 ::reloco::test::detail::describe_row<RELOCO_TEST_PRINTER>(out, table, \
-                                                                                                           n);         \
-                                               }}) {                                                                   \
+                     ::reloco::test::detail::rows_only(::reloco::test::detail::count_rows(table),                      \
+                                                       [](const ::reloco::test::output &out, std::size_t n) noexcept { \
+                                                         ::reloco::test::detail::describe_row<RELOCO_TEST_PRINTER>(    \
+                                                             out, table, n);                                           \
+                                                       })) {                                                           \
     ::reloco::test::detail::with_row(t, table, &reloco_body_##suite##_##name);                                         \
   }                                                                                                                    \
   static void reloco_body_##suite##_##name(                                                                            \
@@ -213,10 +227,10 @@ void with_fixture(const context &t, place where, void (*body)(const context &, F
 #define RELOCO_DETAIL_TEST_TYPES(suite, name, rounds, ...)                                                             \
   template <typename T> static void reloco_body_##suite##_##name(const ::reloco::test::context &t);                    \
   RELOCO_DETAIL_TEST(suite, name, rounds,                                                                              \
-                     ::reloco::test::test_rows{::reloco::test::detail::count_types<__VA_ARGS__>,                       \
-                                               [](const ::reloco::test::output &out, std::size_t n) noexcept {         \
-                                                 ::reloco::test::detail::describe_type(out, #__VA_ARGS__, n);          \
-                                               }}) {                                                                   \
+                     ::reloco::test::detail::rows_only(::reloco::test::detail::count_types<__VA_ARGS__>,               \
+                                                       [](const ::reloco::test::output &out, std::size_t n) noexcept { \
+                                                         ::reloco::test::detail::describe_type(out, #__VA_ARGS__, n);  \
+                                                       })) {                                                           \
     ::reloco::test::detail::with_type<__VA_ARGS__>(                                                                    \
         t, [&t](auto type) noexcept { reloco_body_##suite##_##name<typename decltype(type)::type>(t); });              \
   }                                                                                                                    \

@@ -57,6 +57,8 @@ struct RELOCO_POINTER run_options {
   std::uint64_t seed{0};
   bool verbose{false};             ///< Also says which one runs, before it does.
   optional<fault_range> fault{};   ///< The only round of a `RELOCO_TEST_EVERY_FAULT`, after the one without a fault.
+  optional<std::uint64_t> round{}; ///< The only round of a test with variants, from 1 on, after the one without.
+  bool update{false};              ///< `RELOCO_TEST_FILES` writes its expected answers again.
   std::uint64_t most_rounds{4000}; ///< Of one test. If more are needed, so many are chosen by chance, with `seed`.
 };
 

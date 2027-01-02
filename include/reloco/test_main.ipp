@@ -21,7 +21,7 @@ namespace reloco::test {
 namespace detail {
 
 /** @brief The options of a program of tests. */
-inline constexpr array<command_option, 11> program_options{{
+inline constexpr array<command_option, 13> program_options{{
     {"--list", "-l", "", "Only print the names of the tests"},
     {"--only", "-o", "PATTERNS", "Run those that fit one of these, such as \"vector.*,list.grows\""},
     {"--except", "-x", "PATTERNS", "Do not run those that fit one of these"},
@@ -30,7 +30,9 @@ inline constexpr array<command_option, 11> program_options{{
     {"--shuffle", "-s", "", "Run them in a random order"},
     {"--seed", "", "N", "The order of --shuffle, as it was printed"},
     {"--fault", "-f", "N", "Of the tests with every fault, only the round with fault N, or from it on: N-"},
+    {"--round", "", "N", "Of the tests with damaged inputs or mistakes, only round N"},
     {"--rounds", "", "N", "At most N rounds of such a test"},
+    {"--update", "", "", "Write the expected answers of the tests over folders again"},
     {"--verbose", "-v", "", "Print the name of each test before it runs"},
     {"--help", "-h", "", "Print this text"},
 }};
@@ -99,6 +101,7 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
   options.only = given.value_of("--only").value_or(string_view());
   options.except = given.value_of("--except").value_or(string_view());
   options.shuffle = given.has("--shuffle");
+  options.update = given.has("--update");
   options.verbose = given.has("--verbose");
   if (const auto part = given.value_of("--part"); part && !detail::take_part(*part, options)) {
     detail::put_text("--part needs two numbers such as 2/8\n");
@@ -118,6 +121,14 @@ RELOCO_API int run_program(const command_line &line, allocator_ref memory) noexc
       detail::put_text("--fault needs a number, such as 7 or 7-\n");
       return wrong_usage;
     }
+  }
+  if (given.has("--round")) {
+    const auto round = given.integer_of<std::uint64_t>("--round");
+    if (!round || *round == 0) {
+      detail::put_text("--round needs a number\n");
+      return wrong_usage;
+    }
+    options.round = *round;
   }
   if (given.has("--rounds")) {
     const auto most = given.integer_of<std::uint64_t>("--rounds");
