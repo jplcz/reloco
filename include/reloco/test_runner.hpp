@@ -98,7 +98,8 @@ struct summary {
 
 /**
  * @brief Runs the tests that @p options choose. While they run, a failed `RELOCO_ASSERT` also says in which test it
- * is, except in a kernel (`RELOCO_KERNEL`), which has a handler of its own. Only one run at a time.
+ * is. A kernel (`RELOCO_KERNEL`) has a handler of its own, which calls `write_running_test` for that. Only one run at a
+ * time.
  */
 [[nodiscard]] RELOCO_EXPORT RELOCO_API summary run(const run_options &options) noexcept;
 
@@ -117,6 +118,13 @@ struct summary {
  * @endcode
  */
 [[nodiscard]] RELOCO_EXPORT RELOCO_API bool fuzz(const run_options &options, span<const std::byte> bytes) noexcept;
+
+/**
+ * @brief Writes `FAILED suite.name`, and which round it is, for the test that runs now. False, and nothing, if none
+ * does. For the handler of a kernel (`RELOCO_KERNEL_PANIC`, or that of an exception), which has to end the run then:
+ * the test does not go on. It takes no lock and no memory.
+ */
+RELOCO_EXPORT RELOCO_API bool write_running_test(const output &out) noexcept;
 
 /** @brief Gives `suite.name` of each test that @p options choose, a line each, and runs none. With `verbose`, also what
  * the rows are, behind a `#`. */

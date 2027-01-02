@@ -14,7 +14,7 @@ RELOCO_API result<void> fault_plan::step(const char *RELOCO_STATIC_STR what, err
   if (is_paused()) {
     return {};
   }
-  const std::uint64_t number = steps_.fetch_add(1, std::memory_order_acq_rel) + 1;
+  const std::uint64_t number = std::uint64_t{steps_.fetch_add(1, std::memory_order_acq_rel)} + 1;
   if (!failing_.has(number)) {
     return {};
   }

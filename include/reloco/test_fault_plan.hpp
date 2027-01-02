@@ -96,8 +96,9 @@ private:
   RELOCO_API void note(const fault &one) const noexcept;
 
   fault_range failing_;
-  mutable sync_atomic<std::uint64_t> steps_{0};
-  mutable sync_atomic<std::uint64_t> faults_{0};
+  // As wide as an address: many CPUs with 32 bits have no larger atomics.
+  mutable sync_atomic<std::size_t> steps_{0};
+  mutable sync_atomic<std::size_t> faults_{0};
   mutable sync_atomic<std::uint32_t> pauses_{0};
   guarded_mutex<optional<fault>, spin_lock> first_;
 };

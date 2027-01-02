@@ -96,7 +96,7 @@ private:
   place where_;
   fault_choice choice_;
   optional<error> why_;
-  mutable sync_atomic<std::uint64_t> calls_{0};
+  mutable sync_atomic<std::size_t> calls_{0}; ///< As wide as an address, for CPUs without larger atomics.
   mutable sync_atomic<bool> happened_{false};
 };
 

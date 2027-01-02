@@ -278,8 +278,9 @@ public:
 private:
   fault_site site_;
   // Not sync_atomic: the model checker (model.hpp) must not try each order of these, which are no part of the code.
-  mutable std::atomic<std::uint64_t> reached_{0};
-  mutable std::atomic<std::uint64_t> failed_{0};
+  // As wide as an address: many CPUs with 32 bits have no larger atomics.
+  mutable std::atomic<std::size_t> reached_{0};
+  mutable std::atomic<std::size_t> failed_{0};
   mutable std::atomic<const fault_record *> next_{nullptr};
 };
 #endif

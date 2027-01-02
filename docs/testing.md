@@ -886,7 +886,25 @@ extern "C" void kernel_main() {
 
 The last line always has the same form, `reloco-test: 12 passed, 0 failed, 1 skipped`, so a script can read it. The
 constructors of static objects have to run before, as they put the tests into the list. The list itself needs no
-memory.
+memory. A heap can be a block of memory:
+
+```cpp
+alignas(std::max_align_t) static std::byte memory[256 * 1024];
+reloco::tlsf_allocator heap{reloco::tlsf_allocator_context()};
+(void)heap.context()->add_pool(memory);
+reloco::test::run_options options(put, heap.ref());
+```
+
+A kernel (`RELOCO_KERNEL`) has its own handler for a failed assertion, and for exceptions of the CPU. There,
+`test::write_running_test(output)` writes `FAILED suite.name` and the round, so you see which test it was. The handler
+has to end the run then.
+
+What differs from a program on a computer:
+
+- There are no options on a command line. Set them in `run_options`: `options.only = "list.*"`.
+- `RELOCO_CHECK_STOPS` needs a process. It says `not checked in ...`, and the test goes on.
+- The counters are as wide as an address, so a CPU without 64-bit atomics needs no library for them.
+- The time in a report is 0, unless you have set `RELOCO_INSTANT_CLOCK_TAG` (`instant.hpp`).
 
 ## Beside another framework
 

@@ -117,12 +117,13 @@ inline bool has_twins(const output &out) noexcept {
   return any;
 }
 
-#if !defined(RELOCO_KERNEL)
 /** @brief The test that runs, for an assertion that fails in it. */
 struct RELOCO_POINTER running_test {
   const context &t;
   const output &out;
+#if !defined(RELOCO_KERNEL)
   assert_handler_t below; ///< The handler that was there before; it is called, too.
+#endif
 };
 /** @brief Null between two tests. */
 RELOCO_API sync_atomic<const running_test *> &running_slot() noexcept {
@@ -130,6 +131,15 @@ RELOCO_API sync_atomic<const running_test *> &running_slot() noexcept {
   return slot;
 }
 
+/** @brief `FAILED suite.name` and the round of @p now. It takes no lock: this thread may have it already. */
+inline void write_running(const output &out, const running_test &now) noexcept {
+  out.text("FAILED ");
+  now.t.which().write_name(out, now.t.round().row);
+  out.text("\n");
+  now.t.write_round(out);
+}
+
+#if !defined(RELOCO_KERNEL)
 /** @brief Says in which test an assertion failed. The program ends behind it, so it says all it knows, and takes no
  * lock: this thread may have it already. */
 RELOCO_API void failed_in_test(const char *expression, const char *file, int line, const char *message) {
@@ -137,10 +147,7 @@ RELOCO_API void failed_in_test(const char *expression, const char *file, int lin
                 "texts are those of the macro, which end with a zero") {
     const running_test *const now = running_slot().load(std::memory_order_acquire);
     if (now != nullptr) {
-      now->out.text("FAILED ");
-      now->t.which().write_name(now->out, now->t.round().row);
-      now->out.text("\n");
-      now->t.write_round(now->out);
+      write_running(now->out, *now);
       now->out.text("  ");
       now->out.text(file);
       now->out.text(":");
@@ -155,17 +162,23 @@ RELOCO_API void failed_in_test(const char *expression, const char *file, int lin
   }
 }
 
-/** @brief Puts a test into the slot, and the handler in place, as long as it lives. */
+#endif
+
+/** @brief Puts a test into the slot, and the handler in place, as long as it lives. A kernel has its own handler. */
 class RELOCO_POINTER running_guard {
 public:
   explicit running_guard(const running_test &now RELOCO_LIFETIMEBOUND) noexcept : now_(now) {
     RELOCO_UNSAFE("the destructor takes it out again, and `now` outlives this") {
       before_ = running_slot().exchange(&now, std::memory_order_acq_rel);
     }
+#if !defined(RELOCO_KERNEL)
     set_assert_handler(&failed_in_test);
+#endif
   }
   ~running_guard() {
+#if !defined(RELOCO_KERNEL)
     set_assert_handler(now_.below);
+#endif
     RELOCO_UNSAFE("a test that calls fuzz() waits for it") { running_slot().store(before_, std::memory_order_release); }
   }
   running_guard(const running_guard &) = delete;
@@ -175,7 +188,6 @@ private:
   const running_test &now_;
   const running_test *before_{nullptr}; ///< The test that calls `fuzz`, if one does.
 };
-#endif
 
 /** @brief Whether @p round is the one that `--fault` and `--round` choose, and not one before it. */
 inline bool is_asked_for(const test_round &round, const run_options &options) noexcept {
@@ -222,10 +234,12 @@ inline round_result run_round(const chosen_test &one, const run_options &options
   }
   const context t(*one.test, report, options.allocator, round, shows);
   {
-#if !defined(RELOCO_KERNEL)
+#if defined(RELOCO_KERNEL)
+    const running_test now{t, out};
+#else
     const running_test now{t, out, ::reloco::detail::get_handler_ptr()};
-    const running_guard guard(now);
 #endif
+    const running_guard guard(now);
     [[maybe_unused]] const auto armed = t.faults().on_this_thread();
     if (any.has_value()) {
       one.test->random()->body(t, *any);
@@ -624,7 +638,7 @@ inline outcome run_rounds(const chosen_test &one, const run_options &options, co
 
 /** @brief The time now, for how long a test takes. */
 inline std::uint64_t now_in_millis() noexcept {
-#if defined(RELOCO_INSTANT_CLOCK_TAG)
+#if defined(RELOCO_INSTANT_CLOCK_TAG) && !(defined(RELOCO_KERNEL) && defined(RELOCO_DETAIL_INSTANT_HOSTED_CLOCK))
   return instant_clock_traits<RELOCO_INSTANT_CLOCK_TAG>::now().as_nanos() / 1'000'000;
 #else
   return 0;
@@ -692,6 +706,17 @@ inline bool run_shuffled(const run_options &options, xoshiro256ss &rng, const ou
 }
 
 } // namespace detail
+
+RELOCO_API bool write_running_test(const output &out) noexcept {
+  RELOCO_UNSAFE("the slot is null or points to the object in run_round(), which waits for the test that calls this") {
+    const detail::running_test *const now = detail::running_slot().load(std::memory_order_acquire);
+    if (now == nullptr) {
+      return false;
+    }
+    detail::write_running(out, *now);
+  }
+  return true;
+}
 
 RELOCO_API bool fuzz(const run_options &options, span<const std::byte> bytes) noexcept {
   const output out(options.out);

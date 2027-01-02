@@ -114,13 +114,36 @@ bool fuzz_with(const reloco::test::context &t, string_view text, string_view onl
 
 RELOCO_TEST(random, takes_the_bytes_of_a_fuzzer) {
   reloco::string said(t.allocator());
-  RELOCO_CHECK(fuzz_with(t, "good", "for_fuzzers.*", said));
-  RELOCO_CHECK(fuzz_with(t, "", "for_fuzzers.*", said));
+  RELOCO_CHECK(fuzz_with(t, "good", "for_fuzzers.finds_a_word", said));
+  RELOCO_CHECK(fuzz_with(t, "", "for_fuzzers.finds_a_word", said));
   RELOCO_CHECK_EQ(said.view(), "");
-  RELOCO_CHECK(!fuzz_with(t, "fuzz", "for_fuzzers.*", said));
+  RELOCO_CHECK(!fuzz_with(t, "fuzz", "for_fuzzers.finds_a_word", said));
   RELOCO_CHECK(said.view().starts_with("FAILED for_fuzzers.finds_a_word\n"), said.view());
   RELOCO_CHECK(!said.view().contains("--seed"), "no seed leads to it");
   RELOCO_CHECK(said.view().ends_with("  only this input: --choices 102,117,122,122\n"), said.view());
+}
+
+/** What the handler of a kernel calls. */
+RELOCO_TEST(running, tells_its_name) {
+  reloco::string said(t.allocator());
+  auto keep = [&](string_view s) noexcept { RELOCO_CHECK_OK(said.try_append(s)); };
+  RELOCO_CHECK(reloco::test::write_running_test(reloco::test::output(keep)));
+  RELOCO_CHECK_EQ(said.view(), "FAILED running.tells_its_name\n");
+}
+
+/** A test that another one runs is the one that runs, and then it is the other one again. */
+RELOCO_TEST_RANDOM(for_fuzzers, tells_its_name, 1) {
+  reloco::string said(t.allocator());
+  auto keep = [&](string_view s) noexcept { RELOCO_CHECK_OK(said.try_append(s)); };
+  RELOCO_CHECK(reloco::test::write_running_test(reloco::test::output(keep)));
+  RELOCO_CHECK(said.view().starts_with("FAILED for_fuzzers.tells_its_name\n"), said.view());
+}
+RELOCO_TEST(running, tells_its_name_again) {
+  reloco::string said(t.allocator());
+  RELOCO_CHECK(fuzz_with(t, "", "for_fuzzers.tells_its_name", said));
+  auto keep = [&](string_view s) noexcept { RELOCO_CHECK_OK(said.try_append(s)); };
+  RELOCO_CHECK(reloco::test::write_running_test(reloco::test::output(keep)));
+  RELOCO_CHECK_EQ(said.view(), "FAILED running.tells_its_name_again\n");
 }
 
 RELOCO_TEST(random, fuzzes_only_random_tests) {

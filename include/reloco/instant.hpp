@@ -294,6 +294,7 @@ template <> struct instant_clock_traits<model_clock_tag> {
 #endif
 
 #if !defined(RELOCO_INSTANT_CLOCK_TAG)
+#define RELOCO_DETAIL_INSTANT_HOSTED_CLOCK 1 // Nobody has chosen it: a kernel cannot call it.
 #if RELOCO_DETAIL_INSTANT_HAS_WIN32_CLOCK
 #define RELOCO_INSTANT_CLOCK_TAG ::reloco::win32_clock_tag
 #define RELOCO_DETAIL_INSTANT_HAS_NOW 1
