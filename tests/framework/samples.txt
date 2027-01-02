@@ -114,6 +114,62 @@ FAILED results.an_error_is_returned
 FAILED memory.is_not_freed
   not freed: 1 block with 10 bytes
 skipped skips.this_one: needs the moon
+FAILED rows.named/2
+  row 2 is "one \"quoted\""
+  samples_cases.cpp:57: row.value == 0
+    left:  1
+    right: 0
+FAILED rows.named/3
+  row 3 is "two"
+  samples_cases.cpp:57: row.value == 0
+    left:  2
+    right: 0
+FAILED rows.plain/2
+  row 2 is 8
+  samples_cases.cpp:59: row < 8
+    left:  8
+    right: 8
+FAILED rows.silent/1
+  row 1
+  samples_cases.cpp:61: row.value == 4
+    left:  3
+    right: 4
+FAILED rows.none
+  its table has no rows, so it tests nothing
+FAILED types.with_commas/1
+  T is int
+  samples_cases.cpp:65: sizeof(T) == 0
+    left:  4
+    right: 0
+FAILED types.with_commas/2
+  T is std::pair<int, int>
+  samples_cases.cpp:65: sizeof(T) == 0
+    left:  8
+    right: 0
+FAILED types.with_commas/3
+  T is unsigned char
+  samples_cases.cpp:65: sizeof(T) == 0
+    left:  1
+    right: 0
+FAILED fixtures.cannot_be_made
+  samples_cases.cpp:67: no_disk failed: error::io_error
+FAILED fixtures.fails_inside
+  samples_cases.cpp:46: 1 == 2
+    left:  1
+    right: 2
+skipped fixtures.skips_inside: no such device
+FAILED fixtures.is_seen
+  samples_cases.cpp:73: f.value == 6
+    left:  5
+    right: 6
+FAILED every_row.with_a_fault/1
+  row 1 is 7
+  with fault 1 of 1 (--fault 1): a step, error::io_error, samples_cases.cpp:75
+  samples_cases.cpp:75: t.faults().step("a step") failed: error::io_error
+FAILED every_row.with_a_fault/2
+  row 2 is 8
+  with fault 1 of 1 (--fault 1): a step, error::io_error, samples_cases.cpp:75
+  samples_cases.cpp:75: t.faults().step("a step") failed: error::io_error
 FAILED faults.only_if_all_fail
   with every fault from 2 of 2 (--fault 2-): second write, error::no_space, samples_faults.cpp:40
   samples_faults.cpp:54: disk.first == disk.second
@@ -145,7 +201,7 @@ FAILED injected.another_one_is_no_excuse
 FAILED injected.is_named
   with a fault: send_point, error::timed_out, samples_faults.cpp:25
   samples_faults.cpp:115: send() failed: error::timed_out
-reloco-test: 2 passed, 21 failed, 1 skipped
+reloco-test: 4 passed, 34 failed, 2 skipped
 ==== --only numbers.*,ranges.* --except *.all*
 FAILED ranges.the_first_difference
   samples.cpp:86: a == b, but not in element 2
@@ -202,6 +258,59 @@ reloco-test: 0 passed, 1 failed, 0 skipped
 --fault needs a number, such as 7 or 7-
 ==== --rounds 0
 --rounds needs a number
+==== --only rows.named/2
+FAILED rows.named/2
+  row 2 is "one \"quoted\""
+  samples_cases.cpp:57: row.value == 0
+    left:  1
+    right: 0
+reloco-test: 0 passed, 1 failed, 0 skipped
+==== --only rows.named --except rows.named/2
+FAILED rows.named/3
+  row 3 is "two"
+  samples_cases.cpp:57: row.value == 0
+    left:  2
+    right: 0
+reloco-test: 1 passed, 1 failed, 0 skipped
+==== --only rows.named,rows.plain,types.* --part 2/3
+FAILED rows.named/2
+  row 2 is "one \"quoted\""
+  samples_cases.cpp:57: row.value == 0
+    left:  1
+    right: 0
+FAILED rows.plain/2
+  row 2 is 8
+  samples_cases.cpp:59: row < 8
+    left:  8
+    right: 8
+FAILED types.with_commas/3
+  T is unsigned char
+  samples_cases.cpp:65: sizeof(T) == 0
+    left:  1
+    right: 0
+reloco-test: 0 passed, 3 failed, 0 skipped
+==== --list --verbose --only rows.*,types.*,good.passes
+good.passes
+rows.named/1  # row 1 is "zero"
+rows.named/2  # row 2 is "one \"quoted\""
+rows.named/3  # row 3 is "two"
+rows.plain/1  # row 1 is 7
+rows.plain/2  # row 2 is 8
+rows.silent/1  # row 1
+rows.none
+types.with_commas/1  # T is int
+types.with_commas/2  # T is std::pair<int, int>
+types.with_commas/3  # T is unsigned char
+==== --only every_row.* --fault 1
+FAILED every_row.with_a_fault/1
+  row 1 is 7
+  with fault 1 of 1 (--fault 1): a step, error::io_error, samples_cases.cpp:75
+  samples_cases.cpp:75: t.faults().step("a step") failed: error::io_error
+FAILED every_row.with_a_fault/2
+  row 2 is 8
+  with fault 1 of 1 (--fault 1): a step, error::io_error, samples_cases.cpp:75
+  samples_cases.cpp:75: t.faults().step("a step") failed: error::io_error
+reloco-test: 0 passed, 2 failed, 0 skipped
 ==== --list --only *.by_*,*.this_one
 requirements.by_a_condition
 requirements.by_a_word
@@ -210,14 +319,21 @@ skips.this_one
 values.as_text
 requirements.by_a_condition
 good.passes
-faults.an_error_without_a_fault
-injected.never_happens
+rows.plain/1
+types.with_commas/2
+fixtures.is_seen
+faults.only_if_all_fail
+faults.nobody_notices
+injected.is_named
 ==== --list --part 5/5
 results.which_error
 memory.is_not_freed
-faults.an_error_is_not_expected
-faults.nothing_can_fail
-good_faults.are_all_survived
+rows.named/2
+rows.none
+fixtures.fails_inside
+crash.of_a_row/1
+faults.an_error_without_a_fault
+injected.never_happens
 ==== --only god.*
 reloco-test: 0 passed, 0 failed, 0 skipped
 ==== --part 3/2
@@ -254,5 +370,15 @@ FAILED crash.an_assertion
 ==== --only crash.in_*
 FAILED crash.in_a_round
   with fault 1 of 1 (--fault 1): memory, error::allocation_failed
+  vector_base.hpp: assertion failed: index < this->size_
+    note: inline_vector index out of bounds
+==== --only crash.of_a_row/2
+FAILED crash.of_a_row/2
+  row 2 is 8
+  samples_cases.cpp:79: row == 7
+    left:  8
+    right: 7
+FAILED crash.of_a_row/2
+  row 2 is 8
   vector_base.hpp: assertion failed: index < this->size_
     note: inline_vector index out of bounds

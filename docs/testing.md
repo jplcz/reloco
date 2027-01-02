@@ -13,6 +13,7 @@ exceptions and no RTTI, takes its memory from you, and knows `result`, `optional
 |---|---|
 | `reloco/test.hpp` | tests and checks; each file with tests includes it |
 | `reloco/test_short_names.hpp` | `CHECK_EQ` for `RELOCO_CHECK_EQ` and so on, for files in which nothing else has these names |
+| `reloco/test_cases.hpp` | [one body for several tests](#one-body-for-several-tests): rows, types, fixtures |
 | `reloco/test_faults.hpp` | [tests of what goes wrong](#every-failure-once) |
 | `reloco/test_runner.hpp` | `test::run(options)`, for a target without a command line |
 | `reloco/test_main.hpp` | `RELOCO_TEST_MAIN()`, for a program with one |
@@ -107,6 +108,86 @@ RELOCO_TEST_RESULT(toml, reads_a_table) {
 ```
 
 `t.skip("needs a network"); return;` ends a test that cannot run here.
+
+## One body for several tests
+
+These are in `reloco/test_cases.hpp`.
+
+### A table
+
+```cpp
+struct number_case {
+  reloco::string_view name;
+  reloco::string_view text;
+  int value;
+};
+constexpr reloco::array<number_case, 3> numbers{{{"zero", "0", 0}, {"negative", "-7", -7}, {"a plus", "+7", 7}}};
+
+RELOCO_TEST_EACH(parse, a_number, numbers) {
+  RELOCO_REQUIRE_VALUE(const int read, row.text.try_parse<int>());
+  RELOCO_CHECK_EQ(read, row.value);
+}
+```
+
+**Each row is a test of its own**, `parse.a_number/1` and so on, which runs also if another one fails, and can be chosen
+alone. CTest shows each. A failure says which row it was, with its `name` if the rows have one, and otherwise the row
+itself, if it can be printed:
+
+```
+FAILED parse.a_number/3
+  row 3 is "a plus"
+```
+
+`--only parse.a_number` runs all rows, `--only parse.a_number/3` one of them, and `--list --verbose` says what each is.
+The table is an array in front of the test, in the same file. One without rows is a failure, as it would test nothing.
+
+### Types
+
+```cpp
+RELOCO_TEST_TYPES(vector, begins_empty, int, char, reloco::string_view) {
+  reloco::vector<T> v(t.allocator());
+  RELOCO_CHECK(v.empty());
+}
+```
+
+`T` is the type, and there is a test for each: `vector.begins_empty/1`, with `T is int` in a failure. The body is a
+template.
+
+### The same preparation: fixtures
+
+```cpp
+struct three_numbers {
+  explicit three_numbers(const reloco::test::context &t RELOCO_LIFETIMEBOUND) noexcept : v(t.allocator()) {
+    for (int i = 1; i <= 3; ++i) {
+      RELOCO_REQUIRE_OK(v.try_push_back(i));
+    }
+  }
+  reloco::vector<int> v;
+};
+
+RELOCO_TEST_WITH(three_numbers, vector, clears) {
+  f.v.clear();
+  RELOCO_CHECK_EQ(f.v.size(), 0);
+}
+RELOCO_TEST_WITH(three_numbers, vector, has_three) { RELOCO_CHECK_EQ(f.v[2], 3); }
+```
+
+**Each test gets a new one**, `f`, and its destructor cleans up. Nothing is shared between tests, so their order does not
+matter. It is made in one of these ways:
+
+- `static reloco::result<F> make(const reloco::test::context &t) noexcept`, if it can fail. It may also give a
+  `result<unique_ptr<F>>`.
+- A constructor with `t`, as above, or one without arguments. `RELOCO_LIFETIMEBOUND` says that the fixture keeps the
+  allocator of `t`; only `reloco-tidy` needs it.
+
+If that fails, the test does, and its body does not run. It may also call `t.skip("no such device")`. The fixture lies in
+memory of its own and not on the stack.
+
+### With every fault
+
+All three exist for [every failure once](#every-failure-once): `RELOCO_TEST_EVERY_FAULT_EACH`, `_TYPES` and `_WITH`.
+Nothing fails while the fixture is made, which is new in each round. So a fixture is a good place for what was there
+before the faults began.
 
 ## Memory
 
@@ -283,6 +364,7 @@ it, so files with and without that library may be in one program.
 my_tests                                        all
 my_tests --list                                 only the names
 my_tests --only "vector.*,list.*" --except "*.slow_*"
+my_tests --only parse.a_number/3                one row of a table
 my_tests --part 2/8                             the second of eight parts, to run them at the same time
 my_tests --repeat 100 --shuffle --seed 42
 my_tests --only store.is_old_or_new --fault 7   one round of a test with every fault; 7- for all from it on

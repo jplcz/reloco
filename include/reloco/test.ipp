@@ -173,9 +173,9 @@ RELOCO_API bool test_case::is_before(const test_case &other) const noexcept {
 }
 
 RELOCO_API test_case::test_case(const char *RELOCO_STATIC_STR suite, const char *RELOCO_STATIC_STR name,
-                                const char *RELOCO_STATIC_STR file, int line, function body,
-                                test_rounds rounds) noexcept
-    : suite_(suite), name_(name), file_(file), line_(line), run_(body), rounds_(rounds) {
+                                const char *RELOCO_STATIC_STR file, int line, function body, test_rounds rounds,
+                                optional<test_rows> rows) noexcept
+    : suite_(suite), name_(name), file_(file), line_(line), run_(body), rounds_(rounds), rows_(rows) {
   RELOCO_UNSAFE("a test is a static object, so it is there as long as the list, and does not move") {
     all_of_them &list = *all();
     optional<test_case &> before;
@@ -200,6 +200,16 @@ RELOCO_API test_case::test_case(const char *RELOCO_STATIC_STR suite, const char 
   }
 }
 
+RELOCO_API void test_case::write_name(const output &out, optional<std::size_t> row) const noexcept {
+  out.text(suite_);
+  out.text(".");
+  out.text(name_);
+  if (row.has_value()) {
+    out.text("/");
+    out.number(static_cast<std::uint64_t>(*row) + 1);
+  }
+}
+
 RELOCO_API optional<const test_case &> test_case::first() noexcept {
   RELOCO_UNSAFE("the tests are static objects, and the list does not change any more") { return all()->first; }
 }
@@ -211,9 +221,7 @@ RELOCO_API void context::skip(string_view why) const noexcept {
   const output &out = *held;
   skipped_.store(true, std::memory_order_release);
   out.text("skipped ");
-  out.text(which_.suite());
-  out.text(".");
-  out.text(which_.name());
+  which_.write_name(out, round_.row);
   out.text(": ");
   out.text(why);
   out.text("\n");
@@ -222,15 +230,19 @@ RELOCO_API void context::skip(string_view why) const noexcept {
 RELOCO_API void context::begin_report(const output &out) const noexcept {
   if (failures_.fetch_add(1, std::memory_order_acq_rel) == 0) {
     out.text("FAILED ");
-    out.text(which_.suite());
-    out.text(".");
-    out.text(which_.name());
+    which_.write_name(out, round_.row);
     out.text("\n");
-    write_fault(out);
+    write_round(out);
   }
 }
 
-RELOCO_API void context::write_fault(const output &out) const noexcept {
+RELOCO_API void context::write_round(const output &out) const noexcept {
+  const optional<test_rows> rows = which_.rows();
+  if (rows.has_value() && round_.row.has_value()) {
+    out.text("  ");
+    rows->describe(out, *round_.row);
+    out.text("\n");
+  }
   const fault_range failing = round_.failing;
   const optional<fault> first = plan_.first_fault();
   if (failing.count == 0 && !first.has_value()) {

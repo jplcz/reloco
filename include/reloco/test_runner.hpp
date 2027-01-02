@@ -81,7 +81,8 @@ struct summary {
  */
 [[nodiscard]] RELOCO_EXPORT RELOCO_API summary run(const run_options &options) noexcept;
 
-/** @brief Gives `suite.name` of each test that @p options choose, a line each, and runs none. */
+/** @brief Gives `suite.name` of each test that @p options choose, a line each, and runs none. With `verbose`, also what
+ * the rows are, behind a `#`. */
 RELOCO_EXPORT RELOCO_API summary list(const run_options &options) noexcept;
 
 } // namespace reloco::test

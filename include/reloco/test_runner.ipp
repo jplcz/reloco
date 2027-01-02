@@ -20,12 +20,14 @@ namespace reloco::test {
 
 namespace detail {
 
-/** @brief The name of a test as a user sees it, `suite.name`, in pieces. */
-inline void write_name(const output &out, const test_case &one) noexcept {
-  out.text(one.suite());
-  out.text(".");
-  out.text(one.name());
-}
+/** @brief A test, or one row of it. */
+struct chosen_test {
+  value_ref<const test_case> test;
+  optional<std::size_t> row{};
+};
+
+/** @brief The name of a test as a user sees it, `suite.name` or `suite.name/1`, in pieces. */
+inline void write_name(const output &out, const chosen_test &one) noexcept { one.test->write_name(out, one.row); }
 
 /** @brief Whether @p name fits one of the patterns in @p list, which have commas between them. */
 inline bool fits_one(string_view list, string_view name) noexcept {
@@ -39,23 +41,54 @@ inline bool fits_one(string_view list, string_view name) noexcept {
   return false;
 }
 
-/** @brief Calls @p each for each test that is chosen. They are counted for the parts after the patterns, so that the
- * parts are equally large also if only some tests are chosen. */
+/** @brief Puts the name of a test behind what is in @p name. */
+inline void append_name(inline_string<256> &name, const test_case &test, optional<std::size_t> row) noexcept {
+  bool complete = true;
+  auto append = [&](string_view s) noexcept { complete = complete && name.try_append(s).has_value(); };
+  test.write_name(output(append), row);
+  RELOCO_ASSERT(complete, "the name of a test has more than 255 characters");
+}
+
+/** @brief Whether @p options want this test. A pattern for a test with rows may name all of them (`suite.name`) or one
+ * (`suite.name/1`). */
+inline bool is_chosen(const run_options &options, const chosen_test &one) noexcept {
+  inline_string<256> name;
+  append_name(name, *one.test, {});
+  const std::size_t without_row = name.size();
+  if (one.row.has_value()) {
+    name.clear();
+    append_name(name, *one.test, one.row);
+  }
+  const string_view full = name.view();
+  const string_view all_rows = full.substr(0, without_row);
+  const auto fits = [&](string_view list) noexcept { return fits_one(list, full) || fits_one(list, all_rows); };
+  return (options.only.empty() || fits(options.only)) && !fits(options.except);
+}
+
+/** @brief Calls @p each for each test that is chosen, and for each row of one with rows. They are counted for the parts
+ * after the patterns, so that the parts are equally large also if only some tests are chosen. A table without rows
+ * gives one test without a row, which fails. */
 template <typename Each> void for_each_chosen(const run_options &options, Each &&each) noexcept {
   RELOCO_ASSERT(options.part != 0 && options.part <= options.parts, "a part is a number from 1 to `parts`");
   std::size_t next_part = 1;
-  for (optional<const test_case &> one = test_case::first(); one.has_value(); one = one->next()) {
-    inline_string<256> name;
-    const bool complete = name.try_append(one->suite()).has_value() && name.try_append(".").has_value() &&
-                          name.try_append(one->name()).has_value();
-    RELOCO_ASSERT(complete, "the name of a test has more than 255 characters");
-    if ((!options.only.empty() && !fits_one(options.only, name.view())) || fits_one(options.except, name.view())) {
-      continue;
+  auto offer = [&](const chosen_test &one) noexcept {
+    if (!is_chosen(options, one)) {
+      return;
     }
     if (next_part == options.part) {
-      each(*one);
+      each(one);
     }
     next_part = next_part == options.parts ? 1 : next_part + 1;
+  };
+  for (optional<const test_case &> one = test_case::first(); one.has_value(); one = one->next()) {
+    const optional<test_rows> rows = one->rows();
+    if (!rows.has_value() || rows->count == 0) {
+      offer(chosen_test{value_ref<const test_case>(*one)});
+      continue;
+    }
+    for (std::size_t row = 0; row < rows->count; ++row) {
+      offer(chosen_test{value_ref<const test_case>(*one), row});
+    }
   }
 }
 
@@ -66,7 +99,7 @@ inline bool has_twins(const output &out) noexcept {
     for (optional<const test_case &> other = one->next(); other.has_value(); other = other->next()) {
       if (one->name() == other->name() && one->suite() == other->suite()) {
         out.text("two tests are called ");
-        write_name(out, *one);
+        one->write_name(out, {});
         out.text(": ");
         out.text(one->file());
         out.text(" and ");
@@ -100,9 +133,9 @@ RELOCO_API void failed_in_test(const char *expression, const char *file, int lin
     const running_test *const now = running_slot().load(std::memory_order_acquire);
     if (now != nullptr) {
       now->out.text("FAILED ");
-      write_name(now->out, now->t.which());
+      now->t.which().write_name(now->out, now->t.round().row);
       now->out.text("\n");
-      now->t.write_fault(now->out);
+      now->t.write_round(now->out);
       now->out.text("  ");
       now->out.text(file);
       now->out.text(":");
@@ -146,7 +179,7 @@ struct round_result {
   outcome end;
   std::uint64_t steps;
 };
-inline round_result run_round(const test_case &one, const run_options &options, const output &out,
+inline round_result run_round(const chosen_test &one, const run_options &options, const output &out,
                               const test_round &round) noexcept {
   if (options.verbose) {
     out.text("runs ");
@@ -157,14 +190,14 @@ inline round_result run_round(const test_case &one, const run_options &options, 
     }
     out.text("\n");
   }
-  const context t(one, out, options.allocator, round);
+  const context t(*one.test, out, options.allocator, round);
   {
 #if !defined(RELOCO_KERNEL)
     const running_test now{t, out, ::reloco::detail::get_handler_ptr()};
     const running_guard guard(now);
 #endif
     [[maybe_unused]] const auto armed = t.faults().on_this_thread();
-    one.run(t);
+    one.test->run(t);
   }
   t.check_memory();
   if (!t.failed()) {
@@ -181,8 +214,8 @@ inline round_result run_round(const test_case &one, const run_options &options, 
  * gone. Some mistakes show only in one of them. Round `2 * (n - 1)` is the first kind for step n, and the next one the
  * second. If these are too many, some are drawn, and it says so.
  */
-inline outcome run_every_fault(const test_case &one, const run_options &options, const output &out) noexcept {
-  const round_result calm = run_round(one, options, out, test_round{{}, 0, options.seed});
+inline outcome run_every_fault(const chosen_test &one, const run_options &options, const output &out) noexcept {
+  const round_result calm = run_round(one, options, out, test_round{{}, 0, options.seed, one.row});
   if (calm.end != outcome::passed) {
     return calm.end;
   }
@@ -193,7 +226,7 @@ inline outcome run_every_fault(const test_case &one, const run_options &options,
     return outcome::failed;
   }
   const auto fails_with = [&](fault_range failing) noexcept {
-    return run_round(one, options, out, test_round{failing, calm.steps, options.seed}).end == outcome::failed;
+    return run_round(one, options, out, test_round{failing, calm.steps, options.seed, one.row}).end == outcome::failed;
   };
   if (options.fault.has_value()) {
     return fails_with(*options.fault) ? outcome::failed : outcome::passed;
@@ -228,10 +261,17 @@ inline outcome run_every_fault(const test_case &one, const run_options &options,
 }
 
 /** @brief Runs one test and counts how it ended. */
-inline void run_one(const test_case &one, const run_options &options, const output &out, summary &sum) noexcept {
-  const outcome end = one.rounds() == test_rounds::every_fault
+inline void run_one(const chosen_test &one, const run_options &options, const output &out, summary &sum) noexcept {
+  if (one.test->rows().has_value() && !one.row.has_value()) {
+    out.text("FAILED ");
+    write_name(out, one);
+    out.text("\n  its table has no rows, so it tests nothing\n");
+    ++sum.failed;
+    return;
+  }
+  const outcome end = one.test->rounds() == test_rounds::every_fault
                           ? run_every_fault(one, options, out)
-                          : run_round(one, options, out, test_round{{}, 0, options.seed}).end;
+                          : run_round(one, options, out, test_round{{}, 0, options.seed, one.row}).end;
   switch (end) {
   case outcome::passed:
     ++sum.passed;
@@ -247,17 +287,16 @@ inline void run_one(const test_case &one, const run_options &options, const outp
 
 /** @brief Runs the chosen tests in an order of their own. False without memory for the list. */
 inline bool run_shuffled(const run_options &options, xoshiro256ss &rng, const output &out, summary &sum) noexcept {
-  vector<value_ref<const test_case>> order(options.allocator);
+  vector<chosen_test> order(options.allocator);
   bool complete = true;
-  for_each_chosen(options, [&](const test_case &one) noexcept {
-    complete = complete && order.try_push_back(value_ref<const test_case>(one)).has_value();
-  });
+  for_each_chosen(
+      options, [&](const chosen_test &one) noexcept { complete = complete && order.try_push_back(one).has_value(); });
   if (!complete) {
     return false;
   }
-  shuffle(span<value_ref<const test_case>>(order), rng);
-  for (const value_ref<const test_case> &one : order) {
-    run_one(*one, options, out, sum);
+  shuffle(span<chosen_test>(order), rng);
+  for (const chosen_test &one : order) {
+    run_one(one, options, out, sum);
   }
   return true;
 }
@@ -268,8 +307,13 @@ RELOCO_API summary list(const run_options &options) noexcept {
   const output out(options.out);
   summary sum;
   sum.broken = detail::has_twins(out);
-  detail::for_each_chosen(options, [&](const test_case &one) noexcept {
+  detail::for_each_chosen(options, [&](const detail::chosen_test &one) noexcept {
     detail::write_name(out, one);
+    const optional<test_rows> rows = one.test->rows();
+    if (options.verbose && rows.has_value() && one.row.has_value()) {
+      out.text("  # ");
+      rows->describe(out, *one.row);
+    }
     out.text("\n");
     ++sum.passed;
   });
@@ -289,7 +333,8 @@ RELOCO_API summary run(const run_options &options) noexcept {
   }
   for (std::uint32_t round = 0; round < options.repeat; ++round) {
     if (!options.shuffle) {
-      detail::for_each_chosen(options, [&](const test_case &one) noexcept { detail::run_one(one, options, out, sum); });
+      detail::for_each_chosen(
+          options, [&](const detail::chosen_test &one) noexcept { detail::run_one(one, options, out, sum); });
     } else if (!detail::run_shuffled(options, rng, out, sum)) {
       out.text("no memory for the list of tests\n");
       sum.broken = true;

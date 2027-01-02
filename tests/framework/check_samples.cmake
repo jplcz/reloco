@@ -26,6 +26,11 @@ foreach(run IN ITEMS
         "2;--fault;-"
         "2;--fault;some"
         "2;--rounds;0"
+        "1;--only;rows.named/2"
+        "1;--only;rows.named;--except;rows.named/2"
+        "1;--only;rows.named,rows.plain,types.*;--part;2/3"
+        "0;--list;--verbose;--only;rows.*,types.*,good.passes"
+        "1;--only;every_row.*;--fault;1"
         "0;--list;--only;*.by_*,*.this_one"
         "0;--list;--part;2/5"
         "0;--list;--part;5/5"
@@ -37,7 +42,8 @@ foreach(run IN ITEMS
         "2;good.passes"
         "0;--help"
         "assertion;--only;crash.an_*"
-        "assertion;--only;crash.in_*")
+        "assertion;--only;crash.in_*"
+        "assertion;--only;crash.of_a_row/2")
     list(POP_FRONT run wanted)
     execute_process(COMMAND "${PROGRAM}" ${run} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status)
     # Only the names of files: where they are depends on the computer, and the lines of the library change.
@@ -63,12 +69,12 @@ endforeach()
 # One seed gives one order, and another seed another one.
 foreach(run IN ITEMS 1a 1b 2a)
     string(SUBSTRING ${run} 0 1 seed)
-    execute_process(COMMAND "${PROGRAM}" --except "crash.*,*faults.*" --shuffle --verbose --seed ${seed}
+    execute_process(COMMAND "${PROGRAM}" --except "crash.*,*faults.*,every_*" --shuffle --verbose --seed ${seed}
         OUTPUT_VARIABLE out ERROR_QUIET)
-    string(REGEX MATCHALL "runs [a-z_.]+" order_${run} "${out}")
+    string(REGEX MATCHALL "runs [a-z_./0-9]+" order_${run} "${out}")
     list(LENGTH order_${run} count)
-    if(NOT count EQUAL 15)
-        message(SEND_ERROR "shuffled, ${count} tests ran and not 15")
+    if(NOT count EQUAL 28)
+        message(SEND_ERROR "shuffled, ${count} tests ran and not 28")
     endif()
 endforeach()
 if(NOT order_1a STREQUAL order_1b OR order_1a STREQUAL order_2a)

@@ -330,6 +330,7 @@
 #include <reloco/text_map.hpp>
 #include <reloco/thread.hpp>
 #include <reloco/test.hpp>
+#include <reloco/test_cases.hpp>
 #include <reloco/test_fault_plan.hpp>
 #include <reloco/test_faults.hpp>
 #include <reloco/test_main.hpp>

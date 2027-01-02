@@ -343,6 +343,13 @@ enum class test_rounds : std::uint8_t {
   every_fault, ///< Once more for each step that can fail, see test_faults.hpp.
 };
 
+/** @brief A test that runs once for each row of a table, or each type of a list; each of these is a test of its own,
+ * with the name `suite.name/1` and so on. See test_cases.hpp. */
+struct test_rows {
+  std::size_t count;
+  void (*describe)(const output &out, std::size_t row) noexcept; ///< Writes what the row is, which counts from 0.
+};
+
 /** @brief A test: its name, its place, and its function. Exists for the whole program, and puts itself into a list. */
 class test_case {
 public:
@@ -350,7 +357,7 @@ public:
 
   RELOCO_EXPORT RELOCO_API test_case(const char *RELOCO_STATIC_STR suite, const char *RELOCO_STATIC_STR name,
                                      const char *RELOCO_STATIC_STR file, int line, function run,
-                                     test_rounds rounds = test_rounds::one) noexcept;
+                                     test_rounds rounds = test_rounds::one, optional<test_rows> rows = {}) noexcept;
   test_case(const test_case &) = delete;
   test_case &operator=(const test_case &) = delete;
 
@@ -359,7 +366,10 @@ public:
   [[nodiscard]] string_view file() const noexcept RELOCO_LIFETIMEBOUND { return file_; }
   [[nodiscard]] int line() const noexcept { return line_; }
   [[nodiscard]] test_rounds rounds() const noexcept { return rounds_; }
+  [[nodiscard]] optional<test_rows> rows() const noexcept { return rows_; }
   void run(const context &t) const noexcept { run_(t); }
+  /** @brief Writes `suite.name`, and `/1` for the row 0. */
+  RELOCO_EXPORT RELOCO_API void write_name(const output &out, optional<std::size_t> row) const noexcept;
 
   /** @brief The first test of the program: they are in the order of their files and lines. */
   [[nodiscard]] RELOCO_EXPORT RELOCO_API static optional<const test_case &> first() noexcept;
@@ -377,14 +387,16 @@ private:
   int line_;
   function run_;
   test_rounds rounds_;
+  optional<test_rows> rows_;
   optional<test_case &> next_;
 };
 
 /** @brief One of the rounds of a test. */
 struct test_round {
-  fault_range failing{};  ///< None in the first one.
-  std::uint64_t steps{0}; ///< How many there were in the first one.
-  std::uint64_t seed{0};  ///< For what comes by chance.
+  fault_range failing{};       ///< None in the first one.
+  std::uint64_t steps{0};      ///< How many there were in the first one.
+  std::uint64_t seed{0};       ///< For what comes by chance.
+  optional<std::size_t> row{}; ///< Of a test with rows, from 0 on.
 };
 
 /** @brief The test that runs: its checks and its memory. Threads may share it. */
@@ -399,6 +411,8 @@ public:
 
   /** @brief Memory for the test. What is still in use at its end is a failure. */
   [[nodiscard]] allocator_ref allocator() const noexcept RELOCO_LIFETIMEBOUND { return memory_.ref(); }
+  /** @brief The one below it, for what prepares a test: it is not counted, and no fault of the plan is in it. */
+  [[nodiscard]] allocator_ref calm_allocator() const noexcept RELOCO_LIFETIMEBOUND { return below_; }
   [[nodiscard]] memory_stats memory() const noexcept { return memory_.stats(); }
   /** @brief What can fail asks it, as `step("write of my_disk")`. In `RELOCO_TEST_EVERY_FAULT` another step fails in
    * each round. */
@@ -530,9 +544,9 @@ public:
   RELOCO_EXPORT RELOCO_API void never_happened(place where) const noexcept;
   /** @brief The end of a round of `RELOCO_TEST_EVERY_FAULT`: a failure if the step was not reached that had to fail. */
   RELOCO_EXPORT RELOCO_API void check_round() const noexcept;
-  /** @brief Writes which step failed, as `  with fault 7 of 23 (--fault 7): memory, error::allocation_failed`; nothing
-   * if none did and none had to. */
-  RELOCO_EXPORT RELOCO_API void write_fault(const output &out) const noexcept;
+  /** @brief Writes which row it is, and which step failed, as `  with fault 7 of 23 (--fault 7): memory,
+   * error::allocation_failed`; nothing if there is neither. */
+  RELOCO_EXPORT RELOCO_API void write_round(const output &out) const noexcept;
   /** @brief The end of each test: a failure if memory is left. */
   RELOCO_EXPORT RELOCO_API void check_memory() const noexcept;
 
@@ -604,11 +618,11 @@ struct RELOCO_UNSAFE("counters are atomic and the output is behind a lock; run_o
 #define RELOCO_TEST_PRINTER ::reloco::test::plain_printer
 #endif
 
-/** @brief A test that runs in some rounds. */
-#define RELOCO_DETAIL_TEST(suite, name, rounds)                                                                        \
+/** @brief A test that runs in some rounds, and for the rows that are given behind them. */
+#define RELOCO_DETAIL_TEST(suite, name, ...)                                                                           \
   static void reloco_test_##suite##_##name(const ::reloco::test::context &t) noexcept;                                 \
   static ::reloco::test::test_case reloco_case_##suite##_##name(                                                       \
-      #suite, #name, __FILE__, __LINE__, &reloco_test_##suite##_##name, ::reloco::test::test_rounds::rounds);          \
+      #suite, #name, __FILE__, __LINE__, &reloco_test_##suite##_##name, ::reloco::test::test_rounds::__VA_ARGS__);     \
   static void reloco_test_##suite##_##name([[maybe_unused]] const ::reloco::test::context &t) noexcept
 
 /** @def RELOCO_TEST(suite, name)
